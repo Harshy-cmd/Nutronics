@@ -78,14 +78,22 @@ export const foodRepository = {
     // Attempt 1: FTS5 query
     try {
       const ftsTerm = cleanQuery.split(/\s+/).filter(Boolean).map(t => `${t}*`).join(" ");
+      const exactPrefix = `${cleanQuery}, %`;
+      const wordMatch = `%${cleanQuery}%`;
       const rows = db.prepare(`
         SELECT f.* 
         FROM foods_fts fts
         JOIN foods f ON f.rowid = fts.rowid
         WHERE foods_fts MATCH ? AND f.source IN (${placeholders})
-        ORDER BY rank
+        ORDER BY 
+          CASE 
+            WHEN f.name = ? OR f.name LIKE ? THEN 1
+            WHEN f.name LIKE ? THEN 2
+            ELSE 3
+          END,
+          rank
         LIMIT ?
-      `).all(ftsTerm, ...allowedSources, limit) as any[];
+      `).all(ftsTerm, ...allowedSources, cleanQuery, exactPrefix, wordMatch, limit) as any[];
 
       if (rows.length > 0) {
         return rows.map(toFoodItem).filter((f): f is FoodItem => f !== null);

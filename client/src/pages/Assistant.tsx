@@ -68,8 +68,8 @@ export function Assistant({
               {reply.answer}
               {reply.food && (
                 <div className="macro-mini">
-                  {reply.food.calories} kcal · {reply.food.proteinG}g protein ·{" "}
-                  {reply.food.sodiumMg}mg sodium
+                  {reply.food.calories ?? "—"} kcal · {reply.food.proteinG ?? "—"}g protein ·{" "}
+                  {reply.food.sodiumMg ?? "—"}mg sodium
                 </div>
               )}
               <Badge status={reply.verificationStatus} />

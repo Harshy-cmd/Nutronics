@@ -181,8 +181,31 @@ if (!refreshCols.includes("revoked_at")) {
   db.exec("ALTER TABLE refresh_tokens ADD COLUMN revoked_at TEXT DEFAULT NULL;");
 }
 
-// Migrate existing chat rows with status 'VERIFIED' to 'OFFLINE_GUIDANCE'
-db.exec("UPDATE chat SET status = 'OFFLINE_GUIDANCE' WHERE status = 'VERIFIED';");
+// Guarded one-time migration for legacy chat rows
+const migrationDone = db.prepare("SELECT value FROM config WHERE key = 'migration_chat_verified_v2'").get();
+if (!migrationDone) {
+  // If doctor_note exists and is non-empty, create doctor_approvals record
+  const verifiedWithDoctor = db.prepare(`
+    SELECT id, doctor_note, created_at 
+    FROM chat 
+    WHERE status = 'VERIFIED' AND doctor_note IS NOT NULL AND trim(doctor_note) != ''
+  `).all() as any[];
+
+  for (const row of verifiedWithDoctor) {
+    db.prepare(`
+      INSERT INTO doctor_approvals(doctor_id, target_type, target_id, approved_at, clinical_notes)
+      VALUES('doctor-1', 'CHAT_MESSAGE', ?, ?, ?)
+    `).run(String(row.id), row.created_at || new Date().toISOString(), row.doctor_note);
+  }
+
+  // Convert unverified legacy rows to OFFLINE_GUIDANCE (never false Doctor approved)
+  db.exec(`
+    UPDATE chat SET status = 'OFFLINE_GUIDANCE' 
+    WHERE status = 'VERIFIED' AND (doctor_note IS NULL OR trim(doctor_note) = '');
+  `);
+
+  db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES('migration_chat_verified_v2', 'done')").run();
+}
 
 // FTS5 Full-text search for foods table
 db.exec(`

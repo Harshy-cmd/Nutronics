@@ -27,14 +27,20 @@ export interface ParsedUser {
   createdAt: string;
 }
 
-function parseJsonSafely<T>(raw: string | null | undefined, schema: z.ZodType<T>, fallback: T): T {
-  if (!raw) return fallback;
+function parseJsonStrict<T>(raw: string | null | undefined, schema: z.ZodType<T>, fieldName: string, fallbackIfNull: T): T {
+  if (raw === null || raw === undefined || (typeof raw === "string" && raw.trim() === "")) {
+    return fallbackIfNull;
+  }
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
     const result = schema.safeParse(parsed);
-    return result.success ? result.data : fallback;
-  } catch {
-    return fallback;
+    if (!result.success) {
+      throw new Error(`Data Integrity Error: Invalid schema for ${fieldName} (${result.error.message})`);
+    }
+    return result.data;
+  } catch (err: any) {
+    if (err.message.startsWith("Data Integrity Error")) throw err;
+    throw new Error(`Data Integrity Error: Malformed JSON in ${fieldName}: ${err.message}`);
   }
 }
 
@@ -46,12 +52,12 @@ export function toParsedUser(row: any): ParsedUser | null {
     name: row.name,
     role: row.role,
     age: row.age ?? null,
-    conditions: parseJsonSafely(row.conditions, UserConditionsSchema, []),
-    allergies: parseJsonSafely(row.allergies, UserAllergiesSchema, []),
-    dietaryRestrictions: parseJsonSafely(row.dietary_restrictions, UserRestrictionsSchema, []),
-    preferences: parseJsonSafely(row.preferences, UserPreferencesSchema, []),
-    clinicalLimits: parseJsonSafely(row.clinical_limits, ClinicalLimitsSchema, {}),
-    settings: parseJsonSafely(row.settings, UserSettingsSchema, {}),
+    conditions: parseJsonStrict(row.conditions, UserConditionsSchema, "conditions", []),
+    allergies: parseJsonStrict(row.allergies, UserAllergiesSchema, "allergies", []),
+    dietaryRestrictions: parseJsonStrict(row.dietary_restrictions, UserRestrictionsSchema, "dietary_restrictions", []),
+    preferences: parseJsonStrict(row.preferences, UserPreferencesSchema, "preferences", []),
+    clinicalLimits: parseJsonStrict(row.clinical_limits, ClinicalLimitsSchema, "clinical_limits", {}),
+    settings: parseJsonStrict(row.settings, UserSettingsSchema, "settings", {}),
     active: Boolean(row.active),
     googleId: row.google_id || null,
     authProvider: row.auth_provider || "local",

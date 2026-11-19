@@ -71,6 +71,14 @@ export function attachRoutes(app: Express) {
       req.body.doctorNote || "",
       Number(req.params.id),
     );
+    if (status === "VERIFIED") {
+      change(
+        "INSERT INTO doctor_approvals(doctor_id, target_type, target_id, approved_at, clinical_notes) VALUES(?, 'CHAT_MESSAGE', ?, datetime('now'), ?)",
+        req.user!.id,
+        String(req.params.id),
+        req.body.doctorNote || ""
+      );
+    }
     res.json({ ok: true });
   });
   app.get("/api/doctor/guidelines", (_req, res) =>
