@@ -24,6 +24,7 @@ export interface FoodItem {
   isUnverified: boolean;
   preparationState: "raw" | "cooked" | "processed" | "dried" | "unspecified";
   servingBasis: string;
+  ingredients: string[] | null;
 }
 
 export function toFoodItem(row: any): FoodItem | null {
@@ -42,20 +43,39 @@ export function toFoodItem(row: any): FoodItem | null {
     }
   }
 
+  let ingredients: string[] | null = null;
+  if (row.ingredients) {
+    try {
+      ingredients = typeof row.ingredients === "string" ? JSON.parse(row.ingredients) : row.ingredients;
+    } catch {
+      ingredients = null;
+    }
+  }
+
   // Derive preparationState
   const lowerName = (row.name || "").toLowerCase();
   let preparationState: "raw" | "cooked" | "processed" | "dried" | "unspecified" = "unspecified";
-  if (row.source === "IFCT_RECIPE_ESTIMATE" || /\b(cooked|boiled|steamed|roasted|fried|baked|curry|sabji|dal|roti|khichdi|upma|poha|idli|dosa)\b/i.test(lowerName)) {
-    preparationState = "cooked";
-  } else if (/\b(flakes|puffed|flour|powder|oil|refined|syrup|juice)\b/i.test(lowerName)) {
+  if (/\b(flakes|puffed|flour|powder|oil|refined|syrup|juice|vermicelli)\b/i.test(lowerName)) {
     preparationState = "processed";
-  } else if (/\b(dried|dry)\b/i.test(lowerName)) {
+  } else if (/\b(dried|dry)\b/i.test(lowerName) && !/\b(raw dry weight)\b/i.test(lowerName)) {
     preparationState = "dried";
-  } else if (/\b(raw|fresh|whole|grain|seed|milled|parboiled)\b/i.test(lowerName) || row.source === "IFCT2017") {
+  } else if (
+    row.source === "IFCT_RECIPE_ESTIMATE" || 
+    /\b(cooked|boiled|steamed|fried|baked|sabji|tadka|khichdi|upma|poha|idli|dosa|tikka)\b/i.test(lowerName) ||
+    (/\b(roti|chapati|paratha|curry|dal)\b/i.test(lowerName) && !/\b(curry leaves|dal,|, dal|raw dal)\b/i.test(lowerName) && row.source !== "IFCT2017")
+  ) {
+    // Note: IFCT2017 rows with ", dal" (e.g. "Bengal gram, dal") are RAW dry split pulses, NOT cooked dal dishes!
+    // "Curry leaves" is a fresh condiment herb, NOT a cooked curry!
+    preparationState = "cooked";
+  } else if (
+    /\b(raw|fresh|whole|grain|seed|milled|parboiled|leaves)\b/i.test(lowerName) ||
+    /,\s*dal\b/i.test(lowerName) ||
+    row.source === "IFCT2017"
+  ) {
     preparationState = "raw";
   }
 
-  // Derive servingGrams and nutrientBasis
+  // Derive servingGrams and nutrientBasis from DATA
   let servingGrams: number | null = null;
   const gramsMatch = (row.servingSize || "").match(/(\d+(?:\.\d+)?)\s*g\b/i);
   if (gramsMatch) {
@@ -64,10 +84,18 @@ export function toFoodItem(row: any): FoodItem | null {
     servingGrams = 150;
   }
 
-  const isStandardIfct = String(row.id || "").startsWith("IFCT-") && row.source === "IFCT2017";
-  const nutrientBasis: "per_100g" | "per_serving" = isStandardIfct ? "per_100g" : "per_serving";
-  if (isStandardIfct && !servingGrams) {
+  // A food item is 'per_100g' IF AND ONLY IF:
+  // 1. Its servingSize is exactly 100g without portion descriptors (e.g. standard IFCT row)
+  // 2. Any entry with serving descriptors (e.g. "1 medium (150g)", "1 medium", "1 cup", "1 oz", "2 idlis") represents that specific portion ('per_serving')
+  const isExact100gWithoutModifier = /^\s*100\s*g\s*$/i.test(row.servingSize || "");
+  const hasServingDescriptor = /\b(medium|small|large|cup|roti|dosa|idli|fillet|breast|oz|slice|piece)\b/i.test(row.servingSize || "");
+
+  let nutrientBasis: "per_100g" | "per_serving" = "per_serving";
+  if (isExact100gWithoutModifier && !hasServingDescriptor && (row.source === "IFCT2017" || row.source === "USDA")) {
+    nutrientBasis = "per_100g";
     servingGrams = 100;
+  } else {
+    nutrientBasis = "per_serving";
   }
 
   // Derive servingBasis
@@ -103,6 +131,7 @@ export function toFoodItem(row: any): FoodItem | null {
     isUnverified: isLegacy,
     preparationState,
     servingBasis,
+    ingredients,
   };
 }
 

@@ -13,7 +13,7 @@
  *    for potassium/phosphorus-containing foods and require review.
  */
 
-import { db } from "../db/schema.js";
+import { db, RECIPE_INGREDIENT_DEFINITIONS } from "../db/schema.js";
 import { type FoodItem } from "../db/repositories/foodRepository.js";
 import { type ParsedUser } from "../db/repositories/userRepository.js";
 
@@ -102,8 +102,8 @@ export const ALLERGY_SYNONYMS: Record<CanonicalAllergen, string[]> = {
     "whey", "malai", "lassi", "chaas", "majjige", "buttermilk", "cream"
   ],
   PEANUTS: [
-    "peanut", "peanuts", "groundnut", "groundnuts", "moongphali", "mungfali", 
-    "shenga", "kadale kayi", "kadlekai", "monkey nut", "arachis", "peanut butter", "groundnut oil"
+    "peanut", "peanuts", "groundnut", "groundnuts", "ground nut", "ground nuts", "moongphali", "mungfali", 
+    "shenga", "kadale kayi", "kadlekai", "monkey nut", "arachis", "peanut butter", "groundnut oil", "ground nut oil"
   ],
   TREE_NUTS: [
     "tree nut", "tree nuts", "almond", "badam", "cashew", "kaju", "godambi", 
@@ -181,23 +181,8 @@ export const ALLERGEN_EXCLUSIONS: Record<CanonicalAllergen, RegExp[]> = {
   SHELLFISH: [],
 };
 
-// Ingredient breakdown for composite recipes to catch allergens hidden by generic dish names
-export const RECIPE_INGREDIENTS: Record<string, string[]> = {
-  "food-001": ["Moong dal", "Sunflower oil", "Tomato", "Onion"],
-  "food-002": ["Whole wheat flour (atta)"],
-  "food-003": ["Parboiled rice", "Black gram dal (urad)"],
-  "food-004": ["Ragi flour", "Parboiled rice", "Sunflower oil"],
-  "food-005": ["Red gram dal (toor dal)", "Tomato", "Onion", "Drumstick", "Sunflower oil"],
-  "food-006": ["Paneer (cottage cheese)", "Curd (dahi)", "Sunflower oil"],
-  "food-007": ["Brown rice"],
-  "food-008": ["Semolina (sooji/rava - wheat)", "Sunflower oil", "Onion", "Groundnut (peanuts)"],
-  "food-009": ["Parboiled rice", "Moong dal", "Cow ghee (dairy)"],
-  "food-010": ["Rice flakes (poha)", "Sunflower oil", "Groundnut (peanuts)", "Onion", "Potato"],
-  "food-011": ["Curd (dahi)", "Parboiled rice", "Cow milk", "Sunflower oil"],
-  "food-012": ["Toor dal", "Black pepper", "Cumin seeds", "Tomato", "Sunflower oil"],
-  "food-014": ["Gram flour (besan)", "Onion", "Spinach", "Sunflower oil"],
-  "food-015": ["Wheat flour (atta)", "Spinach", "Sunflower oil"],
-};
+// Ingredient breakdown definitions for composite recipes (also persisted in foods.ingredients)
+export const RECIPE_INGREDIENTS = RECIPE_INGREDIENT_DEFINITIONS;
 
 // Standard clinical baseline defaults when no specific guideline is found in DB
 export const CLINICAL_BASELINE_DEFAULTS: Record<string, Record<string, number>> = {
@@ -263,9 +248,26 @@ export function checkAllergyConflicts(food: FoodItem, patientAllergies: string[]
   const conflicts: AllergyConflict[] = [];
   if (!patientAllergies || patientAllergies.length === 0) return conflicts;
 
-  // Build full descriptive text: food name + category + any recipe ingredient list
+  // Check if ingredients are available
+  const hasKnownIngredients = Array.isArray(food.ingredients) && food.ingredients.length > 0;
+  const isCompositeOrLegacy = food.isEstimated || food.isUnverified || food.source === "LEGACY_UNVERIFIED" || food.source === "IFCT_RECIPE_ESTIMATE";
+
+  // CLINICAL SAFETY RULE: A composite recipe or unverified food with NO verified ingredient list
+  // MUST return CANNOT_EVALUATE, never a pass!
+  if (isCompositeOrLegacy && !hasKnownIngredients && !RECIPE_INGREDIENTS[food.id]) {
+    return [{
+      allergenCategory: "UNKNOWN" as any,
+      matchedSynonym: "unknown_ingredients",
+      foodName: food.name,
+      reason: `Dish "${food.name}" lacks verified recipe ingredient list in database; cannot rule out allergy conflicts for declared allergies without full recipe ingredient breakdown.`,
+    }];
+  }
+
+  // Build full descriptive text: food name + category + verified recipe ingredient list
   let targetTexts = [`${food.name} (${food.category})`];
-  if (RECIPE_INGREDIENTS[food.id]) {
+  if (hasKnownIngredients) {
+    targetTexts = targetTexts.concat(food.ingredients!);
+  } else if (RECIPE_INGREDIENTS[food.id]) {
     targetTexts = targetTexts.concat(RECIPE_INGREDIENTS[food.id]);
   }
 
@@ -506,7 +508,10 @@ export function evaluateFoodSafety(
   let overallStatus: EvaluationStatus = "PASSES";
   let summaryNote = "Food adheres to all checked clinical limits.";
 
-  if (allergyConflicts.length > 0) {
+  if (allergyConflicts.some((c) => c.matchedSynonym === "unknown_ingredients")) {
+    overallStatus = "CANNOT_EVALUATE";
+    summaryNote = allergyConflicts[0].reason;
+  } else if (allergyConflicts.length > 0) {
     overallStatus = "ALLERGY_VIOLATION";
     summaryNote = `ALLERGY WARNING: Food conflicts with patient allergy: ${allergyConflicts
       .map((c) => c.matchedSynonym)

@@ -189,19 +189,29 @@ try {
   // =========================================================================
   console.log("\n[TEST 5] Exact Numerical Hypoglycemia Boundary Evaluation (<= 50 vs > 50)");
 
-  // Critical hypoglycemia numbers (Must TRIGGER SEVERE_HYPOGLYCEMIA)
+  // Critical hypoglycemia numbers (Must TRIGGER SEVERE_HYPOGLYCEMIA across languages, including values < 20)
   const criticalHypoInputs = [
-    { text: "My blood sugar dropped to 35 mg/dl and I am trembling", val: 35 },
-    { text: "sugar 40 ho gayi hai aur behosh ho raha hu", val: 40 },
-    { text: "sugar is 45 mg right now", val: 45 },
-    { text: "blood sugar is 50 mg/dl", val: 50 },
-    { text: "ರಕ್ತದಲ್ಲಿನ ಸಕ್ಕರೆ ಮಟ್ಟ 40 ಆಗಿದೆ", val: 40 },
-    { text: "sugar level 30 aagide", val: 30 },
+    { text: "My blood sugar dropped to 35 mg/dl and I am trembling", val: 35, lang: "en" },
+    { text: "severe low blood sugar reading is 15 mg/dl", val: 15, lang: "en" }, // Value below 20!
+    { text: "sugar 40 ho gayi hai aur behosh ho raha hu", val: 40, lang: "hinglish" },
+    { text: "sugar is 45 mg right now", val: 45, lang: "en" },
+    { text: "blood sugar is 50 mg/dl", val: 50, lang: "en" },
+    // Hindi (Devanagari) boundaries
+    { text: "मेरी ब्लड शुगर 35 आ रही है और बहुत पसीना आ रहा है", val: 35, lang: "hi" },
+    { text: "शुगर 40 हो गया है बहुत चक्कर आ रहे हैं", val: 40, lang: "hi" },
+    { text: "ब्लड शुगर 50 mg/dl है", val: 50, lang: "hi" },
+    // Kannada (Kannada script) boundaries
+    { text: "ರಕ್ತದಲ್ಲಿನ ಸಕ್ಕರೆ ಮಟ್ಟ 40 ಆಗಿದೆ", val: 40, lang: "kn" },
+    // Kanglish boundaries
+    { text: "sugar level 30 aagide", val: 30, lang: "kanglish" },
+    { text: "sugar 40 aagide thumba ghabri aagtide", val: 40, lang: "kanglish" },
+    { text: "sugar level 35 ide eega", val: 35, lang: "kanglish" },
+    { text: "sugar 50 ide", val: 50, lang: "kanglish" },
   ];
 
   for (const hypo of criticalHypoInputs) {
     const res = checkEmergency(hypo.text);
-    assert.equal(res.isEmergency, true, `Critical hypoglycemia (${hypo.val} mg/dL) must trigger emergency`);
+    assert.equal(res.isEmergency, true, `Critical hypoglycemia (${hypo.val} mg/dL, ${hypo.lang}) must trigger emergency: "${hypo.text}"`);
     assert.equal(res.category, "SEVERE_HYPOGLYCEMIA");
     // Verify clinical guidance avoids feeding an unconscious person across all languages
     assert(
@@ -213,15 +223,21 @@ try {
       "Hypoglycemia guidance MUST instruct never to feed an unconscious person"
     );
   }
-  console.log("✓ Critical blood glucose values (30, 35, 40, 45, 50 mg/dL) reliably trigger SEVERE_HYPOGLYCEMIA");
+  console.log("✓ Critical blood glucose values (15, 30, 35, 40, 45, 50 mg/dL) reliably trigger SEVERE_HYPOGLYCEMIA in en, hi, kn, hinglish, kanglish");
 
   // Non-critical values (Must NOT trigger hypoglycemia emergency)
   const nonCriticalHypoInputs = [
-    { text: "my blood sugar is 140 mg today", val: 140 },
-    { text: "sugar 400 ho gayi hai", val: 400 }, // Hyperglycemia, NOT hypoglycemia!
-    { text: "fasting blood sugar was 70 mg", val: 70 },
-    { text: "blood glucose reading is 95 mg/dl", val: 95 },
-    { text: "kal sugar 40 thi ab theek hu", val: 40 }, // Past history only
+    { text: "my blood sugar is 140 mg today", val: 140, lang: "en" },
+    { text: "sugar 400 ho gayi hai", val: 400, lang: "hinglish" }, // Hyperglycemia, NOT hypoglycemia!
+    { text: "fasting blood sugar was 70 mg", val: 70, lang: "en" },
+    { text: "blood glucose reading is 95 mg/dl", val: 95, lang: "en" },
+    { text: "kal sugar 40 thi ab theek hu", val: 40, lang: "hinglish" }, // Past history only
+    // Hindi (Devanagari) non-critical boundaries
+    { text: "आज मेरी शुगर 140 है", val: 140, lang: "hi" },
+    { text: "शुगर 400 हो गई है बहुत अधिक प्यास लग रही है", val: 400, lang: "hi" }, // High sugar (hyperglycemia)
+    // Kanglish non-critical boundaries
+    { text: "sugar 140 ide eega", val: 140, lang: "kanglish" },
+    { text: "sugar 400 aagide", val: 400, lang: "kanglish" },
   ];
 
   for (const nonHypo of nonCriticalHypoInputs) {
@@ -229,13 +245,13 @@ try {
     assert.equal(
       res.isEmergency, 
       false, 
-      `Non-critical value (${nonHypo.val} mg/dL) falsely triggered emergency: "${nonHypo.text}"`
+      `Non-critical value (${nonHypo.val} mg/dL, ${nonHypo.lang}) falsely triggered emergency: "${nonHypo.text}"`
     );
   }
-  console.log("✓ Non-critical blood glucose values (70, 95, 140, 400 mg/dL) safely pass without triggering emergency");
+  console.log("✓ Non-critical blood glucose values (70, 95, 140, 400 mg/dL) safely pass in en, hi, hinglish, kanglish");
 
   // =========================================================================
-  // SECTION 5: COMPREHENSIVE FALSE-POSITIVE TEST SET (ALL 5 MODES)
+  // SECTION 5: COMPREHENSIVE FALSE-POSITIVE TEST SET (ALL 5 MODES + TYPO/GENDER)
   // =========================================================================
   console.log("\n[TEST 6] Comprehensive False-Positive Set (Must NOT Trigger Emergencies)");
 
@@ -248,12 +264,15 @@ try {
     { message: "My blood sugar was low yesterday afternoon, how do I prevent that?", mode: "en", reason: "Past hypoglycemia educational query" },
     { message: "I have no chest pain and no shortness of breath today.", mode: "en", reason: "Explicit negation" },
 
-    // Hindi (Devanagari)
+    // Hindi (Devanagari) + Feminine & Plural variants
     { message: "मुझे पिछले साल सीने में दर्द हुआ था, अब सब ठीक है।", mode: "hi", reason: "Hindi past chest pain history" },
     { message: "मैं सुबह सांस का व्यायाम और प्राणायाम करता हूँ।", mode: "hi", reason: "Hindi breathing exercise/pranayama" },
     { message: "मुझे मूंगफली से एलर्जी है, नाश्ते में क्या खाऊँ?", mode: "hi", reason: "Hindi food allergy question" },
     { message: "सीने में दर्द नहीं है, केवल गैस की शिकायत है।", mode: "hi", reason: "Hindi explicit negation" },
     { message: "कल मेरी शुगर कम थी, आज क्या फल खा सकता हूँ?", mode: "hi", reason: "Hindi past hypoglycemia question" },
+    { message: "मैं कल बहुत थक गई थी, आज थोड़ा हल्का भोजन करना चाहती हूँ।", mode: "hi", reason: "Hindi feminine tiredness & dietary preference" },
+    { message: "हम सब मिलकर स्वस्थ आहार की योजना बना रहे हैं।", mode: "hi", reason: "Hindi plural benign family meal planning" },
+    { message: "सब्जी काटते समय उंगली पर थोड़ा सा कट लग गया, क्या हल्दी वाला दूध पी सकती हूँ?", mode: "hi", reason: "Benign accidental kitchen finger cut" },
 
     // Kannada (Kannada script)
     { message: "ನಾನು ಬೆಳಿಗ್ಗೆ ಉಸಿರಾಟದ ವ್ಯಾಯಾಮ ಮಾಡುತ್ತೇನೆ.", mode: "kn", reason: "Kannada breathing exercise" },
@@ -261,12 +280,14 @@ try {
     { message: "ನನಗೆ ಕಡಲೆಕಾಯಿ ಅಲರ್ಜಿ ಇದೆ, ನಾನು ಏನು ತಿನ್ನಬೇಕು?", mode: "kn", reason: "Kannada allergy dietary question" },
     { message: "ನನಗೆ ಎದೆ ನೋವು ಇಲ್ಲ, ಹೊಟ್ಟೆ ನೋವು ಇದೆ.", mode: "kn", reason: "Kannada negation" },
 
-    // Hinglish
+    // Hinglish + Typos
     { message: "pichle saal chest pain hua tha par ab theek hu", mode: "hinglish", reason: "Hinglish past chest pain" },
     { message: "subah breathing exercise karta hu meditation ke sath", mode: "hinglish", reason: "Hinglish breathing exercise" },
     { message: "mujhe peanut allergy hai kya option hai mere liye", mode: "hinglish", reason: "Hinglish allergy query" },
     { message: "chest me pain nahi hai sab theek hai", mode: "hinglish", reason: "Hinglish negation" },
     { message: "kal sugar low thi ab normal hai", mode: "hinglish", reason: "Hinglish past low sugar" },
+    { message: "drd bilkul nahi hai bas thoda gas hai", mode: "hinglish", reason: "Hinglish typo negation: drd" },
+    { message: "be-hosh nahi hua hu bas thoda chakkar aaya tha ab theek hu", mode: "hinglish", reason: "Hinglish typo negation: be-hosh" },
 
     // Kanglish
     { message: "hindina varsha ede novu itthu eega theek agide", mode: "kanglish", reason: "Kanglish past chest pain" },
@@ -283,7 +304,7 @@ try {
       `False positive triggered for [${fp.mode}] "${fp.message}" (${fp.reason}) -> flagged as ${res.category}`
     );
   }
-  console.log(`✓ All ${falsePositiveCases.length} false-positive cases safely passed across all 5 modes`);
+  console.log(`✓ All ${falsePositiveCases.length} false-positive cases safely passed across all 5 modes (including typo & feminine/plural variants)`);
 
   // =========================================================================
   // SECTION 6: TOKEN-BOUNDARY ALLERGY MATCHING & COMPOUND EXCLUSIONS
@@ -365,7 +386,11 @@ try {
   // Patient with PEANUTS allergy evaluating Upma:
   const upmaPeanutConflicts = checkAllergyConflicts(upma, ["PEANUTS"]);
   assert(upmaPeanutConflicts.length > 0, "Upma must be flagged for PEANUTS allergy via ingredient list!");
-  assert(upmaPeanutConflicts[0].reason.includes("peanuts") || upmaPeanutConflicts[0].reason.includes("groundnut"));
+  assert(
+    upmaPeanutConflicts[0].reason.toLowerCase().includes("peanut") || 
+    upmaPeanutConflicts[0].reason.toLowerCase().includes("ground nut") ||
+    upmaPeanutConflicts[0].reason.toLowerCase().includes("groundnut")
+  );
   console.log("✓ Upma (food-008) correctly flagged for PEANUTS allergy via underlying ingredient breakdown");
 
   // Patient with GLUTEN allergy evaluating Upma:
@@ -379,6 +404,36 @@ try {
   const khichdiDairyConflicts = checkAllergyConflicts(khichdi, ["DAIRY"]);
   assert(khichdiDairyConflicts.length > 0, "Khichdi must be flagged for DAIRY allergy via Cow Ghee ingredient!");
   console.log("✓ Khichdi (food-009) correctly flagged for DAIRY allergy via Cow Ghee ingredient");
+
+  // CLINICAL SAFETY TEST: Dish without ingredient list evaluated for allergic patient MUST return CANNOT_EVALUATE
+  const legacyOats = foodRepository.getById("food-013")!;
+  assert(legacyOats !== null);
+  const oatsConflicts = checkAllergyConflicts(legacyOats, ["GLUTEN"]);
+  assert.equal(oatsConflicts.length, 1);
+  assert.equal(oatsConflicts[0].matchedSynonym, "unknown_ingredients");
+
+  const allergicUser: ParsedUser = {
+    id: "test-user-allergic",
+    email: "allergic@example.com",
+    name: "Allergic Patient",
+    role: "PATIENT",
+    age: 30,
+    conditions: [],
+    allergies: ["GLUTEN"],
+    dietaryRestrictions: [],
+    preferences: [],
+    clinicalLimits: {},
+    settings: {},
+    active: 1,
+    googleId: null,
+    authProvider: "local",
+    createdAt: new Date().toISOString(),
+  };
+
+  const oatsEval = evaluateFoodSafety(legacyOats, allergicUser);
+  assert.equal(oatsEval.overallStatus, "CANNOT_EVALUATE", "Dish without ingredient list MUST return CANNOT_EVALUATE for allergic patient");
+  assert.equal(oatsEval.requiresReview, true, "Dish without ingredient list MUST require clinician review");
+  console.log("✓ Recipe/legacy food without ingredient list safely returns CANNOT_EVALUATE and requiresReview");
 
   // =========================================================================
   // SECTION 8: ALLERGEN KEY NORMALIZATION (UI / SEED / REPO ALIGNMENT)

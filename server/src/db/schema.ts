@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS guidelines (condition TEXT PRIMARY KEY, data TEXT NOT
 CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS foods (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, servingSize TEXT NOT NULL, calories REAL NOT NULL, proteinG REAL NOT NULL, carbsG REAL NOT NULL, fatG REAL NOT NULL, fiberG REAL NOT NULL, sodiumMg REAL, sugarG REAL NOT NULL DEFAULT 0, potassiumMg REAL DEFAULT NULL, phosphorusMg REAL DEFAULT NULL, glycemicIndex TEXT DEFAULT NULL, safeForConditions TEXT DEFAULT NULL, source TEXT NOT NULL, isEstimated INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS foods (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, servingSize TEXT NOT NULL, calories REAL, proteinG REAL, carbsG REAL, fatG REAL, fiberG REAL, sodiumMg REAL, sugarG REAL NOT NULL DEFAULT 0, potassiumMg REAL DEFAULT NULL, phosphorusMg REAL DEFAULT NULL, glycemicIndex TEXT DEFAULT NULL, safeForConditions TEXT DEFAULT NULL, source TEXT NOT NULL, isEstimated INTEGER NOT NULL DEFAULT 0, ingredients TEXT DEFAULT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS medicines (id TEXT PRIMARY KEY, genericName TEXT NOT NULL, brandNames TEXT NOT NULL DEFAULT '[]', drugClass TEXT DEFAULT NULL, timingInstruction TEXT DEFAULT NULL, foodInteractionNote TEXT DEFAULT NULL, warningSigns TEXT DEFAULT NULL, indications TEXT DEFAULT NULL, warnings TEXT DEFAULT NULL, boxedWarning TEXT DEFAULT NULL, rxNormId TEXT DEFAULT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -179,6 +179,49 @@ if (!userCols.includes("clinical_limits")) {
 const refreshCols = (db.prepare("PRAGMA table_info(refresh_tokens)").all() as { name: string }[]).map(c => c.name);
 if (!refreshCols.includes("revoked_at")) {
   db.exec("ALTER TABLE refresh_tokens ADD COLUMN revoked_at TEXT DEFAULT NULL;");
+}
+
+const foodCols = (db.prepare("PRAGMA table_info(foods)").all() as { name: string }[]).map(c => c.name);
+if (!foodCols.includes("ingredients")) {
+  db.exec("ALTER TABLE foods ADD COLUMN ingredients TEXT DEFAULT NULL;");
+}
+
+export const RECIPE_INGREDIENT_DEFINITIONS: Record<string, string[]> = {
+  "food-001": ["Green gram, dal", "Sunflower oil", "Tomato, ripe, hybrid", "Onion, big"],
+  "food-002": ["Wheat flour, atta"],
+  "food-003": ["Rice, parboiled, milled", "Black gram, dal"],
+  "food-004": ["Ragi", "Rice, parboiled, milled", "Sunflower oil"],
+  "food-005": ["Red gram, dal", "Tomato, ripe, hybrid", "Onion, big", "Drumstick", "Sunflower oil"],
+  "food-006": ["Paneer", "Milk, whole, Cow", "Sunflower oil"],
+  "food-007": ["Rice, raw, brown"],
+  "food-008": ["Wheat, semolina", "Sunflower oil", "Onion, big", "Ground nut"],
+  "food-009": ["Rice, parboiled, milled", "Green gram, dal", "Ghee"],
+  "food-010": ["Rice, flakes", "Ground nut", "Onion, big", "Sunflower oil"],
+  "food-011": ["Milk, whole, Cow"],
+  "food-012": ["Green gram, whole"],
+  "food-014": ["Spinach", "Paneer", "Sunflower oil"],
+  "food-015": ["Rajmah, red", "Tomato, ripe, hybrid", "Onion, big", "Sunflower oil"],
+  "food-016": ["Bengal gram, whole", "Tomato, ripe, hybrid", "Onion, big", "Sunflower oil"],
+};
+
+// Populate ingredients column for recipes and direct-mapped foods if not already set
+try {
+  const unpopulated = (db.prepare("SELECT count(*) as c FROM foods WHERE id = 'food-008' AND (ingredients IS NULL OR ingredients = 'null')").get() as any)?.c || 0;
+  if (unpopulated > 0) {
+    const updateStmt = db.prepare("UPDATE foods SET ingredients = ? WHERE id = ?");
+    for (const [id, ingList] of Object.entries(RECIPE_INGREDIENT_DEFINITIONS)) {
+      updateStmt.run(JSON.stringify(ingList), id);
+    }
+    // Direct mappings (food-017 through food-034 excluding 028)
+    const directFoods = db.prepare("SELECT id, name FROM foods WHERE id LIKE 'food-%' AND id NOT IN ('food-013', 'food-028') AND CAST(SUBSTR(id, 6) AS INTEGER) BETWEEN 17 AND 34").all() as any[];
+    for (const df of directFoods) {
+      updateStmt.run(JSON.stringify([df.name]), df.id);
+    }
+    // Standard IFCT foods
+    db.exec("UPDATE foods SET ingredients = json_array(name) WHERE id LIKE 'IFCT-%';");
+  }
+} catch {
+  // Silent fallback if table is locked
 }
 
 const safetyCols = (db.prepare("PRAGMA table_info(safety_events)").all() as { name: string }[]).map(c => c.name);

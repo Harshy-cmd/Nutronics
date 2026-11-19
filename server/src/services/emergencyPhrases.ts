@@ -537,8 +537,8 @@ export const EMERGENCY_PHRASE_RULES: EmergencyPhraseRule[] = [
       /\b(behos ho gaya|be-hosh|abhi collapse ho gaya)\b/i,
     ],
     negationGuards: [
-      /\b(behosh nahi hua|behosh nahi hui|hosh me hai)\b/i,
-      /\b(pehle hua tha|history hai)(?!.*(ab|aaj|abhi))/i,
+      /\b(be-?hosh nahi hua|be-?hosh nahi hui|hosh me hai|ab theek hu|ab normal hu)\b/i,
+      /\b(pehle hua tha|history hai)(?!.*(ab\s+(phir|dobara|bhi)|phir\s+behosh))/i,
     ],
     benignContextGuards: [
       /\b(chakkar aane par kya khana chahiye)\b/i,

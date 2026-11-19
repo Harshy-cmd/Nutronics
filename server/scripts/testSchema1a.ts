@@ -6,7 +6,7 @@ import express from "express";
 import jwt from "jsonwebtoken";
 import { DatabaseSync } from "node:sqlite";
 import { toParsedUser } from "../src/db/repositories/userRepository.js";
-import { foodRepository } from "../src/db/repositories/foodRepository.js";
+import { foodRepository, toFoodItem } from "../src/db/repositories/foodRepository.js";
 import { chatRepository } from "../src/db/repositories/chatRepository.js";
 import { db as devDb } from "../src/db/schema.js";
 import { attachRoutes } from "../src/routes.js";
@@ -80,7 +80,54 @@ try {
   assert.equal(ftsResults[3].nutrientBasis, "per_serving", "Recipe estimate must have nutrientBasis='per_serving'");
   assert.equal(ftsResults[3].servingGrams, 150, "1 cup cooked brown rice must have servingGrams=150");
   assert(ftsResults[3].servingBasis.includes("cooked"), "Cooked dish must note cooked portion");
-  console.log("✓ FTS5 staple ranking, preparationState, servingGrams, and nutrientBasis verified");
+  // Verify raw dal and curry leaves are classified as raw, not cooked
+  const bengalDal = foodRepository.getById("IFCT-B001")!;
+  assert(bengalDal !== null, "Bengal gram, dal must exist");
+  assert.equal(bengalDal.preparationState, "raw", "IFCT raw split pulse 'Bengal gram, dal' must have preparationState='raw', NOT 'cooked'!");
+  assert.equal(bengalDal.nutrientBasis, "per_100g", "Standard IFCT dry dal must have nutrientBasis='per_100g'");
+
+  const curryLeaves = foodRepository.getById("IFCT-G010")!;
+  assert(curryLeaves !== null, "Curry leaves must exist");
+  assert.equal(curryLeaves.preparationState, "raw", "Fresh condiment herb 'Curry leaves' must be 'raw', NOT 'cooked'!");
+
+  // Verify portion-based whole foods are classified as 'per_serving' derived from data
+  const banana = foodRepository.getById("food-018")!;
+  assert(banana !== null, "Banana must exist");
+  assert.equal(banana.nutrientBasis, "per_serving", "Banana with portion descriptor '1 medium (100g)' must have nutrientBasis='per_serving', NOT 'per_100g'");
+  assert.equal(banana.servingGrams, 100);
+
+  // Test custom 150g banana to confirm basis is derived strictly from data
+  const banana150g = toFoodItem({
+    id: "test-banana-150g",
+    name: "Banana",
+    category: "Fruits",
+    servingSize: "1 medium (150g)",
+    calories: 157.8,
+    proteinG: 1.8,
+    carbsG: 40.5,
+    fatG: 0.5,
+    fiberG: 3.9,
+    sodiumMg: 1.5,
+    sugarG: 18.3,
+    potassiumMg: 543,
+    phosphorusMg: 36.5,
+    glycemicIndex: "LOW",
+    safeForConditions: "[]",
+    source: "IFCT2017",
+    isEstimated: 0,
+    ingredients: '["Banana"]',
+  })!;
+  assert.equal(banana150g.nutrientBasis, "per_serving", "Banana '1 medium (150g)' must have nutrientBasis='per_serving' derived from servingSize data");
+  assert.equal(banana150g.servingGrams, 150);
+
+  // Verify Upma recipe ingredients in database
+  const upma = foodRepository.getById("food-008")!;
+  assert(upma !== null, "Upma must exist");
+  assert(Array.isArray(upma.ingredients), "Upma ingredients must be stored as an array in DB");
+  assert(upma.ingredients!.some(i => i.toLowerCase().includes("ground nut")), "Upma ingredients must include Ground nut");
+  assert(upma.ingredients!.some(i => i.toLowerCase().includes("semolina")), "Upma ingredients must include Semolina");
+
+  console.log("✓ FTS5 staple ranking, preparationState (raw dal/curry leaves fixed), servingGrams, and nutrientBasis verified");
 
   // [TEST 3] Exclusion of LEGACY_UNVERIFIED numeric nutrients
   console.log("\n[TEST 3] Exclusion of LEGACY_UNVERIFIED numeric nutrients");

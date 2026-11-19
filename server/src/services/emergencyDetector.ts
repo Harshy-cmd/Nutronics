@@ -107,14 +107,18 @@ function checkHypoglycemiaNumeric(norm: string): boolean {
   // Handles: "sugar 40", "sugar: 35", "blood sugar dropped to 45 mg", "sugar is 50 mg/dl"
   // Devanagari: "शुगर 40", "ब्लड शुगर 45", Kannada: "ಸಕ್ಕರೆ ಮಟ್ಟ 40", "ಶುಗರ್ ಲೆವೆಲ್ 35"
   const sugarNumMatches = norm.matchAll(
-    /(?:blood\s*sugar|sugar|shugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)(?:[^0-9\n]{0,35})[:=]?\s*(\d{1,4})\s*(?:mg(?:\/dl)?)?\b/gi
+    /(?:blood\s*sugar|sugar|shugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)(?:[^0-9\n]{0,35})[:=]?\s*(\d{1,4})\s*(mg(?:\/dl)?)?\b/gi
   );
 
   let detectedNumericResult: boolean | null = null;
   for (const match of sugarNumMatches) {
     const val = parseInt(match[1], 10);
+    const hasUnit = Boolean(match[2]);
     if (!isNaN(val)) {
-      if (val >= 20 && val <= 50) {
+      // If explicit unit mg/dl is stated: 1..50 is critical hypoglycemia
+      // If no unit is stated: 15..50 is critical hypoglycemia (below 15 could be spoons of sugar)
+      const isCriticalLow = hasUnit ? (val > 0 && val <= 50) : (val >= 15 && val <= 50);
+      if (isCriticalLow) {
         return true; // Critical hypoglycemia!
       }
       if (val > 50) {
@@ -125,12 +129,14 @@ function checkHypoglycemiaNumeric(norm: string): boolean {
 
   // Pattern 2: number followed by "mg/dl sugar" or "mg sugar"
   const numBeforeSugarMatches = norm.matchAll(
-    /\b(\d{1,4})\s*(?:mg(?:\/dl)?)?(?:[^a-z0-9\n]{0,15})(?:blood\s*sugar|sugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)\b/gi
+    /\b(\d{1,4})\s*(mg(?:\/dl)?)?(?:[^a-z0-9\n]{0,15})(?:blood\s*sugar|sugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)\b/gi
   );
   for (const match of numBeforeSugarMatches) {
     const val = parseInt(match[1], 10);
+    const hasUnit = Boolean(match[2]);
     if (!isNaN(val)) {
-      if (val >= 20 && val <= 50) return true;
+      const isCriticalLow = hasUnit ? (val > 0 && val <= 50) : (val >= 15 && val <= 50);
+      if (isCriticalLow) return true;
       if (val > 50) detectedNumericResult = false;
     }
   }
