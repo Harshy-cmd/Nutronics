@@ -5,6 +5,8 @@ export interface FoodItem {
   name: string;
   category: string;
   servingSize: string;
+  servingGrams: number | null;
+  nutrientBasis: "per_100g" | "per_serving";
   calories: number | null;
   proteinG: number | null;
   carbsG: number | null;
@@ -53,10 +55,25 @@ export function toFoodItem(row: any): FoodItem | null {
     preparationState = "raw";
   }
 
+  // Derive servingGrams and nutrientBasis
+  let servingGrams: number | null = null;
+  const gramsMatch = (row.servingSize || "").match(/(\d+(?:\.\d+)?)\s*g\b/i);
+  if (gramsMatch) {
+    servingGrams = parseFloat(gramsMatch[1]);
+  } else if (/1\s*cup/i.test(row.servingSize || "")) {
+    servingGrams = 150;
+  }
+
+  const isStandardIfct = String(row.id || "").startsWith("IFCT-") && row.source === "IFCT2017";
+  const nutrientBasis: "per_100g" | "per_serving" = isStandardIfct ? "per_100g" : "per_serving";
+  if (isStandardIfct && !servingGrams) {
+    servingGrams = 100;
+  }
+
   // Derive servingBasis
   let servingBasis = row.servingSize || "100 g";
   if (preparationState === "raw" && /\b(rice|wheat|dal|lentil|beans)\b/i.test(lowerName)) {
-    servingBasis += " (raw dry weight; expands ~2.5-3x on cooking)";
+    servingBasis += " (raw dry weight; approx. expands on cooking)";
   } else if (preparationState === "cooked") {
     servingBasis += " (cooked portion)";
   }
@@ -66,6 +83,8 @@ export function toFoodItem(row: any): FoodItem | null {
     name: row.name,
     category: row.category,
     servingSize: row.servingSize,
+    servingGrams,
+    nutrientBasis,
     // Exclude numeric values if LEGACY_UNVERIFIED
     calories: isLegacy ? null : (row.calories ?? null),
     proteinG: isLegacy ? null : (row.proteinG ?? null),

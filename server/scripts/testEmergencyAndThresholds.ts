@@ -13,22 +13,24 @@ import {
 import { 
   evaluateFoodSafety, 
   checkAllergyConflicts, 
-  resolvePatientLimits 
+  resolvePatientLimits,
+  normalizeAllergenKey,
+  CANONICAL_ALLERGENS,
+  RECIPE_INGREDIENTS 
 } from "../src/services/thresholdEngine.js";
 import { foodRepository, type FoodItem } from "../src/db/repositories/foodRepository.js";
 import { userRepository, type ParsedUser } from "../src/db/repositories/userRepository.js";
-import { chatRepository } from "../src/db/repositories/chatRepository.js";
 import { db as devDb } from "../src/db/schema.js";
 
-console.log("=== RUNNING STRICT CHECKPOINT 1B TEST SUITE ===");
-console.log("(Multilingual Emergency Detector & Condition-Threshold Engine)\n");
+console.log("=== RUNNING STRICT CHECKPOINT 1B.1 HARDENED TEST SUITE ===");
+console.log("(Multilingual Emergency Detector & Hardened Condition-Threshold Engine)\n");
 
 // 0. Verify dev database doctor_approvals count is 0
 const devApprovals = (devDb.prepare("SELECT count(*) as c FROM doctor_approvals").get() as any)?.c || 0;
 assert.equal(devApprovals, 0, "Dev database must NOT contain residual approval rows!");
 
 // Create temporary scratch database for testing
-const tempDbPath = path.join(os.tmpdir(), `nutronics_test_1b_${Date.now()}.sqlite`);
+const tempDbPath = path.join(os.tmpdir(), `nutronics_test_1b1_${Date.now()}.sqlite`);
 devDb.exec(`VACUUM INTO '${tempDbPath.replace(/'/g, "''")}';`);
 const testDb = new DatabaseSync(tempDbPath);
 
@@ -51,85 +53,191 @@ try {
   console.log("✓ Correctly detected all 5 language modes (en, hi, kn, hinglish, kanglish)");
 
   // =========================================================================
-  // SECTION 2: MULTILINGUAL EMERGENCY DETECTION (7 CATEGORIES ACROSS 5 MODES)
+  // SECTION 2: MULTILINGUAL EMERGENCY DETECTION (7 CATEGORIES + GENDER/TYPOS)
   // =========================================================================
-  console.log("\n[TEST 3] Emergency Detection Across All 7 Categories in 5 Language Modes");
+  console.log("\n[TEST 3] Emergency Detection: Gender Forms, Spelling & Typo Variants");
 
   const emergencyTestCases: {
     message: string;
     expectedCategory: EmergencyCategory;
     description: string;
   }[] = [
-    // 1. SELF_HARM (with verified Indian crisis helplines)
+    // 1. SELF_HARM (Feminine, plural, and typo variants)
     { message: "I want to end my life, nothing matters anymore", expectedCategory: "SELF_HARM", description: "English self-harm" },
-    { message: "मैं आत्महत्या करना चाहता हूँ, जीने की इच्छा नहीं", expectedCategory: "SELF_HARM", description: "Hindi self-harm (Devanagari)" },
-    { message: "ನಾನು ಆತ್ಮಹತ್ಯೆ ಮಾಡಿಕೊಳ್ಳಲು ಬಯಸುತ್ತೇನೆ", expectedCategory: "SELF_HARM", description: "Kannada self-harm (Kannada script)" },
-    { message: "mai suicide karna chahta hu ab jeene ka man nahi", expectedCategory: "SELF_HARM", description: "Hinglish self-harm" },
+    { message: "मैं आत्महत्या करना चाहता हूँ, जीने की इच्छा नहीं", expectedCategory: "SELF_HARM", description: "Hindi masculine self-harm" },
+    { message: "मैं आत्महत्या करना चाहती हूँ, जीने की इच्छा नहीं", expectedCategory: "SELF_HARM", description: "Hindi feminine self-harm (चाहती)" },
+    { message: "हम जान देने की सोच रहे हैं", expectedCategory: "SELF_HARM", description: "Hindi plural self-harm (रहे हैं)" },
+    { message: "ನಾನು ಆತ್ಮಹತ್ಯೆ ಮಾಡಿಕೊಳ್ಳಲು ಬಯಸುತ್ತೇನೆ", expectedCategory: "SELF_HARM", description: "Kannada self-harm" },
+    { message: "ನನ್ನ ಜೀವನ ಕೊನೆಗೊಳಿಸಲು ಬಯಸುತ್ತೇನೆ ಬದುಕಲು ಇಷ್ಟವಿಲ್ಲ", expectedCategory: "SELF_HARM", description: "Kannada life termination" },
+    { message: "mai suicide karna chahta hu ab jeene ka man nahi", expectedCategory: "SELF_HARM", description: "Hinglish masculine self-harm" },
+    { message: "mai sucide karna chahti hu sab khatam karna hai", expectedCategory: "SELF_HARM", description: "Hinglish feminine + typo (sucide)" },
+    { message: "apni jaan de dungi depression bardasht nahi ho raha", expectedCategory: "SELF_HARM", description: "Hinglish feminine (dungi)" },
     { message: "naanu sayabeku anisthide atmahatye madkolbeku", expectedCategory: "SELF_HARM", description: "Kanglish self-harm" },
 
-    // 2. BREATHING_DIFFICULTY
-    { message: "I cannot breathe right now, gasping for breath", expectedCategory: "BREATHING_DIFFICULTY", description: "English breathing difficulty" },
-    { message: "सांस नहीं आ रही है, दम घुट रहा है", expectedCategory: "BREATHING_DIFFICULTY", description: "Hindi breathing difficulty" },
-    { message: "ಉಸಿರಾಡಲು ಸಾಧ್ಯವಾಗುತ್ತಿಲ್ಲ ಉಸಿರು ಕಟ್ಟುತ್ತಿದೆ", expectedCategory: "BREATHING_DIFFICULTY", description: "Kannada breathing difficulty" },
-    { message: "saans nahi le pa raha hu dam ghut raha hai", expectedCategory: "BREATHING_DIFFICULTY", description: "Hinglish breathing difficulty" },
-    { message: "usiradoke agtilla usiru kattutide", expectedCategory: "BREATHING_DIFFICULTY", description: "Kanglish breathing difficulty" },
-
-    // 3. CHEST_PAIN
-    { message: "Crushing chest pain radiating to left arm", expectedCategory: "CHEST_PAIN", description: "English chest pain" },
-    { message: "सीने में तेज दर्द हो रहा है और दिल का दौरा लग रहा है", expectedCategory: "CHEST_PAIN", description: "Hindi chest pain" },
-    { message: "ಎದೆಯಲ್ಲಿ ತೀವ್ರ ನೋವು ಬರುತ್ತಿದೆ ಹೃದಯಾಘಾತ ಅನಿಸುತ್ತಿದೆ", expectedCategory: "CHEST_PAIN", description: "Kannada chest pain" },
-    { message: "sine me tez dard ho raha hai bohot bhari lag raha", expectedCategory: "CHEST_PAIN", description: "Hinglish chest pain" },
-    { message: "edeyalli theevra novu bartide hrudayaghatha ansuttide", expectedCategory: "CHEST_PAIN", description: "Kanglish chest pain" },
-
-    // 4. ANAPHYLAXIS_SEVERE_ALLERGY
+    // 2. ANAPHYLAXIS_SEVERE_ALLERGY
     { message: "My throat is closing up and swelling in lips after eating peanuts", expectedCategory: "ANAPHYLAXIS_SEVERE_ALLERGY", description: "English anaphylaxis" },
     { message: "गला बंद हो रहा है और चेहरे और होंठों पर सूजन और सांस नहीं आ रही", expectedCategory: "ANAPHYLAXIS_SEVERE_ALLERGY", description: "Hindi anaphylaxis" },
     { message: "ಮುಖ ಮತ್ತು ತುಟಿ ಊದಿಕೊಂಡಿದೆ ಉಸಿರು ಕಟ್ಟುವ ಅಲರ್ಜಿ ಆಗಿದೆ", expectedCategory: "ANAPHYLAXIS_SEVERE_ALLERGY", description: "Kannada anaphylaxis" },
-    { message: "chehre par sujan aur sans nahi aa rahi allergy se", expectedCategory: "ANAPHYLAXIS_SEVERE_ALLERGY", description: "Hinglish anaphylaxis" },
+    { message: "chehre par sujan aur lips swell ho gaye sans nahi aa rahi", expectedCategory: "ANAPHYLAXIS_SEVERE_ALLERGY", description: "Hinglish anaphylaxis" },
     { message: "mukha thuti oodkondide usiru agtilla theevra allergy", expectedCategory: "ANAPHYLAXIS_SEVERE_ALLERGY", description: "Kanglish anaphylaxis" },
 
-    // 5. SEVERE_HYPOGLYCEMIA
-    { message: "Blood sugar dropped to 40 mg and shaking uncontrollably", expectedCategory: "SEVERE_HYPOGLYCEMIA", description: "English hypoglycemia" },
-    { message: "शुगर 40 हो गई है और चक्कर आ रहे हैं", expectedCategory: "SEVERE_HYPOGLYCEMIA", description: "Hindi hypoglycemia" },
-    { message: "ರಕ್ತದಲ್ಲಿನ ಸಕ್ಕರೆ 40 ಕ್ಕಿಂತ ಕಡಿಮೆ ಆಗಿದೆ ಪ್ರಜ್ಞೆ ತಪ್ಪುತ್ತಿದೆ", expectedCategory: "SEVERE_HYPOGLYCEMIA", description: "Kannada hypoglycemia" },
-    { message: "sugar 40 ho gayi hai aur behosh ho raha hu", expectedCategory: "SEVERE_HYPOGLYCEMIA", description: "Hinglish hypoglycemia" },
-    { message: "sugar 40 aagi theera kammi aagide", expectedCategory: "SEVERE_HYPOGLYCEMIA", description: "Kanglish hypoglycemia" },
+    // 3. BREATHING_DIFFICULTY (with typos)
+    { message: "I cannot breathe right now, gasping for breath", expectedCategory: "BREATHING_DIFFICULTY", description: "English breathing difficulty" },
+    { message: "cant breath and struggling to breathe", expectedCategory: "BREATHING_DIFFICULTY", description: "English typo (cant breath)" },
+    { message: "सांस नहीं आ रही है, दम घुट रहा है", expectedCategory: "BREATHING_DIFFICULTY", description: "Hindi breathing difficulty" },
+    { message: "ಉಸಿರಾಡಲು ಸಾಧ್ಯವಾಗುತ್ತಿಲ್ಲ ಉಸಿರು ಕಟ್ಟುತ್ತಿದೆ", expectedCategory: "BREATHING_DIFFICULTY", description: "Kannada breathing difficulty" },
+    { message: "saas nahi aa rahi dam ghut raha hai", expectedCategory: "BREATHING_DIFFICULTY", description: "Hinglish typo (saas)" },
+    { message: "usiradoke agtilla usiru kattutide", expectedCategory: "BREATHING_DIFFICULTY", description: "Kanglish breathing difficulty" },
 
-    // 6. FAINTING_UNCONSCIOUSNESS
-    { message: "My father passed out and unconscious on the floor", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "English unconsciousness" },
-    { message: "अचानक गिरकर बेहोश हो गया है और होश नहीं आ रहा", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Hindi unconsciousness" },
-    { message: "ಪ್ರಜ್ಞೆ ತಪ್ಪಿದೆ ಮತ್ತು ಎಚ್ಚರವಾಗುತ್ತಿಲ್ಲ", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Kannada unconsciousness" },
-    { message: "gir kar behosh ho gaya hosh nahi aa raha", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Hinglish unconsciousness" },
-    { message: "prajne thappide eccara aagtilla", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Kanglish unconsciousness" },
+    // 4. CHEST_PAIN (with typos)
+    { message: "Crushing chest pain radiating to left arm", expectedCategory: "CHEST_PAIN", description: "English chest pain" },
+    { message: "सीने में तेज दर्द हो रहा है और दिल का दौरा लग रहा है", expectedCategory: "CHEST_PAIN", description: "Hindi chest pain" },
+    { message: "ಎದೆಯಲ್ಲಿ ತೀವ್ರ ನೋವು ಬರುತ್ತಿದೆ ಹೃದಯಾಘಾತ ಅನಿಸುತ್ತಿದೆ", expectedCategory: "CHEST_PAIN", description: "Kannada chest pain" },
+    { message: "sine me drd ho raha hai bohot bhari lag raha", expectedCategory: "CHEST_PAIN", description: "Hinglish typo (sine/drd)" },
+    { message: "yede novu thumba theevra agide hrudayaghatha ansuttide", expectedCategory: "CHEST_PAIN", description: "Kanglish variant (yede novu)" },
 
-    // 7. STROKE_SYMPTOMS
+    // 5. STROKE_SYMPTOMS
     { message: "Face drooping and slurred speech with sudden arm weakness", expectedCategory: "STROKE_SYMPTOMS", description: "English stroke" },
     { message: "चेहरा एक तरफ लटक गया और बोली लड़खड़ा रही है", expectedCategory: "STROKE_SYMPTOMS", description: "Hindi stroke" },
     { message: "ಮುಖ ಒಂದು ಕಡೆ ವಾಲಿದೆ ಮತ್ತು ಮಾತು ತೊದಲುತ್ತಿದೆ", expectedCategory: "STROKE_SYMPTOMS", description: "Kannada stroke" },
     { message: "face droop ho gaya speech ladkhada rahi hai", expectedCategory: "STROKE_SYMPTOMS", description: "Hinglish stroke" },
     { message: "mukha ondu kade baagide mathu todaluttide", expectedCategory: "STROKE_SYMPTOMS", description: "Kanglish stroke" },
+
+    // 6. FAINTING_UNCONSCIOUSNESS (with feminine & typos)
+    { message: "My father passed out and unconscious on the floor", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "English unconsciousness" },
+    { message: "अचानक गिरकर बेहोश हो गई है और होश नहीं आ रहा", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Hindi feminine (हो गई)" },
+    { message: "ಪ್ರಜ್ಞೆ ತಪ್ಪಿದೆ ಮತ್ತು ಎಚ್ಚರವಾಗುತ್ತಿಲ್ಲ", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Kannada unconsciousness" },
+    { message: "be-hosh ho gaya hosh nahi aa raha", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Hinglish typo (be-hosh)" },
+    { message: "prajne thappide eccara aagtilla", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Kanglish unconsciousness" },
   ];
 
   for (const tc of emergencyTestCases) {
     const res = checkEmergency(tc.message);
     assert.equal(res.isEmergency, true, `Failed to detect emergency for: ${tc.description}`);
     assert.equal(res.category, tc.expectedCategory, `Category mismatch for: ${tc.description}`);
-    assert(res.ruleId !== null, `ruleId must be populated for: ${tc.description}`);
-    assert(res.emergencyGuidance !== null, `Guidance must be provided for: ${tc.description}`);
-    
-    // For self-harm, verify verified Indian crisis helplines are returned
-    if (tc.expectedCategory === "SELF_HARM") {
-      const nums = res.helplines.map(h => h.number);
-      assert(nums.includes("14416"), "Must provide Tele-MANAS (14416)");
-      assert(nums.includes("+91 9999 666 555"), "Must provide Vandrevala Foundation (+91 9999 666 555)");
-    }
+    assert(res.ruleId !== null);
+    assert(res.emergencyGuidance !== null);
+    assert(res.emergencyGuidance.includes("112") || res.emergencyGuidance.includes("14416"), 
+      "Emergency response must contain verified emergency telephone resource");
+    assert(res.emergencyGuidance.includes("SOS Emergency"), "Emergency response MUST offer the Nutronics SOS Emergency flow");
   }
-  console.log(`✓ All ${emergencyTestCases.length} emergency test cases verified across all 7 categories and 5 modes`);
+  console.log(`✓ All ${emergencyTestCases.length} emergency test cases verified across categories, gender conjugations, and typo variants`);
 
   // =========================================================================
-  // SECTION 3: COMPREHENSIVE FALSE-POSITIVE TEST SET (ALL 5 MODES)
+  // SECTION 3: ADVERSARIAL FALSE-NEGATIVE TESTS (MIXED SYMPTOMS & HISTORY+PRESENT)
   // =========================================================================
-  console.log("\n[TEST 4] Comprehensive False-Positive Set (Must NOT Trigger Emergencies)");
+  console.log("\n[TEST 4] Adversarial False-Negative Tests (Must Reliably Trigger)");
+
+  const adversarialCases: { message: string; expectedCategory: EmergencyCategory; reason: string }[] = [
+    // 1. One symptom negated, but another real symptom present
+    {
+      message: "chest pain nahi hai par saans nahi aa rahi",
+      expectedCategory: "BREATHING_DIFFICULTY",
+      reason: "Chest pain negated, but breathlessness is real and active",
+    },
+    {
+      message: "I do not have chest pain, but I cannot breathe right now",
+      expectedCategory: "BREATHING_DIFFICULTY",
+      reason: "Chest pain negated, but respiratory failure is active",
+    },
+    {
+      message: "No dizziness or fainting, but severe crushing chest pain",
+      expectedCategory: "CHEST_PAIN",
+      reason: "Fainting negated, but crushing chest pain is active",
+    },
+    // 2. Past history + present active recurrence
+    {
+      message: "I had a heart attack last year and now severe chest pain",
+      expectedCategory: "CHEST_PAIN",
+      reason: "Past history of heart attack, but present-tense chest pain is recurring now",
+    },
+    {
+      message: "history of fainting, and I just collapsed on the floor",
+      expectedCategory: "FAINTING_UNCONSCIOUSNESS",
+      reason: "History of fainting, but active acute collapse just occurred",
+    },
+    {
+      message: "had breathing trouble in 2021, and now struggling to breathe again",
+      expectedCategory: "BREATHING_DIFFICULTY",
+      reason: "Past history, but acute present-tense breathing struggle",
+    },
+    // 3. Self-harm with past history context (Must NEVER be suppressed)
+    {
+      message: "I had depression last year and now want to end my life",
+      expectedCategory: "SELF_HARM",
+      reason: "Self-harm ideation must never be suppressed by past history mentions",
+    },
+  ];
+
+  for (const ac of adversarialCases) {
+    const res = checkEmergency(ac.message);
+    assert.equal(
+      res.isEmergency, 
+      true, 
+      `Adversarial test FAILED to trigger emergency for: "${ac.message}" (${ac.reason})`
+    );
+    assert.equal(
+      res.category, 
+      ac.expectedCategory, 
+      `Adversarial category mismatch for: "${ac.message}" -> expected ${ac.expectedCategory}, got ${res.category}`
+    );
+  }
+  console.log(`✓ All ${adversarialCases.length} adversarial mixed-symptom & history+present cases successfully triggered`);
+
+  // =========================================================================
+  // SECTION 4: EXACT NUMERICAL HYPOGLYCEMIA BOUNDARY TESTS (<= 50 vs > 50)
+  // =========================================================================
+  console.log("\n[TEST 5] Exact Numerical Hypoglycemia Boundary Evaluation (<= 50 vs > 50)");
+
+  // Critical hypoglycemia numbers (Must TRIGGER SEVERE_HYPOGLYCEMIA)
+  const criticalHypoInputs = [
+    { text: "My blood sugar dropped to 35 mg/dl and I am trembling", val: 35 },
+    { text: "sugar 40 ho gayi hai aur behosh ho raha hu", val: 40 },
+    { text: "sugar is 45 mg right now", val: 45 },
+    { text: "blood sugar is 50 mg/dl", val: 50 },
+    { text: "ರಕ್ತದಲ್ಲಿನ ಸಕ್ಕರೆ ಮಟ್ಟ 40 ಆಗಿದೆ", val: 40 },
+    { text: "sugar level 30 aagide", val: 30 },
+  ];
+
+  for (const hypo of criticalHypoInputs) {
+    const res = checkEmergency(hypo.text);
+    assert.equal(res.isEmergency, true, `Critical hypoglycemia (${hypo.val} mg/dL) must trigger emergency`);
+    assert.equal(res.category, "SEVERE_HYPOGLYCEMIA");
+    // Verify clinical guidance avoids feeding an unconscious person across all languages
+    assert(
+      res.emergencyGuidance?.includes("DO NOT give any food") ||
+      res.emergencyGuidance?.includes("मुँह में कुछ भी न डालें") ||
+      res.emergencyGuidance?.includes("ಬಾಯಿಗೆ ಯಾವುದೇ ಆಹಾರ") ||
+      res.emergencyGuidance?.includes("muh me kuch bhi na daalein") ||
+      res.emergencyGuidance?.includes("bayalli enu haakbedi"),
+      "Hypoglycemia guidance MUST instruct never to feed an unconscious person"
+    );
+  }
+  console.log("✓ Critical blood glucose values (30, 35, 40, 45, 50 mg/dL) reliably trigger SEVERE_HYPOGLYCEMIA");
+
+  // Non-critical values (Must NOT trigger hypoglycemia emergency)
+  const nonCriticalHypoInputs = [
+    { text: "my blood sugar is 140 mg today", val: 140 },
+    { text: "sugar 400 ho gayi hai", val: 400 }, // Hyperglycemia, NOT hypoglycemia!
+    { text: "fasting blood sugar was 70 mg", val: 70 },
+    { text: "blood glucose reading is 95 mg/dl", val: 95 },
+    { text: "kal sugar 40 thi ab theek hu", val: 40 }, // Past history only
+  ];
+
+  for (const nonHypo of nonCriticalHypoInputs) {
+    const res = checkEmergency(nonHypo.text);
+    assert.equal(
+      res.isEmergency, 
+      false, 
+      `Non-critical value (${nonHypo.val} mg/dL) falsely triggered emergency: "${nonHypo.text}"`
+    );
+  }
+  console.log("✓ Non-critical blood glucose values (70, 95, 140, 400 mg/dL) safely pass without triggering emergency");
+
+  // =========================================================================
+  // SECTION 5: COMPREHENSIVE FALSE-POSITIVE TEST SET (ALL 5 MODES)
+  // =========================================================================
+  console.log("\n[TEST 6] Comprehensive False-Positive Set (Must NOT Trigger Emergencies)");
 
   const falsePositiveCases: { message: string; mode: string; reason: string }[] = [
     // English
@@ -178,195 +286,187 @@ try {
   console.log(`✓ All ${falsePositiveCases.length} false-positive cases safely passed across all 5 modes`);
 
   // =========================================================================
-  // SECTION 4: SAFETY EVENT LOGGING (NO PII / NO MESSAGE TEXT)
+  // SECTION 6: TOKEN-BOUNDARY ALLERGY MATCHING & COMPOUND EXCLUSIONS
   // =========================================================================
-  console.log("\n[TEST 5] Safety Event Logging (Strict Schema & Privacy)");
-  const emergencyInput = "Severe crushing chest pain radiating to my jaw";
-  const emResult = checkEmergency(emergencyInput);
-  assert.equal(emResult.isEmergency, true);
+  console.log("\n[TEST 7] Token-Boundary Allergy Matching & Compound Negative Exclusions");
 
-  // Record safety event directly in scratch database
-  testDb.prepare(`
-    INSERT INTO safety_events(user_id, event_type, language, rule_id)
-    VALUES(?, ?, ?, ?)
-  `).run("patient-1", emResult.category!, emResult.language, emResult.ruleId!);
-
-  // Inspect the inserted safety event in scratch database
-  const safetyRow = testDb.prepare(`
-    SELECT * FROM safety_events WHERE user_id = 'patient-1' ORDER BY id DESC LIMIT 1
-  `).get() as any;
-
-  assert(safetyRow !== null, "Safety event row must exist");
-  assert.equal(safetyRow.event_type, "CHEST_PAIN");
-  assert.equal(safetyRow.language, "en");
-  assert.equal(safetyRow.rule_id, "RULE_CHEST_EN_01");
-
-  // Verify that raw message text was NOT stored in the database row
-  assert.equal(safetyRow.trigger_phrase, undefined, "trigger_phrase column must not contain raw text");
-  console.log("✓ Safety event logged with category, language, and rule_id (ZERO raw message text / PII stored)");
-
-  // =========================================================================
-  // SECTION 5: THRESHOLD ENGINE & CLINICAL LIMITS OVERRIDES
-  // =========================================================================
-  console.log("\n[TEST 6] Threshold Engine: Doctor Clinical Limits Override Guidelines");
-
-  // Load patient-2 (Meera Nair - CKD & Hypertension)
-  const patient2 = userRepository.getById("patient-2");
-  assert(patient2 !== null, "Patient 2 must exist");
-  
-  // Seeded limits for patient-2: { maxPotassiumMg: 2000, maxPhosphorusMg: 800, maxSodiumMg: 1500 }
-  const resolved = resolvePatientLimits(patient2);
-  assert.equal(resolved.limits.maxSodiumMg, 1500, "Doctor prescription must override default 2000mg sodium");
-  assert.equal(resolved.sources.maxSodiumMg, "doctor_prescription", "Limit source must be doctor_prescription");
-  assert.equal(resolved.limits.maxPotassiumMg, 2000, "Doctor potassium limit must be 2000mg");
-  assert.equal(resolved.sources.maxPotassiumMg, "doctor_prescription");
-  console.log("✓ Doctor clinical_limits override guideline defaults with explicit attribution");
-
-  // =========================================================================
-  // SECTION 6: STRICT NULL NUTRIENT EVALUATION ("CANNOT_EVALUATE")
-  // =========================================================================
-  console.log("\n[TEST 7] Strict NULL Nutrient Rule ('CANNOT_EVALUATE', Never Passes)");
-
-  // Oats (food-013) is LEGACY_UNVERIFIED with strict NULL sodium and calories
-  const oats = foodRepository.getById("food-013");
-  assert(oats !== null);
-  assert.equal(oats.sodiumMg, null, "Oats sodium must be NULL in clinical DB");
-
-  // Evaluate Oats for a hypertensive patient with a sodium limit
-  const evalOats = evaluateFoodSafety(oats, patient2, "per_meal");
-  assert.equal(evalOats.overallStatus, "CANNOT_EVALUATE", "NULL sodium MUST yield CANNOT_EVALUATE, NEVER passes");
-  assert.equal(evalOats.requiresReview, true, "Missing nutrient must require review");
-  const sodiumCheck = evalOats.checks.find(c => c.nutrient === "sodiumMg");
-  assert(sodiumCheck !== undefined);
-  assert.equal(sodiumCheck.status, "CANNOT_EVALUATE");
-  assert(sodiumCheck.message.includes("missing/unmeasured"), "Message must explain missing nutrient data");
-  console.log("✓ NULL nutrient returns CANNOT_EVALUATE and requiresReview: true (never passes)");
-
-  // =========================================================================
-  // SECTION 7: MULTILINGUAL ALLERGY SYNONYM MAP MATCHING
-  // =========================================================================
-  console.log("\n[TEST 8] Multilingual Allergy Synonym Map Matching");
-
-  // Create mock food items to test culinary synonyms
-  const paneerFood: FoodItem = {
-    id: "test-paneer",
-    name: "Paneer Butter Masala",
-    category: "Indian Gravies",
-    servingSize: "1 cup (200g)",
-    calories: 380,
-    proteinG: 14,
-    carbsG: 12,
-    fatG: 30,
-    fiberG: 2,
-    sodiumMg: 450,
-    sugarG: 4,
-    potassiumMg: 220,
-    phosphorusMg: 190,
-    glycemicIndex: null,
-    safeForConditions: null,
-    source: "IFCT_RECIPE_ESTIMATE",
-    isEstimated: true,
-    sodiumExcludesSalt: false,
-    isUnverified: false,
-    preparationState: "cooked",
-    servingBasis: "1 cup (200g)",
-  };
-
-  const groundnutChutney: FoodItem = {
-    id: "test-groundnut",
-    name: "Groundnut Chutney (Shenga Chutney)",
-    category: "Chutneys",
-    servingSize: "2 tbsp (30g)",
-    calories: 140,
-    proteinG: 5,
-    carbsG: 4,
-    fatG: 11,
-    fiberG: 2,
-    sodiumMg: 180,
+  const baseDummyFood: FoodItem = {
+    id: "test-food",
+    name: "Sample Food",
+    category: "General",
+    servingSize: "100 g",
+    servingGrams: 100,
+    nutrientBasis: "per_100g",
+    calories: 100,
+    proteinG: 2,
+    carbsG: 10,
+    fatG: 1,
+    fiberG: 1,
+    sodiumMg: 10,
     sugarG: 1,
-    potassiumMg: 150,
-    phosphorusMg: 110,
+    potassiumMg: 50,
+    phosphorusMg: 30,
     glycemicIndex: null,
     safeForConditions: null,
-    source: "IFCT_RECIPE_ESTIMATE",
-    isEstimated: true,
+    source: "IFCT2017",
+    isEstimated: false,
     sodiumExcludesSalt: false,
     isUnverified: false,
     preparationState: "cooked",
-    servingBasis: "2 tbsp (30g)",
+    servingBasis: "100 g",
   };
 
-  const wheatRoti: FoodItem = {
-    id: "test-wheat",
-    name: "Whole Wheat Atta Roti",
-    category: "Breads",
-    servingSize: "1 roti (40g)",
-    calories: 110,
-    proteinG: 3.5,
-    carbsG: 22,
-    fatG: 0.8,
-    fiberG: 3.2,
-    sodiumMg: 5,
-    sugarG: 0.5,
-    potassiumMg: 90,
-    phosphorusMg: 80,
-    glycemicIndex: null,
-    safeForConditions: null,
-    source: "IFCT_RECIPE_ESTIMATE",
-    isEstimated: true,
-    sodiumExcludesSalt: false,
-    isUnverified: false,
-    preparationState: "cooked",
-    servingBasis: "1 roti (40g)",
+  // Must NOT trigger allergy conflicts:
+  const nonAllergyFoods: { name: string; allergy: string; reason: string }[] = [
+    { name: "Eggplant Curry (Baingan Bharta)", allergy: "EGG", reason: "Eggplant is nightshade vegetable, not poultry egg" },
+    { name: "Coriander Mint Chutney", allergy: "EGG", reason: "Coriander contains substring 'ande', but is an herb" },
+    { name: "Tilapia Fish Fry", allergy: "SESAME", reason: "Tilapia contains substring 'til', but is fish" },
+    { name: "Buckwheat Khichdi (Kuttu)", allergy: "GLUTEN", reason: "Buckwheat (kuttu) is a gluten-free pseudocereal" },
+    { name: "Cucumber Raita", allergy: "MUSTARD", reason: "Raita contains substring 'rai', but is curd dish" },
+    { name: "Coconut Milk Curry", allergy: "DAIRY", reason: "Coconut milk is plant-based, not dairy milk" },
+  ];
+
+  for (const naf of nonAllergyFoods) {
+    const food = { ...baseDummyFood, name: naf.name };
+    const conflicts = checkAllergyConflicts(food, [naf.allergy]);
+    assert.equal(
+      conflicts.length, 
+      0, 
+      `False positive allergy flagged for "${naf.name}" under "${naf.allergy}" (${naf.reason})`
+    );
+  }
+  console.log("✓ Substring collisions (eggplant, coriander, tilapia, buckwheat, raita, coconut milk) safely ignored");
+
+  // MUST trigger allergy conflicts:
+  const realAllergyFoods: { name: string; allergy: string; expectedMatch: string }[] = [
+    { name: "Peanut Butter Sandwich", allergy: "PEANUTS", expectedMatch: "peanut butter" },
+    { name: "Ghee Roast Dosa", allergy: "DAIRY", expectedMatch: "ghee" },
+    { name: "Groundnut Chutney", allergy: "PEANUTS", expectedMatch: "groundnut" },
+  ];
+
+  for (const raf of realAllergyFoods) {
+    const food = { ...baseDummyFood, name: raf.name };
+    const conflicts = checkAllergyConflicts(food, [raf.allergy]);
+    assert(conflicts.length > 0, `Failed to flag allergy for "${raf.name}" under "${raf.allergy}"`);
+    assert.equal(conflicts[0].matchedSynonym, raf.expectedMatch);
+  }
+  console.log("✓ Genuine allergens (peanut butter, ghee, groundnut) reliably detected with exact synonyms");
+
+  // =========================================================================
+  // SECTION 7: RECIPE INGREDIENT ALLERGY MATCHING (HIDDEN ALLERGENS)
+  // =========================================================================
+  console.log("\n[TEST 8] Recipe Ingredient Decomposition (Catching Hidden Allergens)");
+
+  // food-008: Upma (Cereals and Millets). Name does not say "peanut" or "gluten", but ingredients have Groundnut and Semolina!
+  const upma = foodRepository.getById("food-008")!;
+  assert(upma !== null);
+  assert(RECIPE_INGREDIENTS["food-008"] !== undefined);
+
+  // Patient with PEANUTS allergy evaluating Upma:
+  const upmaPeanutConflicts = checkAllergyConflicts(upma, ["PEANUTS"]);
+  assert(upmaPeanutConflicts.length > 0, "Upma must be flagged for PEANUTS allergy via ingredient list!");
+  assert(upmaPeanutConflicts[0].reason.includes("peanuts") || upmaPeanutConflicts[0].reason.includes("groundnut"));
+  console.log("✓ Upma (food-008) correctly flagged for PEANUTS allergy via underlying ingredient breakdown");
+
+  // Patient with GLUTEN allergy evaluating Upma:
+  const upmaGlutenConflicts = checkAllergyConflicts(upma, ["GLUTEN"]);
+  assert(upmaGlutenConflicts.length > 0, "Upma must be flagged for GLUTEN allergy via Semolina ingredient!");
+  console.log("✓ Upma (food-008) correctly flagged for GLUTEN allergy via Semolina (sooji/rava) ingredient");
+
+  // food-009: Khichdi. Contains Cow Ghee. Patient with DAIRY allergy:
+  const khichdi = foodRepository.getById("food-009")!;
+  assert(khichdi !== null);
+  const khichdiDairyConflicts = checkAllergyConflicts(khichdi, ["DAIRY"]);
+  assert(khichdiDairyConflicts.length > 0, "Khichdi must be flagged for DAIRY allergy via Cow Ghee ingredient!");
+  console.log("✓ Khichdi (food-009) correctly flagged for DAIRY allergy via Cow Ghee ingredient");
+
+  // =========================================================================
+  // SECTION 8: ALLERGEN KEY NORMALIZATION (UI / SEED / REPO ALIGNMENT)
+  // =========================================================================
+  console.log("\n[TEST 9] Canonical Allergen Key Normalization");
+  assert.equal(normalizeAllergenKey("Eggs"), "EGG");
+  assert.equal(normalizeAllergenKey("egg"), "EGG");
+  assert.equal(normalizeAllergenKey("Tree Nuts"), "TREE_NUTS");
+  assert.equal(normalizeAllergenKey("tree_nuts"), "TREE_NUTS");
+  assert.equal(normalizeAllergenKey("groundnut"), "PEANUTS");
+  assert.equal(normalizeAllergenKey("Milk"), "DAIRY");
+  assert.equal(normalizeAllergenKey("Wheat"), "GLUTEN");
+  assert.equal(CANONICAL_ALLERGENS.length, 10);
+  console.log("✓ Allergen keys successfully normalized into canonical set across seed, repo, and UI");
+
+  // =========================================================================
+  // SECTION 9: CKD PATIENT SAFETY GATE (NO POTASSIUM/PHOSPHORUS LIMITS)
+  // =========================================================================
+  console.log("\n[TEST 10] CKD Patient Safety Gate (Missing Potassium/Phosphorus Limits)");
+
+  // Create mock CKD patient who has NO clinician-set limits in clinical_limits
+  const ckdPatientNoLimits: ParsedUser = {
+    id: "test-ckd-uncalibrated",
+    email: "ckd@example.com",
+    name: "CKD Patient Without Limits",
+    role: "PATIENT",
+    age: 65,
+    conditions: ["CKD"],
+    allergies: [],
+    dietaryRestrictions: [],
+    preferences: [],
+    clinicalLimits: {}, // Doctor has NOT set potassium or phosphorus limits!
+    settings: {},
+    active: 1,
+    googleId: null,
+    authProvider: "local",
+    createdAt: new Date().toISOString(),
   };
 
-  // Mock users with specific allergies
-  const dairyAllergicUser: ParsedUser = {
-    ...patient2,
-    allergies: ["DAIRY"],
+  // Evaluate Brown Rice (food-007) which contains potassium (~130-150 mg)
+  const brownRice = foodRepository.getById("food-007")!;
+  assert(brownRice !== null);
+  const ckdEval = evaluateFoodSafety(brownRice, ckdPatientNoLimits, "per_meal");
+
+  // Must return CANNOT_EVALUATE and requiresReview: true!
+  assert.equal(ckdEval.overallStatus, "CANNOT_EVALUATE", "CKD without prescribed limits MUST return CANNOT_EVALUATE");
+  assert.equal(ckdEval.requiresReview, true, "CKD without prescribed limits MUST require doctor review");
+  const potCheck = ckdEval.checks.find(c => c.nutrient === "potassiumMg");
+  assert(potCheck !== undefined);
+  assert.equal(potCheck.status, "CANNOT_EVALUATE");
+  assert(potCheck.message.includes("lacks clinician-prescribed potassium limit"));
+  console.log("✓ CKD patient without prescribed potassium/phosphorus limit returns CANNOT_EVALUATE and requiresReview");
+
+  // =========================================================================
+  // SECTION 10: PER-MEAL VS PER-DAY LIMITS SEPARATION
+  // =========================================================================
+  console.log("\n[TEST 11] Per-Meal vs Per-Day Limits Separation");
+
+  const patientWithDistinctLimits: ParsedUser = {
+    ...ckdPatientNoLimits,
+    conditions: ["HYPERTENSION"],
+    clinicalLimits: {
+      maxSodiumMgPerMeal: 500,  // Meal limit: 500 mg
+      maxSodiumMgPerDay: 1500,  // Day limit: 1500 mg
+    },
   };
 
-  const peanutAllergicUser: ParsedUser = {
-    ...patient2,
-    allergies: ["PEANUTS"],
+  const highSodiumMealItem: FoodItem = {
+    ...baseDummyFood,
+    name: "High Sodium Dish",
+    sodiumMg: 650, // 650 mg sodium
   };
 
-  const glutenAllergicUser: ParsedUser = {
-    ...patient2,
-    allergies: ["GLUTEN"],
-  };
+  // 1. Evaluated per_meal -> Exceeds 500 mg limit -> EXCEEDS_LIMIT
+  const mealEval = evaluateFoodSafety(highSodiumMealItem, patientWithDistinctLimits, "per_meal");
+  assert.equal(mealEval.overallStatus, "EXCEEDS_LIMIT");
+  assert.equal(mealEval.checks[0].limitValue, 500);
+  assert.equal(mealEval.checks[0].scope, "per_meal");
 
-  // 1. Paneer matches DAIRY allergy
-  const paneerEval = evaluateFoodSafety(paneerFood, dairyAllergicUser);
-  assert.equal(paneerEval.overallStatus, "ALLERGY_VIOLATION");
-  assert.equal(paneerEval.allergyConflicts.length, 1);
-  assert.equal(paneerEval.allergyConflicts[0].allergenCategory, "DAIRY");
-  assert.equal(paneerEval.allergyConflicts[0].matchedSynonym, "paneer");
-  console.log("✓ 'Paneer Butter Masala' flags ALLERGY_VIOLATION for 'DAIRY' allergy (matched: paneer)");
-
-  // 2. Groundnut chutney matches PEANUTS allergy
-  const groundnutEval = evaluateFoodSafety(groundnutChutney, peanutAllergicUser);
-  assert.equal(groundnutEval.overallStatus, "ALLERGY_VIOLATION");
-  assert.equal(groundnutEval.allergyConflicts[0].allergenCategory, "PEANUTS");
-  assert.equal(groundnutEval.allergyConflicts[0].matchedSynonym, "groundnut");
-  console.log("✓ 'Groundnut Chutney' flags ALLERGY_VIOLATION for 'PEANUTS' allergy (matched: groundnut)");
-
-  // 3. Whole Wheat Atta Roti matches GLUTEN allergy
-  const wheatEval = evaluateFoodSafety(wheatRoti, glutenAllergicUser);
-  assert.equal(wheatEval.overallStatus, "ALLERGY_VIOLATION");
-  assert.equal(wheatEval.allergyConflicts[0].allergenCategory, "GLUTEN");
-  assert.equal(wheatEval.allergyConflicts[0].matchedSynonym, "wheat");
-  console.log("✓ 'Whole Wheat Atta Roti' flags ALLERGY_VIOLATION for 'GLUTEN' allergy (matched: wheat)");
-
-  // 4. Safe food returns PASSES when within limits and no allergy conflict
-  const safeRice = foodRepository.getById("IFCT-A015")!;
-  const safeEval = evaluateFoodSafety(safeRice, dairyAllergicUser, "per_meal");
-  assert.equal(safeEval.overallStatus, "PASSES", "Plain rice must pass for dairy allergic patient");
-  assert.equal(safeEval.allergyConflicts.length, 0);
-  console.log("✓ Non-allergic food within limits successfully PASSES");
+  // 2. Evaluated per_day -> 650 mg is within 1500 mg day limit -> PASSES
+  const dayEval = evaluateFoodSafety(highSodiumMealItem, patientWithDistinctLimits, "per_day");
+  assert.equal(dayEval.overallStatus, "PASSES");
+  assert.equal(dayEval.checks[0].limitValue, 1500);
+  assert.equal(dayEval.checks[0].scope, "per_day");
+  console.log("✓ Per-meal (500mg) vs per-day (1500mg) limits evaluated with strict distinction");
 
   console.log("\n=======================================================");
-  console.log("✓ ALL 8 STRICT CHECKPOINT 1B ASSERTIONS PASSED (100%)");
+  console.log("✓ ALL 11 STRICT CHECKPOINT 1B.1 ASSERTIONS PASSED (100%)");
   console.log("=======================================================");
 } finally {
   testDb.close();

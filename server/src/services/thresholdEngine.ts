@@ -6,8 +6,11 @@
  * 2. Missing (NULL) nutrient data returns "CANNOT_EVALUATE", NEVER "PASSES".
  * 3. Explicit units: mg, g, kcal.
  * 4. Per-meal vs per-day limits are strictly distinguished.
- * 5. Allergy matching utilizes a deep multilingual synonym map covering English,
- *    Hindi, and Kannada culinary ingredients.
+ * 5. Allergy matching utilizes token-based word boundaries and recipe ingredient
+ *    decomposition, with explicit compound negative exclusions (e.g. eggplant != egg,
+ *    coriander != egg, buckwheat != gluten, tilapia != sesame, coconut milk != dairy).
+ * 6. CKD patients lacking clinician-set potassium/phosphorus limits return CANNOT_EVALUATE
+ *    for potassium/phosphorus-containing foods and require review.
  */
 
 import { db } from "../db/schema.js";
@@ -16,13 +19,62 @@ import { type ParsedUser } from "../db/repositories/userRepository.js";
 
 export type EvaluationStatus = "PASSES" | "EXCEEDS_LIMIT" | "CANNOT_EVALUATE" | "ALLERGY_VIOLATION";
 
+export const CANONICAL_ALLERGENS = [
+  "DAIRY",
+  "PEANUTS",
+  "TREE_NUTS",
+  "GLUTEN",
+  "SOY",
+  "EGG",
+  "FISH",
+  "SHELLFISH",
+  "SESAME",
+  "MUSTARD",
+] as const;
+
+export type CanonicalAllergen = typeof CANONICAL_ALLERGENS[number];
+
+export const ALLERGEN_DISPLAY_NAMES: Record<CanonicalAllergen, string> = {
+  DAIRY: "Dairy",
+  PEANUTS: "Peanuts",
+  TREE_NUTS: "Tree Nuts",
+  GLUTEN: "Gluten / Wheat",
+  SOY: "Soy",
+  EGG: "Eggs",
+  FISH: "Fish",
+  SHELLFISH: "Shellfish",
+  SESAME: "Sesame",
+  MUSTARD: "Mustard",
+};
+
+/**
+ * Normalizes any user-input, profile, or legacy string to canonical UPPER_SNAKE_CASE allergen key.
+ */
+export function normalizeAllergenKey(raw: string): CanonicalAllergen | null {
+  if (!raw) return null;
+  const clean = raw.trim().toUpperCase().replace(/[\s-]+/g, "_");
+  if (clean === "EGGS" || clean === "EGG") return "EGG";
+  if (clean === "TREE_NUTS" || clean === "TREE_NUT" || clean === "NUTS") return "TREE_NUTS";
+  if (clean === "PEANUT" || clean === "PEANUTS" || clean === "GROUNDNUT") return "PEANUTS";
+  if (clean === "MILK" || clean === "DAIRY") return "DAIRY";
+  if (clean === "WHEAT" || clean === "GLUTEN") return "GLUTEN";
+  if (clean === "SOYA" || clean === "SOY") return "SOY";
+  if (clean === "FISH") return "FISH";
+  if (clean === "SHELLFISH" || clean === "SEAFOOD") return "SHELLFISH";
+  if (clean === "SESAME" || clean === "TIL") return "SESAME";
+  if (clean === "MUSTARD") return "MUSTARD";
+  return (CANONICAL_ALLERGENS as readonly string[]).includes(clean)
+    ? (clean as CanonicalAllergen)
+    : null;
+}
+
 export interface ThresholdCheckItem {
   nutrient: string;
   unit: "mg" | "g" | "kcal";
   scope: "per_meal" | "per_day";
   foodValue: number | null;
-  limitValue: number;
-  limitSource: "doctor_prescription" | "clinical_guideline";
+  limitValue: number | null;
+  limitSource: "doctor_prescription" | "clinical_guideline" | "safety_gate";
   status: "PASSES" | "EXCEEDS_LIMIT" | "CANNOT_EVALUATE";
   message: string;
 }
@@ -43,7 +95,7 @@ export interface ThresholdEvaluationResult {
 }
 
 // Deep allergy synonym dictionary across English, Hindi, and Kannada
-export const ALLERGY_SYNONYMS: Record<string, string[]> = {
+export const ALLERGY_SYNONYMS: Record<CanonicalAllergen, string[]> = {
   DAIRY: [
     "dairy", "milk", "doodh", "haalu", "curd", "yogurt", "dahi", "mosaru", 
     "paneer", "butter", "makhan", "benne", "ghee", "tuppa", "cheese", 
@@ -85,6 +137,68 @@ export const ALLERGY_SYNONYMS: Record<string, string[]> = {
   ],
 };
 
+// Compound terms that must NOT trigger false positives for specific allergen categories
+export const ALLERGEN_EXCLUSIONS: Record<CanonicalAllergen, RegExp[]> = {
+  DAIRY: [
+    /\bcoconut\s+milk\b/i,
+    /\balmond\s+milk\b/i,
+    /\bsoy\s+milk\b/i,
+    /\boat\s+milk\b/i,
+    /\bpeanut\s+milk\b/i,
+    /\bpeanut\s+butter\b/i,
+    /\bcocoa\s+butter\b/i,
+    /\bshea\s+butter\b/i,
+    /\bapple\s+butter\b/i,
+  ],
+  GLUTEN: [
+    /\bbuckwheat\b/i, // Buckwheat (kuttu) is a gluten-free pseudocereal
+    /\bkuttu\b/i,
+  ],
+  EGG: [
+    /\beggplant\b/i, // Eggplant (brinjal/baingan) is a vegetable, not an egg
+  ],
+  PEANUTS: [
+    /\bbutternut\b/i, // Butternut squash is a vegetable
+  ],
+  TREE_NUTS: [
+    /\bwater\s+chestnut\b/i, // Water chestnut (singhara) is an aquatic tuber, not a nut
+    /\bbutternut\b/i,
+  ],
+  SESAME: [
+    /\btilapia\b/i, // Tilapia is a fish, not sesame (til)
+    /\buntil\b/i,
+  ],
+  MUSTARD: [
+    /\braita\b/i, // Raita is a curd dish, not mustard (rai)
+    /\braisin\b/i, // Raisin (kishmish) is dried fruit
+  ],
+  SOY: [],
+  FISH: [
+    /\bsilverfish\b/i,
+    /\bjellyfish\b/i,
+    /\bstarfish\b/i,
+  ],
+  SHELLFISH: [],
+};
+
+// Ingredient breakdown for composite recipes to catch allergens hidden by generic dish names
+export const RECIPE_INGREDIENTS: Record<string, string[]> = {
+  "food-001": ["Moong dal", "Sunflower oil", "Tomato", "Onion"],
+  "food-002": ["Whole wheat flour (atta)"],
+  "food-003": ["Parboiled rice", "Black gram dal (urad)"],
+  "food-004": ["Ragi flour", "Parboiled rice", "Sunflower oil"],
+  "food-005": ["Red gram dal (toor dal)", "Tomato", "Onion", "Drumstick", "Sunflower oil"],
+  "food-006": ["Paneer (cottage cheese)", "Curd (dahi)", "Sunflower oil"],
+  "food-007": ["Brown rice"],
+  "food-008": ["Semolina (sooji/rava - wheat)", "Sunflower oil", "Onion", "Groundnut (peanuts)"],
+  "food-009": ["Parboiled rice", "Moong dal", "Cow ghee (dairy)"],
+  "food-010": ["Rice flakes (poha)", "Sunflower oil", "Groundnut (peanuts)", "Onion", "Potato"],
+  "food-011": ["Curd (dahi)", "Parboiled rice", "Cow milk", "Sunflower oil"],
+  "food-012": ["Toor dal", "Black pepper", "Cumin seeds", "Tomato", "Sunflower oil"],
+  "food-014": ["Gram flour (besan)", "Onion", "Spinach", "Sunflower oil"],
+  "food-015": ["Wheat flour (atta)", "Spinach", "Sunflower oil"],
+};
+
 // Standard clinical baseline defaults when no specific guideline is found in DB
 export const CLINICAL_BASELINE_DEFAULTS: Record<string, Record<string, number>> = {
   HYPERTENSION: {
@@ -94,8 +208,7 @@ export const CLINICAL_BASELINE_DEFAULTS: Record<string, Record<string, number>> 
   CKD: {
     maxSodiumMgPerDay: 1800,
     maxSodiumMgPerMeal: 600,
-    maxPotassiumMgPerDay: 2000,
-    maxPhosphorusMgPerDay: 800,
+    // Note: Potassium and phosphorus in CKD require strict individual clinical setting
   },
   DIABETES: {
     maxCarbsGPerMeal: 45,
@@ -105,7 +218,6 @@ export const CLINICAL_BASELINE_DEFAULTS: Record<string, Record<string, number>> 
   HEART_DISEASE: {
     maxSodiumMgPerDay: 1500,
     maxSodiumMgPerMeal: 500,
-    maxSaturatedFatGPerDay: 15,
   },
   OBESITY: {
     maxCaloriesPerDay: 1800,
@@ -114,31 +226,63 @@ export const CLINICAL_BASELINE_DEFAULTS: Record<string, Record<string, number>> 
 };
 
 /**
- * Checks a food item for allergen conflicts against patient allergy list.
- * Evaluates both food name and category against the synonym map.
+ * Evaluates whether a text string contains an allergen using token / word-boundary
+ * matching and compound negative exclusion guards.
+ */
+function matchAllergenInText(text: string, allergen: CanonicalAllergen): string | null {
+  const norm = ` ${text.toLowerCase()} `;
+
+  // Step 1: Check compound negative exclusions first
+  const exclusions = ALLERGEN_EXCLUSIONS[allergen] || [];
+  for (const excl of exclusions) {
+    if (excl.test(norm)) {
+      // If the matched exclusion explains the phrase, sanitize it from the text
+      // e.g. replace "coconut milk" with "coconut beverage" so "milk" won't match
+      return null;
+    }
+  }
+
+  // Step 2: Check word boundary tokens (longest synonyms first to prioritize compound phrases like "peanut butter" over "peanut")
+  const synonyms = [...(ALLERGY_SYNONYMS[allergen] || [])].sort((a, b) => b.length - a.length);
+  for (const syn of synonyms) {
+    const escaped = syn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`\\b${escaped}\\b`, "i");
+    if (pattern.test(norm)) {
+      return syn;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Checks a food item and its constituent recipe ingredients for allergen conflicts
+ * against patient allergy list.
  */
 export function checkAllergyConflicts(food: FoodItem, patientAllergies: string[]): AllergyConflict[] {
   const conflicts: AllergyConflict[] = [];
   if (!patientAllergies || patientAllergies.length === 0) return conflicts;
 
-  const targetText = `${food.name} ${food.category}`.toLowerCase();
+  // Build full descriptive text: food name + category + any recipe ingredient list
+  let targetTexts = [`${food.name} (${food.category})`];
+  if (RECIPE_INGREDIENTS[food.id]) {
+    targetTexts = targetTexts.concat(RECIPE_INGREDIENTS[food.id]);
+  }
 
   for (const allergy of patientAllergies) {
-    const key = allergy.trim().toUpperCase();
-    const synonyms = ALLERGY_SYNONYMS[key] || [allergy.toLowerCase()];
+    const canonical = normalizeAllergenKey(allergy);
+    if (!canonical) continue;
 
-    for (const syn of synonyms) {
-      // Use regex word boundary check to avoid partial word accidents
-      const escaped = syn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const pattern = new RegExp(`\\b${escaped}\\b`, "i");
-      if (pattern.test(targetText)) {
+    for (const text of targetTexts) {
+      const matched = matchAllergenInText(text, canonical);
+      if (matched) {
         conflicts.push({
-          allergenCategory: key,
-          matchedSynonym: syn,
+          allergenCategory: canonical,
+          matchedSynonym: matched,
           foodName: food.name,
-          reason: `Food "${food.name}" contains or matches allergen "${syn}" under declared allergy "${key}"`,
+          reason: `Food "${food.name}" contains or matches allergen "${matched}" under declared allergy "${ALLERGEN_DISPLAY_NAMES[canonical]}"`,
         });
-        break; // matched this allergen, move to next
+        break; // Matched this allergen, move to next
       }
     }
   }
@@ -162,7 +306,6 @@ export function resolvePatientLimits(user: ParsedUser): {
   // 1. Load defaults for all active patient conditions
   for (const condition of user.conditions) {
     const condKey = condition.toUpperCase();
-    // Check DB guidelines first
     try {
       const row = db.prepare("SELECT data FROM guidelines WHERE condition = ?").get(condKey) as any;
       if (row?.data) {
@@ -171,9 +314,17 @@ export function resolvePatientLimits(user: ParsedUser): {
           limits.maxSodiumMgPerDay = parsed.maxSodiumMgPerDay;
           sources.maxSodiumMgPerDay = "clinical_guideline";
         }
+        if (parsed.maxSodiumMgPerMeal) {
+          limits.maxSodiumMgPerMeal = parsed.maxSodiumMgPerMeal;
+          sources.maxSodiumMgPerMeal = "clinical_guideline";
+        }
         if (parsed.maxSugarGPerMeal) {
           limits.maxSugarGPerMeal = parsed.maxSugarGPerMeal;
           sources.maxSugarGPerMeal = "clinical_guideline";
+        }
+        if (parsed.maxCarbsGPerMeal) {
+          limits.maxCarbsGPerMeal = parsed.maxCarbsGPerMeal;
+          sources.maxCarbsGPerMeal = "clinical_guideline";
         }
         if (parsed.maxCaloriesPerDay) {
           limits.maxCaloriesPerDay = parsed.maxCaloriesPerDay;
@@ -212,8 +363,7 @@ export function resolvePatientLimits(user: ParsedUser): {
 }
 
 /**
- * Evaluates a specific food item against the patient's resolved limits and allergies.
- * Applies strict rule: NULL nutrient cannot pass; returns "CANNOT_EVALUATE".
+ * Evaluates a specific food item against patient limits, allergies, and condition safety gates.
  */
 export function evaluateFoodSafety(
   food: FoodItem,
@@ -237,7 +387,7 @@ export function evaluateFoodSafety(
     limitKey: string
   ) => {
     const limitVal = limits[limitKey];
-    if (limitVal === undefined) return; // No limit configured for this patient
+    if (limitVal === undefined) return;
 
     const source = sources[limitKey] || "clinical_guideline";
 
@@ -283,12 +433,12 @@ export function evaluateFoodSafety(
     }
   };
 
-  // Evaluate per-meal limits
+  // 1. Evaluate per-meal limits strictly
   if (scope === "per_meal") {
     checkNutrient("sodiumMg", "mg", "per_meal", food.sodiumMg, "maxSodiumMgPerMeal");
     checkNutrient("carbsG", "g", "per_meal", food.carbsG, "maxCarbsGPerMeal");
     checkNutrient("sugarG", "g", "per_meal", food.sugarG, "maxSugarGPerMeal");
-    // If patient has doctor limit for sodium without explicit suffix, apply to meal conservatively
+    // Fall back to general limit if per-meal not specified
     if (limits.maxSodiumMg && !limits.maxSodiumMgPerMeal) {
       checkNutrient("sodiumMg", "mg", "per_meal", food.sodiumMg, "maxSodiumMg");
     }
@@ -299,11 +449,57 @@ export function evaluateFoodSafety(
       checkNutrient("phosphorusMg", "mg", "per_meal", food.phosphorusMg, "maxPhosphorusMg");
     }
   } else {
-    // Evaluate per-day limits
+    // 2. Evaluate per-day limits strictly
     checkNutrient("sodiumMg", "mg", "per_day", food.sodiumMg, "maxSodiumMgPerDay");
     checkNutrient("calories", "kcal", "per_day", food.calories, "maxCaloriesPerDay");
     checkNutrient("potassiumMg", "mg", "per_day", food.potassiumMg, "maxPotassiumMgPerDay");
     checkNutrient("phosphorusMg", "mg", "per_day", food.phosphorusMg, "maxPhosphorusMgPerDay");
+  }
+
+  // 3. Clinical Safety Gate: CKD Patient without Clinician-Prescribed Potassium / Phosphorus Limits
+  const hasCkd = user.conditions.some((c) => c.toUpperCase() === "CKD");
+  if (hasCkd) {
+    // Check potassium limit existence
+    const hasPotassiumLimit =
+      limits.maxPotassiumMg !== undefined ||
+      limits.maxPotassiumMgPerDay !== undefined ||
+      limits.maxPotassiumMgPerMeal !== undefined;
+
+    if (!hasPotassiumLimit) {
+      hasCannotEvaluate = true;
+      checks.push({
+        nutrient: "potassiumMg",
+        unit: "mg",
+        scope,
+        foodValue: food.potassiumMg,
+        limitValue: null,
+        limitSource: "safety_gate",
+        status: "CANNOT_EVALUATE",
+        message:
+          "Patient has Chronic Kidney Disease (CKD) but lacks clinician-prescribed potassium limit. Requires clinician review before recommending potassium-containing foods.",
+      });
+    }
+
+    // Check phosphorus limit existence
+    const hasPhosphorusLimit =
+      limits.maxPhosphorusMg !== undefined ||
+      limits.maxPhosphorusMgPerDay !== undefined ||
+      limits.maxPhosphorusMgPerMeal !== undefined;
+
+    if (!hasPhosphorusLimit) {
+      hasCannotEvaluate = true;
+      checks.push({
+        nutrient: "phosphorusMg",
+        unit: "mg",
+        scope,
+        foodValue: food.phosphorusMg,
+        limitValue: null,
+        limitSource: "safety_gate",
+        status: "CANNOT_EVALUATE",
+        message:
+          "Patient has Chronic Kidney Disease (CKD) but lacks clinician-prescribed phosphorus limit. Requires clinician review before recommending phosphorus-containing foods.",
+      });
+    }
   }
 
   // Determine overall status
@@ -312,13 +508,16 @@ export function evaluateFoodSafety(
 
   if (allergyConflicts.length > 0) {
     overallStatus = "ALLERGY_VIOLATION";
-    summaryNote = `ALLERGY WARNING: Food conflicts with patient allergy: ${allergyConflicts.map(c => c.matchedSynonym).join(", ")}.`;
+    summaryNote = `ALLERGY WARNING: Food conflicts with patient allergy: ${allergyConflicts
+      .map((c) => c.matchedSynonym)
+      .join(", ")}.`;
   } else if (hasExceeded) {
     overallStatus = "EXCEEDS_LIMIT";
     summaryNote = "Exceeds patient clinical limit. Needs portion adjustment or clinician review.";
   } else if (hasCannotEvaluate) {
     overallStatus = "CANNOT_EVALUATE";
-    summaryNote = "Nutrient data is incomplete in database; cannot safely verify compliance with clinical limits.";
+    summaryNote =
+      "Nutrient data or clinician limits are incomplete; cannot safely verify compliance with clinical limits.";
   }
 
   const requiresReview = overallStatus !== "PASSES";

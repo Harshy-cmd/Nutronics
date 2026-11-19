@@ -182,7 +182,7 @@ if (!refreshCols.includes("revoked_at")) {
 }
 
 const safetyCols = (db.prepare("PRAGMA table_info(safety_events)").all() as { name: string }[]).map(c => c.name);
-if (safetyCols.includes("trigger_phrase")) {
+if (safetyCols.includes("trigger_phrase") || safetyCols.includes("trigger_text")) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS safety_events_v2 (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -222,9 +222,15 @@ if (docIdCol && docIdCol.notnull === 1) {
 // Guarded one-time migration for legacy chat rows
 const migrationDoneV3 = db.prepare("SELECT value FROM config WHERE key = 'migration_chat_verified_v3'").get();
 if (!migrationDoneV3) {
-  // Fix any previous target_type and doctor_id in doctor_approvals
-  db.exec("UPDATE doctor_approvals SET target_type = 'LEGACY_CHAT' WHERE target_type = 'CHAT_MESSAGE';");
-  db.exec("UPDATE doctor_approvals SET doctor_id = NULL WHERE doctor_id = 'doctor-1' AND target_type = 'LEGACY_CHAT';");
+  // Strictly target only unverified placeholder rows created by the v2 migration:
+  // (which used target_type = 'CHAT_MESSAGE' and doctor_id = 'doctor-1' for legacy chat rows)
+  db.exec(`
+    UPDATE doctor_approvals 
+    SET doctor_id = NULL, target_type = 'LEGACY_CHAT'
+    WHERE target_type = 'CHAT_MESSAGE' 
+      AND doctor_id = 'doctor-1'
+      AND target_id IN (SELECT CAST(id AS TEXT) FROM chat);
+  `);
 
   // If doctor_note exists and is non-empty, create doctor_approvals record without named clinician attribution
   const verifiedWithDoctor = db.prepare(`

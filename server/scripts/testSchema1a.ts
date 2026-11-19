@@ -71,12 +71,16 @@ try {
   assert.equal(ftsResults[4].name, "Rice, flakes", "Processed rice flakes must rank after plain staple grains");
   assert.equal(ftsResults[5].name, "Rice, puffed", "Processed puffed rice must rank after plain staple grains");
 
-  // Verify preparation state and serving basis metadata
+  // Verify preparation state, serving basis, and normalized basis metadata
   assert.equal(ftsResults[0].preparationState, "raw", "Raw milled rice must have preparationState='raw'");
-  assert(ftsResults[0].servingBasis.includes("raw dry weight"), "Raw rice serving basis must note dry weight expansion");
+  assert.equal(ftsResults[0].nutrientBasis, "per_100g", "IFCT standard grain must have nutrientBasis='per_100g'");
+  assert.equal(ftsResults[0].servingGrams, 100, "IFCT standard grain must have servingGrams=100");
+  assert(ftsResults[0].servingBasis.includes("approx. expands on cooking"), "Raw rice serving basis must note approximate expansion");
   assert.equal(ftsResults[3].preparationState, "cooked", "Brown rice recipe must have preparationState='cooked'");
+  assert.equal(ftsResults[3].nutrientBasis, "per_serving", "Recipe estimate must have nutrientBasis='per_serving'");
+  assert.equal(ftsResults[3].servingGrams, 150, "1 cup cooked brown rice must have servingGrams=150");
   assert(ftsResults[3].servingBasis.includes("cooked"), "Cooked dish must note cooked portion");
-  console.log("✓ FTS5 staple ranking and preparationState/servingBasis verified");
+  console.log("✓ FTS5 staple ranking, preparationState, servingGrams, and nutrientBasis verified");
 
   // [TEST 3] Exclusion of LEGACY_UNVERIFIED numeric nutrients
   console.log("\n[TEST 3] Exclusion of LEGACY_UNVERIFIED numeric nutrients");
@@ -158,6 +162,44 @@ try {
   devDb.prepare("DELETE FROM doctor_approvals WHERE target_id = ?").run(collisionTargetId);
   console.log("✓ Target types 'LEGACY_CHAT' vs 'MESSAGE' completely isolate IDs from collision");
   console.log("✓ Legacy approval stores doctor_id: null without inventing attribution");
+
+  // Verify that v3 migration purge only targets v2 rows and NEVER purges real route-created approvals
+  console.log("  Testing v3 migration purge criteria (must NOT purge real doctor-1 approvals)...");
+  // Insert a simulated real approval created by doctor-1 via route
+  testDb.prepare(`
+    INSERT INTO doctor_approvals(doctor_id, target_type, target_id, approved_at, clinical_notes)
+    VALUES('doctor-1', 'LEGACY_CHAT', 'test-real-chat-id', datetime('now'), 'Real clinical sign-off')
+  `).run();
+
+  // Insert a simulated old v2 placeholder approval
+  testDb.prepare(`
+    INSERT INTO chat(id, user_id, question, answer, status, doctor_note)
+    VALUES(8888, 'patient-1', 'Test?', 'Ans.', 'VERIFIED', 'v2 note')
+  `).run();
+  testDb.prepare(`
+    INSERT INTO doctor_approvals(doctor_id, target_type, target_id, approved_at, clinical_notes)
+    VALUES('doctor-1', 'CHAT_MESSAGE', '8888', datetime('now'), 'v2 note')
+  `).run();
+
+  // Execute the exact v3 migration query
+  testDb.exec(`
+    UPDATE doctor_approvals 
+    SET doctor_id = NULL, target_type = 'LEGACY_CHAT'
+    WHERE target_type = 'CHAT_MESSAGE' 
+      AND doctor_id = 'doctor-1'
+      AND target_id IN (SELECT CAST(id AS TEXT) FROM chat);
+  `);
+
+  // Assert real approval by doctor-1 is completely untouched
+  const realApproval = testDb.prepare("SELECT * FROM doctor_approvals WHERE target_id = 'test-real-chat-id'").get() as any;
+  assert.equal(realApproval.doctor_id, "doctor-1", "Real approval by doctor-1 must NOT have doctor_id purged!");
+  assert.equal(realApproval.target_type, "LEGACY_CHAT", "Real approval target_type must remain LEGACY_CHAT");
+
+  // Assert only the v2 placeholder row was updated
+  const placeholderApproval = testDb.prepare("SELECT * FROM doctor_approvals WHERE target_id = '8888'").get() as any;
+  assert.equal(placeholderApproval.doctor_id, null, "v2 placeholder row must have doctor_id nullified");
+  assert.equal(placeholderApproval.target_type, "LEGACY_CHAT", "v2 placeholder row target_type must become LEGACY_CHAT");
+  console.log("  ✓ v3 migration purge criteria strictly scoped; real doctor-1 approvals preserved");
 
   // [TEST 6] Real HTTP Route Tests for Profile & Verification Queue
   console.log("\n[TEST 6] HTTP Route-Level Tests (Real Express App & Fetch)");
