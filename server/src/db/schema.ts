@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS safety_events (
   user_id TEXT NOT NULL,
   event_type TEXT NOT NULL,
   language TEXT NOT NULL,
-  trigger_phrase TEXT NOT NULL,
+  rule_id TEXT NOT NULL,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(user_id) REFERENCES users(id)
 );
@@ -146,8 +146,8 @@ CREATE TABLE IF NOT EXISTS review_queue (
 
 CREATE TABLE IF NOT EXISTS doctor_approvals (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  doctor_id TEXT NOT NULL,
-  target_type TEXT NOT NULL, -- 'CHAT_MESSAGE' | 'DIET_PLAN'
+  doctor_id TEXT DEFAULT NULL, -- NULL for legacy imports without a named clinician
+  target_type TEXT NOT NULL, -- 'LEGACY_CHAT' | 'MESSAGE' | 'DIET_PLAN'
   target_id TEXT NOT NULL,
   approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   clinical_notes TEXT DEFAULT NULL,
@@ -181,10 +181,39 @@ if (!refreshCols.includes("revoked_at")) {
   db.exec("ALTER TABLE refresh_tokens ADD COLUMN revoked_at TEXT DEFAULT NULL;");
 }
 
+const safetyCols = (db.prepare("PRAGMA table_info(safety_events)").all() as { name: string }[]).map(c => c.name);
+if (!safetyCols.includes("rule_id")) {
+  db.exec("ALTER TABLE safety_events ADD COLUMN rule_id TEXT NOT NULL DEFAULT 'UNKNOWN';");
+}
+
+// Ensure doctor_approvals allows NULL doctor_id and handles target_type migration
+const approvalCols = (db.prepare("PRAGMA table_info(doctor_approvals)").all() as { name: string; notnull: number }[]);
+const docIdCol = approvalCols.find(c => c.name === "doctor_id");
+if (docIdCol && docIdCol.notnull === 1) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS doctor_approvals_v2 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      doctor_id TEXT DEFAULT NULL,
+      target_type TEXT NOT NULL,
+      target_id TEXT NOT NULL,
+      approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      clinical_notes TEXT DEFAULT NULL,
+      FOREIGN KEY(doctor_id) REFERENCES users(id)
+    );
+    INSERT INTO doctor_approvals_v2 SELECT id, doctor_id, target_type, target_id, approved_at, clinical_notes FROM doctor_approvals;
+    DROP TABLE doctor_approvals;
+    ALTER TABLE doctor_approvals_v2 RENAME TO doctor_approvals;
+  `);
+}
+
 // Guarded one-time migration for legacy chat rows
-const migrationDone = db.prepare("SELECT value FROM config WHERE key = 'migration_chat_verified_v2'").get();
-if (!migrationDone) {
-  // If doctor_note exists and is non-empty, create doctor_approvals record
+const migrationDoneV3 = db.prepare("SELECT value FROM config WHERE key = 'migration_chat_verified_v3'").get();
+if (!migrationDoneV3) {
+  // Fix any previous target_type and doctor_id in doctor_approvals
+  db.exec("UPDATE doctor_approvals SET target_type = 'LEGACY_CHAT' WHERE target_type = 'CHAT_MESSAGE';");
+  db.exec("UPDATE doctor_approvals SET doctor_id = NULL WHERE doctor_id = 'doctor-1' AND target_type = 'LEGACY_CHAT';");
+
+  // If doctor_note exists and is non-empty, create doctor_approvals record without named clinician attribution
   const verifiedWithDoctor = db.prepare(`
     SELECT id, doctor_note, created_at 
     FROM chat 
@@ -192,10 +221,13 @@ if (!migrationDone) {
   `).all() as any[];
 
   for (const row of verifiedWithDoctor) {
-    db.prepare(`
-      INSERT INTO doctor_approvals(doctor_id, target_type, target_id, approved_at, clinical_notes)
-      VALUES('doctor-1', 'CHAT_MESSAGE', ?, ?, ?)
-    `).run(String(row.id), row.created_at || new Date().toISOString(), row.doctor_note);
+    const exists = db.prepare("SELECT 1 FROM doctor_approvals WHERE target_type = 'LEGACY_CHAT' AND target_id = ?").get(String(row.id));
+    if (!exists) {
+      db.prepare(`
+        INSERT INTO doctor_approvals(doctor_id, target_type, target_id, approved_at, clinical_notes)
+        VALUES(NULL, 'LEGACY_CHAT', ?, ?, ?)
+      `).run(String(row.id), row.created_at || new Date().toISOString(), row.doctor_note);
+    }
   }
 
   // Convert unverified legacy rows to OFFLINE_GUIDANCE (never false Doctor approved)
@@ -204,7 +236,7 @@ if (!migrationDone) {
     WHERE status = 'VERIFIED' AND (doctor_note IS NULL OR trim(doctor_note) = '');
   `);
 
-  db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES('migration_chat_verified_v2', 'done')").run();
+  db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES('migration_chat_verified_v3', 'done')").run();
 }
 
 // FTS5 Full-text search for foods table

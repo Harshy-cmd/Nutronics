@@ -20,6 +20,8 @@ export interface FoodItem {
   isEstimated: boolean;
   sodiumExcludesSalt: boolean;
   isUnverified: boolean;
+  preparationState: "raw" | "cooked" | "processed" | "dried" | "unspecified";
+  servingBasis: string;
 }
 
 export function toFoodItem(row: any): FoodItem | null {
@@ -36,6 +38,27 @@ export function toFoodItem(row: any): FoodItem | null {
     } catch {
       safeConditions = null;
     }
+  }
+
+  // Derive preparationState
+  const lowerName = (row.name || "").toLowerCase();
+  let preparationState: "raw" | "cooked" | "processed" | "dried" | "unspecified" = "unspecified";
+  if (row.source === "IFCT_RECIPE_ESTIMATE" || /\b(cooked|boiled|steamed|roasted|fried|baked|curry|sabji|dal|roti|khichdi|upma|poha|idli|dosa)\b/i.test(lowerName)) {
+    preparationState = "cooked";
+  } else if (/\b(flakes|puffed|flour|powder|oil|refined|syrup|juice)\b/i.test(lowerName)) {
+    preparationState = "processed";
+  } else if (/\b(dried|dry)\b/i.test(lowerName)) {
+    preparationState = "dried";
+  } else if (/\b(raw|fresh|whole|grain|seed|milled|parboiled)\b/i.test(lowerName) || row.source === "IFCT2017") {
+    preparationState = "raw";
+  }
+
+  // Derive servingBasis
+  let servingBasis = row.servingSize || "100 g";
+  if (preparationState === "raw" && /\b(rice|wheat|dal|lentil|beans)\b/i.test(lowerName)) {
+    servingBasis += " (raw dry weight; expands ~2.5-3x on cooking)";
+  } else if (preparationState === "cooked") {
+    servingBasis += " (cooked portion)";
   }
 
   return {
@@ -59,6 +82,8 @@ export function toFoodItem(row: any): FoodItem | null {
     isEstimated,
     sodiumExcludesSalt: isEstimated && row.source === "IFCT_RECIPE_ESTIMATE",
     isUnverified: isLegacy,
+    preparationState,
+    servingBasis,
   };
 }
 
@@ -78,8 +103,6 @@ export const foodRepository = {
     // Attempt 1: FTS5 query
     try {
       const ftsTerm = cleanQuery.split(/\s+/).filter(Boolean).map(t => `${t}*`).join(" ");
-      const exactPrefix = `${cleanQuery}, %`;
-      const wordMatch = `%${cleanQuery}%`;
       const rows = db.prepare(`
         SELECT f.* 
         FROM foods_fts fts
@@ -87,13 +110,25 @@ export const foodRepository = {
         WHERE foods_fts MATCH ? AND f.source IN (${placeholders})
         ORDER BY 
           CASE 
-            WHEN f.name = ? OR f.name LIKE ? THEN 1
-            WHEN f.name LIKE ? THEN 2
-            ELSE 3
+            WHEN lower(f.name) = lower(?) THEN 1
+            WHEN lower(f.name) = lower(? || ', raw, milled') THEN 2
+            WHEN lower(f.name) = lower(? || ', parboiled, milled') THEN 3
+            WHEN lower(f.name) = lower(? || ', raw, brown') THEN 4
+            WHEN lower(f.name) = lower('brown ' || ?) THEN 5
+            WHEN f.name LIKE (? || ', raw%') THEN 6
+            WHEN f.name LIKE (? || ', parboiled%') THEN 7
+            WHEN f.name LIKE (? || ', %') THEN 8
+            ELSE 9
           END,
-          rank
+          rank,
+          f.name ASC
         LIMIT ?
-      `).all(ftsTerm, ...allowedSources, cleanQuery, exactPrefix, wordMatch, limit) as any[];
+      `).all(
+        ftsTerm,
+        ...allowedSources,
+        cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery,
+        limit
+      ) as any[];
 
       if (rows.length > 0) {
         return rows.map(toFoodItem).filter((f): f is FoodItem => f !== null);
@@ -107,10 +142,25 @@ export const foodRepository = {
       SELECT * FROM foods
       WHERE (name LIKE ? OR category LIKE ?) AND source IN (${placeholders})
       ORDER BY 
-        CASE WHEN name LIKE ? THEN 1 ELSE 2 END,
+        CASE 
+          WHEN lower(name) = lower(?) THEN 1
+          WHEN lower(name) = lower(? || ', raw, milled') THEN 2
+          WHEN lower(name) = lower(? || ', parboiled, milled') THEN 3
+          WHEN lower(name) = lower(? || ', raw, brown') THEN 4
+          WHEN lower(name) = lower('brown ' || ?) THEN 5
+          WHEN name LIKE (? || ', raw%') THEN 6
+          WHEN name LIKE (? || ', parboiled%') THEN 7
+          WHEN name LIKE (? || ', %') THEN 8
+          ELSE 9
+        END,
         name ASC
       LIMIT ?
-    `).all(`%${cleanQuery}%`, `%${cleanQuery}%`, ...allowedSources, `${cleanQuery}%`, limit) as any[];
+    `).all(
+      `%${cleanQuery}%`, `%${cleanQuery}%`, 
+      ...allowedSources,
+      cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery, cleanQuery,
+      limit
+    ) as any[];
 
     return likeRows.map(toFoodItem).filter((f): f is FoodItem => f !== null);
   },

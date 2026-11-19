@@ -17,6 +17,8 @@ export interface ChatMessage {
   createdAt: string;
 }
 
+export type ApprovalTargetType = "LEGACY_CHAT" | "MESSAGE" | "DIET_PLAN";
+
 export interface ReviewItem {
   id: number;
   itemType: "CHAT" | "DIET_PLAN";
@@ -148,48 +150,89 @@ export const chatRepository = {
   },
 
   recordDoctorApproval(params: {
-    doctorId: string;
-    targetType: "CHAT_MESSAGE" | "DIET_PLAN";
+    doctorId?: string | null;
+    targetType: ApprovalTargetType;
     targetId: string;
     clinicalNotes?: string;
   }): void {
-    db.prepare(`
-      INSERT INTO doctor_approvals(doctor_id, target_type, target_id, clinical_notes)
-      VALUES(?, ?, ?, ?)
-    `).run(
-      params.doctorId,
-      params.targetType,
-      params.targetId,
-      params.clinicalNotes ?? null
-    );
+    // Prevent duplicate approvals for the same target
+    const existing = db.prepare(`
+      SELECT id FROM doctor_approvals WHERE target_type = ? AND target_id = ?
+    `).get(params.targetType, params.targetId) as any;
+
+    if (existing) {
+      db.prepare(`
+        UPDATE doctor_approvals 
+        SET doctor_id = ?, approved_at = CURRENT_TIMESTAMP, clinical_notes = ?
+        WHERE id = ?
+      `).run(params.doctorId ?? null, params.clinicalNotes ?? null, existing.id);
+    } else {
+      db.prepare(`
+        INSERT INTO doctor_approvals(doctor_id, target_type, target_id, clinical_notes)
+        VALUES(?, ?, ?, ?)
+      `).run(
+        params.doctorId ?? null,
+        params.targetType,
+        params.targetId,
+        params.clinicalNotes ?? null
+      );
+    }
 
     // If target is chat message, update message trust label to 'Doctor approved'
-    if (params.targetType === "CHAT_MESSAGE") {
+    if (params.targetType === "MESSAGE") {
       db.prepare(`
         UPDATE messages SET trust_label = 'Doctor approved' WHERE id = ?
+      `).run(Number(params.targetId));
+    } else if (params.targetType === "LEGACY_CHAT") {
+      db.prepare(`
+        UPDATE chat SET status = 'VERIFIED' WHERE id = ?
       `).run(Number(params.targetId));
     }
 
     // Resolve review queue item if pending
+    const queueItemType = params.targetType === "DIET_PLAN" ? "DIET_PLAN" : "CHAT";
     db.prepare(`
       UPDATE review_queue 
       SET status = 'APPROVED', doctor_notes = ?, resolved_at = CURRENT_TIMESTAMP
       WHERE item_type = ? AND item_id = ? AND status = 'PENDING'
-    `).run(params.clinicalNotes ?? null, params.targetType === "CHAT_MESSAGE" ? "CHAT" : "DIET_PLAN", params.targetId);
+    `).run(params.clinicalNotes ?? null, queueItemType, params.targetId);
   },
 
-  isDoctorApproved(targetType: "CHAT_MESSAGE" | "DIET_PLAN", targetId: string): boolean {
+  revokeDoctorApproval(targetType: ApprovalTargetType, targetId: string): void {
+    db.prepare(`
+      DELETE FROM doctor_approvals WHERE target_type = ? AND target_id = ?
+    `).run(targetType, targetId);
+
+    if (targetType === "MESSAGE") {
+      db.prepare(`
+        UPDATE messages SET trust_label = 'Needs review' WHERE id = ?
+      `).run(Number(targetId));
+    } else if (targetType === "LEGACY_CHAT") {
+      db.prepare(`
+        UPDATE chat SET status = 'REJECTED' WHERE id = ?
+      `).run(Number(targetId));
+    }
+
+    const queueItemType = targetType === "DIET_PLAN" ? "DIET_PLAN" : "CHAT";
+    db.prepare(`
+      UPDATE review_queue 
+      SET status = 'REJECTED', resolved_at = CURRENT_TIMESTAMP
+      WHERE item_type = ? AND item_id = ? AND status = 'PENDING'
+    `).run(queueItemType, targetId);
+  },
+
+  isDoctorApproved(targetType: ApprovalTargetType, targetId: string): boolean {
     const row = db.prepare(`
       SELECT 1 FROM doctor_approvals WHERE target_type = ? AND target_id = ?
     `).get(targetType, targetId);
     return Boolean(row);
   },
 
-  recordSafetyEvent(userId: string, eventType: string, language: string, triggerPhrase: string): void {
+  recordSafetyEvent(userId: string, eventType: string, language: string, ruleId: string): void {
     db.prepare(`
-      INSERT INTO safety_events(user_id, event_type, language, trigger_phrase)
+      INSERT INTO safety_events(user_id, event_type, language, rule_id)
       VALUES(?, ?, ?, ?)
-    `).run(userId, eventType, language, triggerPhrase);
+    `).run(userId, eventType, language, ruleId);
   },
 
   logAiUsage(params: {

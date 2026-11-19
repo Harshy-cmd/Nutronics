@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import { db } from "./db/schema.js";
 import { auth, roles } from "./middleware/auth.js";
+import { chatRepository } from "./db/repositories/chatRepository.js";
 const all = (sql: string, ...args: any[]) => db.prepare(sql).all(...args);
 const get = (sql: string, ...args: any[]) =>
   db.prepare(sql).get(...args) as any;
@@ -62,23 +63,48 @@ export function attachRoutes(app: Express) {
   );
   app.patch("/api/doctor/verification-queue/:id", (req, res) => {
     const status = req.body.status;
-    if (!["VERIFIED", "REJECTED"].includes(status))
+    if (!["VERIFIED", "REJECTED"].includes(status)) {
       return res.status(400).json({ error: "Invalid review decision" });
+    }
+
+    const chatItem = get("SELECT * FROM chat WHERE id = ?", Number(req.params.id));
+    if (!chatItem) {
+      return res.status(404).json({ error: "Verification item not found" });
+    }
+
+    if (chatItem.status !== "PENDING") {
+      return res.status(409).json({ error: "Item has already been reviewed" });
+    }
+
+    // Verify doctor is assigned to this patient
+    const assignment = get(
+      "SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?",
+      req.user!.id,
+      chatItem.user_id
+    );
+    if (!assignment) {
+      return res.status(403).json({ error: "Doctor is not assigned to this patient" });
+    }
+
     change(
-      "UPDATE chat SET status=?,answer=COALESCE(?,answer),doctor_note=? WHERE id=?",
+      "UPDATE chat SET status=?, answer=COALESCE(?, answer), doctor_note=? WHERE id=?",
       status,
       req.body.answer || null,
       req.body.doctorNote || "",
       Number(req.params.id),
     );
+
     if (status === "VERIFIED") {
-      change(
-        "INSERT INTO doctor_approvals(doctor_id, target_type, target_id, approved_at, clinical_notes) VALUES(?, 'CHAT_MESSAGE', ?, datetime('now'), ?)",
-        req.user!.id,
-        String(req.params.id),
-        req.body.doctorNote || ""
-      );
+      chatRepository.recordDoctorApproval({
+        doctorId: req.user!.id,
+        targetType: "LEGACY_CHAT",
+        targetId: String(req.params.id),
+        clinicalNotes: req.body.doctorNote || "",
+      });
+    } else if (status === "REJECTED") {
+      chatRepository.revokeDoctorApproval("LEGACY_CHAT", String(req.params.id));
     }
+
     res.json({ ok: true });
   });
   app.get("/api/doctor/guidelines", (_req, res) =>

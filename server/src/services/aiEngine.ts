@@ -27,7 +27,7 @@ export function answerFor(userId: string, question: string) {
   let alternatives: any[] = [];
   if (food) {
     answer = safe
-      ? `${food.name} may fit your general condition-aware food guidance in a suitable portion. Its serving has ${food.calories} kcal, ${food.carbsG} g carbohydrates, ${food.sodiumMg} mg sodium, and ${food.fiberG} g fiber. Follow your personal meal plan.`
+      ? `${food.name} may fit your general condition-aware food guidance in a suitable portion. Its serving has ${food.calories ?? "—"} kcal, ${food.carbsG ?? "—"} g carbohydrates, ${food.sodiumMg ?? "—"} mg sodium, and ${food.fiberG ?? "—"} g fiber. Follow your personal meal plan.`
       : `${food.name} needs a portion-specific review for your active conditions. Consider discussing it with your clinician.`;
     status = safe ? "VERIFIED" : "PENDING";
     alternatives = foods
