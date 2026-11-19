@@ -39,9 +39,9 @@ interface NutrientProfile {
 }
 
 export function importIfct() {
-  const compositionsPath = path.resolve(
-    "node_modules/ifct2017/compositions/index.csv",
-  );
+  const localPath = path.resolve("node_modules/ifct2017/compositions/index.csv");
+  const rootPath = path.resolve(import.meta.dirname, "../../node_modules/ifct2017/compositions/index.csv");
+  const compositionsPath = fs.existsSync(localPath) ? localPath : rootPath;
   if (!fs.existsSync(compositionsPath)) {
     throw new Error(`IFCT compositions file not found at ${compositionsPath}`);
   }
@@ -561,7 +561,9 @@ export function importIfct() {
     let nullCount = 0;
 
     // Load all legacy food IDs
-    const legacyPath = path.resolve("server/data/legacy/foods.json");
+    const localLegacy = path.resolve("data/legacy/foods.json");
+    const rootLegacy = path.resolve(import.meta.dirname, "../data/legacy/foods.json");
+    const legacyPath = fs.existsSync(localLegacy) ? localLegacy : rootLegacy;
     if (fs.existsSync(legacyPath)) {
       const legacyFoods = JSON.parse(fs.readFileSync(legacyPath, "utf8"));
       for (const item of legacyFoods) {
@@ -653,6 +655,8 @@ export function importIfct() {
     }
 
     db.exec("COMMIT;");
+    // Ensure foods_fts is synchronized
+    db.exec("DELETE FROM foods_fts; INSERT INTO foods_fts(rowid, id, name, category, servingSize) SELECT rowid, id, name, category, servingSize FROM foods;");
     console.log(`Successfully imported ${ifctCount} IFCT 2017 foods.`);
     console.log(`Computed ${computedRecipeCount} care-plan dishes from real IFCT ingredient ratios.`);
     console.log(`Set ${nullCount} unverified legacy food items to strict NULL nutrient values.`);

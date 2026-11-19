@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS users (
   settings TEXT NOT NULL DEFAULT '{}',
   google_id TEXT DEFAULT NULL,
   auth_provider TEXT NOT NULL DEFAULT 'local',
+  allergies TEXT NOT NULL DEFAULT '[]',
+  dietary_restrictions TEXT NOT NULL DEFAULT '[]',
+  preferences TEXT NOT NULL DEFAULT '[]',
+  clinical_limits TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, date TEXT NOT NULL, adherence REAL, weight REAL, water INTEGER, calories INTEGER, systolic INTEGER, diastolic INTEGER, glucose REAL, meals INTEGER, symptoms TEXT DEFAULT '', FOREIGN KEY(user_id) REFERENCES users(id));
@@ -34,7 +38,7 @@ CREATE TABLE IF NOT EXISTS guidelines (condition TEXT PRIMARY KEY, data TEXT NOT
 CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS foods (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, servingSize TEXT NOT NULL, calories REAL NOT NULL, proteinG REAL NOT NULL, carbsG REAL NOT NULL, fatG REAL NOT NULL, fiberG REAL NOT NULL, sodiumMg REAL NOT NULL, sugarG REAL NOT NULL DEFAULT 0, potassiumMg REAL DEFAULT NULL, phosphorusMg REAL DEFAULT NULL, glycemicIndex TEXT DEFAULT NULL, safeForConditions TEXT DEFAULT NULL, source TEXT NOT NULL, isEstimated INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS foods (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, servingSize TEXT NOT NULL, calories REAL NOT NULL, proteinG REAL NOT NULL, carbsG REAL NOT NULL, fatG REAL NOT NULL, fiberG REAL NOT NULL, sodiumMg REAL, sugarG REAL NOT NULL DEFAULT 0, potassiumMg REAL DEFAULT NULL, phosphorusMg REAL DEFAULT NULL, glycemicIndex TEXT DEFAULT NULL, safeForConditions TEXT DEFAULT NULL, source TEXT NOT NULL, isEstimated INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS medicines (id TEXT PRIMARY KEY, genericName TEXT NOT NULL, brandNames TEXT NOT NULL DEFAULT '[]', drugClass TEXT DEFAULT NULL, timingInstruction TEXT DEFAULT NULL, foodInteractionNote TEXT DEFAULT NULL, warningSigns TEXT DEFAULT NULL, indications TEXT DEFAULT NULL, warnings TEXT DEFAULT NULL, boxedWarning TEXT DEFAULT NULL, rxNormId TEXT DEFAULT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -57,6 +61,98 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY(user_id) REFERENCES users(id)
 );
+
+-- AI Assistant & Clinical Governance tables
+CREATE TABLE IF NOT EXISTS patient_consent (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  consented INTEGER NOT NULL DEFAULT 0,
+  version TEXT NOT NULL,
+  consented_at TEXT,
+  revoked_at TEXT,
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS doctor_patient_assignments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doctor_id TEXT NOT NULL,
+  patient_id TEXT NOT NULL,
+  assigned_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(doctor_id) REFERENCES users(id),
+  FOREIGN KEY(patient_id) REFERENCES users(id),
+  UNIQUE(doctor_id, patient_id)
+);
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  intent TEXT DEFAULT NULL,
+  trust_label TEXT DEFAULT NULL,
+  is_offline_guidance INTEGER NOT NULL DEFAULT 0,
+  related_plan_id TEXT DEFAULT NULL,
+  escalation_status TEXT NOT NULL DEFAULT 'NONE',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(conversation_id) REFERENCES conversations(id),
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS safety_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  language TEXT NOT NULL,
+  trigger_phrase TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  model TEXT NOT NULL,
+  intent TEXT,
+  tokens_in INTEGER DEFAULT 0,
+  tokens_out INTEGER DEFAULT 0,
+  latency_ms INTEGER DEFAULT 0,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS review_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_type TEXT NOT NULL, -- 'CHAT' | 'DIET_PLAN'
+  item_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'PENDING', -- 'PENDING' | 'APPROVED' | 'REJECTED'
+  reason TEXT DEFAULT NULL,
+  doctor_notes TEXT DEFAULT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  resolved_at TEXT DEFAULT NULL,
+  FOREIGN KEY(user_id) REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS doctor_approvals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  doctor_id TEXT NOT NULL,
+  target_type TEXT NOT NULL, -- 'CHAT_MESSAGE' | 'DIET_PLAN'
+  target_id TEXT NOT NULL,
+  approved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  clinical_notes TEXT DEFAULT NULL,
+  FOREIGN KEY(doctor_id) REFERENCES users(id)
+);
 `);
 
 // Safe migrations for existing tables
@@ -67,10 +163,61 @@ if (!userCols.includes("google_id")) {
 if (!userCols.includes("auth_provider")) {
   db.exec("ALTER TABLE users ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'local';");
 }
+if (!userCols.includes("allergies")) {
+  db.exec("ALTER TABLE users ADD COLUMN allergies TEXT NOT NULL DEFAULT '[]';");
+}
+if (!userCols.includes("dietary_restrictions")) {
+  db.exec("ALTER TABLE users ADD COLUMN dietary_restrictions TEXT NOT NULL DEFAULT '[]';");
+}
+if (!userCols.includes("preferences")) {
+  db.exec("ALTER TABLE users ADD COLUMN preferences TEXT NOT NULL DEFAULT '[]';");
+}
+if (!userCols.includes("clinical_limits")) {
+  db.exec("ALTER TABLE users ADD COLUMN clinical_limits TEXT NOT NULL DEFAULT '{}';");
+}
 
 const refreshCols = (db.prepare("PRAGMA table_info(refresh_tokens)").all() as { name: string }[]).map(c => c.name);
 if (!refreshCols.includes("revoked_at")) {
   db.exec("ALTER TABLE refresh_tokens ADD COLUMN revoked_at TEXT DEFAULT NULL;");
+}
+
+// Migrate existing chat rows with status 'VERIFIED' to 'OFFLINE_GUIDANCE'
+db.exec("UPDATE chat SET status = 'OFFLINE_GUIDANCE' WHERE status = 'VERIFIED';");
+
+// FTS5 Full-text search for foods table
+db.exec(`
+CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
+  id UNINDEXED,
+  name,
+  category,
+  servingSize,
+  content='foods',
+  content_rowid='rowid'
+);
+
+CREATE TRIGGER IF NOT EXISTS foods_ai AFTER INSERT ON foods BEGIN
+  INSERT INTO foods_fts(rowid, id, name, category, servingSize) VALUES (new.rowid, new.id, new.name, new.category, new.servingSize);
+END;
+
+CREATE TRIGGER IF NOT EXISTS foods_ad AFTER DELETE ON foods BEGIN
+  INSERT INTO foods_fts(foods_fts, rowid, id, name, category, servingSize) VALUES('delete', old.rowid, old.id, old.name, old.category, old.servingSize);
+END;
+
+CREATE TRIGGER IF NOT EXISTS foods_au AFTER UPDATE ON foods BEGIN
+  INSERT INTO foods_fts(foods_fts, rowid, id, name, category, servingSize) VALUES('delete', old.rowid, old.id, old.name, old.category, old.servingSize);
+  INSERT INTO foods_fts(rowid, id, name, category, servingSize) VALUES (new.rowid, new.id, new.name, new.category, new.servingSize);
+END;
+`);
+
+// Synchronize FTS5 index if existing rows are present but not yet indexed
+try {
+  const ftsCount = (db.prepare("SELECT count(*) as c FROM foods_fts").get() as any)?.c || 0;
+  const foodsCount = (db.prepare("SELECT count(*) as c FROM foods").get() as any)?.c || 0;
+  if (ftsCount < foodsCount) {
+    db.exec("INSERT INTO foods_fts(foods_fts) VALUES('rebuild');");
+  }
+} catch {
+  // Silent fallback if FTS table is busy
 }
 
 db.exec(`
@@ -95,4 +242,10 @@ CREATE INDEX IF NOT EXISTS idx_reset_token_hash ON password_reset_tokens(token_h
 CREATE INDEX IF NOT EXISTS idx_reset_user_id ON password_reset_tokens(user_id);
 CREATE INDEX IF NOT EXISTS idx_refresh_token_hash ON refresh_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_refresh_user_id ON refresh_tokens(user_id);
+CREATE INDEX IF NOT EXISTS idx_patient_consent_user ON patient_consent(user_id);
+CREATE INDEX IF NOT EXISTS idx_doctor_patient_assigned ON doctor_patient_assignments(doctor_id, patient_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id);
+CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_review_queue_status ON review_queue(status, item_type);
+CREATE INDEX IF NOT EXISTS idx_doctor_approvals_target ON doctor_approvals(target_type, target_id);
 `);

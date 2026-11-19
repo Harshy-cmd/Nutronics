@@ -20,6 +20,10 @@ const accounts = [
     "PATIENT",
     68,
     ["DIABETES", "HYPERTENSION"],
+    ["PEANUTS"],
+    ["VEGETARIAN"],
+    ["NORTH_INDIAN"],
+    { maxSodiumMg: 1500, maxCarbsGPerMeal: 45 },
   ],
   [
     "patient-2",
@@ -28,6 +32,10 @@ const accounts = [
     "PATIENT",
     72,
     ["CKD", "HYPERTENSION"],
+    [],
+    ["LOW_POTASSIUM", "VEGETARIAN"],
+    ["SOUTH_INDIAN"],
+    { maxPotassiumMg: 2000, maxPhosphorusMg: 800, maxSodiumMg: 1500 },
   ],
   [
     "patient-3",
@@ -36,14 +44,19 @@ const accounts = [
     "PATIENT",
     58,
     ["HEART_DISEASE", "OBESITY"],
+    ["SHELLFISH"],
+    ["NON_VEGETARIAN"],
+    [],
+    { maxSodiumMg: 1500, maxCaloriesPerDay: 1800 },
   ],
-  ["doctor-1", "doctor@nutronics.org", "Dr. Priya Menon", "DOCTOR", null, []],
-  ["admin-1", "admin@nutronics.org", "Vikram Desai", "ADMIN", null, []],
+  ["doctor-1", "doctor@nutronics.org", "Dr. Priya Menon", "DOCTOR", null, [], [], [], [], {}],
+  ["admin-1", "admin@nutronics.org", "Vikram Desai", "ADMIN", null, [], [], [], [], {}],
 ] as const;
+
 const insertUser = db.prepare(
-  "INSERT OR IGNORE INTO users(id,email,password,name,role,age,conditions) VALUES(?,?,?,?,?,?,?)",
+  "INSERT OR REPLACE INTO users(id,email,password,name,role,age,conditions,allergies,dietary_restrictions,preferences,clinical_limits) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 );
-for (const [id, email, name, role, age, conditions] of accounts)
+for (const [id, email, name, role, age, conditions, allergies, restrictions, preferences, limits] of accounts)
   insertUser.run(
     id,
     email,
@@ -52,7 +65,28 @@ for (const [id, email, name, role, age, conditions] of accounts)
     role,
     age,
     JSON.stringify(conditions),
+    JSON.stringify(allergies || []),
+    JSON.stringify(restrictions || []),
+    JSON.stringify(preferences || []),
+    JSON.stringify(limits || {}),
   );
+
+// Seed doctor-patient assignments so doctor@nutronics.org sees all demo patients
+const addAssignment = db.prepare(
+  "INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?,?)"
+);
+for (const pid of ["patient-1", "patient-2", "patient-3"]) {
+  addAssignment.run("doctor-1", pid);
+}
+
+// Seed patient consent records
+const addConsent = db.prepare(
+  "INSERT OR IGNORE INTO patient_consent(user_id, consented, version, consented_at) VALUES(?,?,?,datetime('now'))"
+);
+for (const pid of ["patient-1", "patient-2", "patient-3"]) {
+  addConsent.run(pid, 1, "1.0");
+}
+
 const insertGuideline = db.prepare(
   "INSERT OR REPLACE INTO guidelines(condition,data) VALUES(?,?)",
 );
@@ -186,7 +220,7 @@ if (chatCount.get("patient-1")!.n === 0) {
     "patient-1",
     "Can I eat mango with diabetes?",
     "Mango contains natural sugar. Choose a modest portion and account for it within your personalized carbohydrate plan. Ask your clinician for an individual target.",
-    "VERIFIED",
+    "OFFLINE_GUIDANCE",
   );
   db.prepare(
     "INSERT INTO chat(user_id,question,answer,status) VALUES(?,?,?,?)",
