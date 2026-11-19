@@ -182,8 +182,21 @@ if (!refreshCols.includes("revoked_at")) {
 }
 
 const safetyCols = (db.prepare("PRAGMA table_info(safety_events)").all() as { name: string }[]).map(c => c.name);
-if (!safetyCols.includes("rule_id")) {
-  db.exec("ALTER TABLE safety_events ADD COLUMN rule_id TEXT NOT NULL DEFAULT 'UNKNOWN';");
+if (safetyCols.includes("trigger_phrase")) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS safety_events_v2 (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      event_type TEXT NOT NULL,
+      language TEXT NOT NULL,
+      rule_id TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id)
+    );
+    INSERT INTO safety_events_v2 SELECT id, user_id, event_type, language, COALESCE(rule_id, 'UNKNOWN'), created_at FROM safety_events;
+    DROP TABLE safety_events;
+    ALTER TABLE safety_events_v2 RENAME TO safety_events;
+  `);
 }
 
 // Ensure doctor_approvals allows NULL doctor_id and handles target_type migration
