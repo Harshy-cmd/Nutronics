@@ -243,6 +243,13 @@ authRouter.post('/register', registerLimiter, (req: Request, res: Response) => {
 
     const user = one('SELECT * FROM users WHERE id=?', id);
     ensurePatientStarterData(id);
+
+    // Auto-assign new patient to clinical oversight team
+    const doc = one("SELECT id FROM users WHERE role='DOCTOR' LIMIT 1");
+    if (doc) {
+      run('INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?,?)', doc.id, id);
+    }
+
     const accessToken = createAccessToken(id);
     const refreshToken = issueRefreshToken(id);
     setRefreshTokenCookie(res, refreshToken);

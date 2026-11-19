@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Bell,
@@ -285,7 +285,7 @@ export default function App() {
     } catch {}
     localStorage.clear();
     setMe(null);
-    navigate("/auth");
+    navigate("/");
   };
 
   const login = async (email: string, password = "password123") => {
@@ -348,11 +348,21 @@ export default function App() {
     }
   };
 
+  if (loc.pathname === "/") return <Landing user={me} />;
   if (!me && loc.pathname === "/auth/forgot-password")
     return <ForgotPasswordPage disclaimer={DISCLAIMER} />;
   if (!me && loc.pathname === "/auth/reset-password")
     return <ResetPasswordPage disclaimer={DISCLAIMER} />;
-  if (!me && (loc.pathname === "/auth" || loc.pathname === "/auth/register"))
+  if (loc.pathname === "/auth" || loc.pathname === "/auth/register") {
+    if (me) {
+      const dest =
+        me.role === "PATIENT"
+          ? "/patient/home"
+          : me.role === "DOCTOR"
+            ? "/doctor/dashboard"
+            : "/admin/dashboard";
+      return <Navigate to={dest} replace />;
+    }
     return (
       <AuthPage
         login={login}
@@ -362,9 +372,8 @@ export default function App() {
         disclaimer={DISCLAIMER}
       />
     );
-  if (!me && !loc.pathname.startsWith("/auth"))
-    return <Landing login={login} />;
-  if (!me) return <Landing login={login} />;
+  }
+  if (!me) return <Navigate to="/auth" replace />;
 
   const sosAction = async () => {
     setSos(false);

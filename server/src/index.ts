@@ -35,8 +35,27 @@ if (config.trustProxy) {
   app.set('trust proxy', config.trustProxy);
 }
 
-// Support CORS with credentials for httpOnly refresh cookies
-app.use(cors({ origin: config.clientOrigin, credentials: true }));
+// Support CORS with credentials for localhost, 127.0.0.1, and LAN IP clients
+const isAllowedOrigin = (origin?: string): boolean => {
+  if (!origin) return true;
+  if (origin === config.clientOrigin) return true;
+  const lanPattern =
+    /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/;
+  return lanPattern.test(origin);
+};
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (isAllowedOrigin(origin)) {
+        callback(null, true);
+      } else {
+        callback(null, false);
+      }
+    },
+    credentials: true,
+  })
+);
 app.use(express.json({ limit: '1mb' }));
 
 const rows = (sql: string, ...args: any[]) => db.prepare(sql).all(...args);

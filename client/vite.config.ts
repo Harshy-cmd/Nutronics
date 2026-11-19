@@ -8,5 +8,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   plugins: [react()],
   envDir: path.resolve(__dirname, '../'),
-  server: { port: 5173 },
+  server: {
+    port: 5173,
+    host: true,
+    proxy: {
+      '/api': {
+        target: process.env.VITE_BACKEND_URL || 'http://127.0.0.1:4000',
+        changeOrigin: true,
+      },
+    },
+  },
 });

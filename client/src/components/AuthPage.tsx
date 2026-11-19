@@ -1,5 +1,5 @@
 import { useState, useId } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, HeartPulse, AlertCircle } from 'lucide-react';
 import { GoogleAuthButton } from './GoogleAuthButton';
 
@@ -18,7 +18,11 @@ export function AuthPage({
   initialTab = 'signin',
   disclaimer,
 }: AuthPageProps) {
-  const [tab, setTab] = useState<'signin' | 'register'>(initialTab);
+  const [searchParams] = useSearchParams();
+  const roleParam = searchParams.get('role');
+  const resolvedInitialTab = roleParam === 'doctor' ? 'signin' : initialTab;
+
+  const [tab, setTab] = useState<'signin' | 'register'>(resolvedInitialTab);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -30,7 +34,6 @@ export function AuthPage({
   const [age, setAge] = useState('45');
   const [conditions, setConditions] = useState('');
 
-  const showDemo = import.meta.env.VITE_SHOW_DEMO === 'true';
   const showGoogle = !!import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
   const passwordHelpId = useId();
@@ -313,31 +316,6 @@ export function AuthPage({
               onError={(err) => setError(err)}
             />
           </>
-        )}
-
-        {/* Quick Demo Access (only when VITE_SHOW_DEMO is true) */}
-        {showDemo && (
-          <div className="auth-demos">
-            <b>Quick demo access</b>
-            <button
-              type="button"
-              onClick={() => login('patient@nutronics.org', 'password123')}
-            >
-              Patient demo
-            </button>
-            <button
-              type="button"
-              onClick={() => login('doctor@nutronics.org', 'password123')}
-            >
-              Doctor demo
-            </button>
-            <button
-              type="button"
-              onClick={() => login('admin@nutronics.org', 'password123')}
-            >
-              Admin demo
-            </button>
-          </div>
         )}
 
         <p className="disclaimer">{disclaimer}</p>
