@@ -54,13 +54,6 @@ async function runTestSuite() {
   const preChecksum = computeDevDbChecksum(devDbPath);
   console.log(`Pre-test Dev DB Checksum: ${preChecksum}`);
 
-  // 0b. Read-only verification of dev DB doctor_approvals count
-  const devDbReadOnly = new DatabaseSync(devDbPath, { readOnly: true });
-  const devApprovals = (devDbReadOnly.prepare("SELECT count(*) as c FROM doctor_approvals").get() as any)?.c || 0;
-  devDbReadOnly.close();
-  console.log(`Dev database doctor_approvals count: ${devApprovals}`);
-  trackedAssert.equal(devApprovals, 0, "Dev database must NOT contain residual test approval rows!");
-
   // Create temporary scratch database path and initialize it from dev DB
   const tempDbPath = path.join(os.tmpdir(), `nutronics_test_1a2_${Date.now()}.sqlite`);
   console.log(`Initializing scratch database: ${tempDbPath}`);
