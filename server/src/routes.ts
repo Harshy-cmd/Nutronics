@@ -8,12 +8,17 @@ const get = (sql: string, ...args: any[]) =>
 const change = (sql: string, ...args: any[]) => db.prepare(sql).run(...args);
 export function attachRoutes(app: Express) {
   app.use("/api/doctor", auth, roles("DOCTOR"));
-  app.get("/api/doctor/dashboard", (_req, res) => {
+  app.get("/api/doctor/dashboard", (req, res) => {
+    const doctorId = req.user?.id;
     const patients = all(
-      "SELECT id,name,age,conditions FROM users WHERE role='PATIENT' AND active=1",
+      `SELECT u.id, u.name, u.age, u.conditions 
+       FROM users u 
+       JOIN doctor_patient_assignments dpa ON dpa.patient_id = u.id 
+       WHERE dpa.doctor_id = ? AND u.role = 'PATIENT' AND u.active = 1`,
+      doctorId,
     ).map((p: any) => ({
       ...p,
-      conditions: JSON.parse(p.conditions),
+      conditions: JSON.parse(p.conditions || "[]"),
       adherence:
         get(
           "SELECT adherence FROM logs WHERE user_id=? ORDER BY date DESC LIMIT 1",
@@ -31,6 +36,16 @@ export function attachRoutes(app: Express) {
     });
   });
   app.get("/api/doctor/patients/:id", (req, res) => {
+    const doctorId = req.user?.id;
+    const assignment = get(
+      "SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?",
+      doctorId,
+      req.params.id,
+    );
+    if (!assignment) {
+      return res.status(403).json({ error: "Doctor is not assigned to this patient" });
+    }
+
     const patient = get(
       "SELECT id,name,email,age,conditions FROM users WHERE id=? AND role='PATIENT'",
       req.params.id,

@@ -19,14 +19,28 @@ async function runHttpTests() {
   const { db } = await import('../src/db/schema.js');
   const { authRouter } = await import('../src/routes/auth.js');
   const { auth } = await import('../src/middleware/auth.js');
+  const { isAllowedOrigin } = await import('../src/corsConfig.js');
+  const { attachRoutes } = await import('../src/routes.js');
 
   const app = express();
   if (config.trustProxy) {
     app.set('trust proxy', config.trustProxy);
   }
-  app.use(cors({ origin: config.clientOrigin, credentials: true }));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (isAllowedOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
+      credentials: true,
+    })
+  );
   app.use(express.json());
   app.use('/api/auth', authRouter);
+  attachRoutes(app);
 
   // Test protected endpoint to verify auth middleware
   app.get('/api/test-protected', auth, (req, res) => {
@@ -303,8 +317,156 @@ async function runHttpTests() {
     }
     console.log('✓ Reused reset token rejected with 400 ("Invalid or already used")');
 
+    // TEST 11: Doctor-Patient Scoping and Registration Auto-Assignment Verification
+    console.log('\n[TEST 11] Doctor-Patient scoping: new patient has NO auto-assignment');
+    const doctorId = `doc-${Date.now()}`;
+    const doctorEmail = `doctor-${Date.now()}@example.com`;
+    db.prepare(`
+      INSERT INTO users(id, email, password, name, role)
+      VALUES(?,?,?,?,?)
+    `).run(doctorId, doctorEmail, bcrypt.hashSync('DoctorSecurePass123!', 10), 'Dr. Test', 'DOCTOR');
+
+    const doctorToken = jwt.sign({ id: doctorId, v: 2 }, config.jwtSecret, { expiresIn: '1h' });
+
+    // Ensure AUTO_ASSIGN_DEMO_DOCTOR is off (default)
+    delete process.env.AUTO_ASSIGN_DEMO_DOCTOR;
+
+    const unassignedPatientEmail = `unassigned-${Date.now()}@example.com`;
+    const regRes2 = await fetch(`${base}/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Unassigned Patient',
+        email: unassignedPatientEmail,
+        password: 'Password123!',
+        age: 35,
+        conditions: ['DIABETES_TYPE_2'],
+      }),
+    });
+    if (regRes2.status !== 201) throw new Error('Unassigned patient registration failed');
+    const regData2 = await regRes2.json();
+    const unassignedPatientId = regData2.user.id;
+
+    // Verify DB: no assignment was created
+    const assignmentCount: any = db.prepare(
+      'SELECT COUNT(*) as count FROM doctor_patient_assignments WHERE patient_id = ?'
+    ).get(unassignedPatientId);
+    if (assignmentCount.count !== 0) {
+      throw new Error(`Expected 0 assignments for newly registered patient, found ${assignmentCount.count}`);
+    }
+
+    // Check doctor dashboard: patient must be absent
+    const docDashRes = await fetch(`http://localhost:${port}/api/doctor/dashboard`, {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+    });
+    if (docDashRes.status !== 200) {
+      throw new Error(`Expected 200 for doctor dashboard, got ${docDashRes.status}`);
+    }
+    const docDashData = await docDashRes.json();
+    const isPatientInDashboard = docDashData.patients.some((p: any) => p.id === unassignedPatientId);
+    if (isPatientInDashboard) {
+      throw new Error('Unassigned patient unexpectedly visible in doctor dashboard!');
+    }
+    console.log('✓ Unassigned patient is absent from doctor dashboard');
+
+    // Check doctor patient detail route: must return 403 Forbidden
+    const docDetailRes = await fetch(`http://localhost:${port}/api/doctor/patients/${unassignedPatientId}`, {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+    });
+    if (docDetailRes.status !== 403) {
+      throw new Error(`Expected 403 Forbidden for unassigned patient detail, got ${docDetailRes.status}`);
+    }
+    const docDetailData = await docDetailRes.json();
+    if (!docDetailData.error?.includes('not assigned')) {
+      throw new Error(`Expected assignment error message, got: ${JSON.stringify(docDetailData)}`);
+    }
+    console.log('✓ Doctor request for unassigned patient details rejected with 403 Forbidden');
+
+    // TEST 12: CORS Origin Allowlist Verification
+    console.log('\n[TEST 12] CORS Origin verification: dev private LAN vs prod fail-closed');
+    // 1. Allowed dev origin (loopback and private network IPs)
+    if (!isAllowedOrigin('http://localhost:5173', { nodeEnv: 'development' })) {
+      throw new Error('Expected http://localhost:5173 to be allowed in development');
+    }
+    if (!isAllowedOrigin('http://127.0.0.1:5173', { nodeEnv: 'development' })) {
+      throw new Error('Expected 127.0.0.1 to be allowed in development');
+    }
+    if (!isAllowedOrigin('http://192.168.1.50:5173', { nodeEnv: 'development' })) {
+      throw new Error('Expected 192.168.x.x to be allowed in development');
+    }
+    if (!isAllowedOrigin('http://10.0.0.5:3000', { nodeEnv: 'development' })) {
+      throw new Error('Expected 10.x.x.x to be allowed in development');
+    }
+    if (!isAllowedOrigin('http://172.20.0.1:5173', { nodeEnv: 'development' })) {
+      throw new Error('Expected 172.16-31.x.x to be allowed in development');
+    }
+    console.log('✓ Development mode allows localhost, 127.0.0.1, and private LAN IPs');
+
+    // 2. Disallowed external origin in dev
+    if (isAllowedOrigin('https://malicious-site.com', { nodeEnv: 'development' })) {
+      throw new Error('Expected external origin to be rejected in development');
+    }
+    if (isAllowedOrigin('http://192.169.1.1:5173', { nodeEnv: 'development' })) {
+      throw new Error('Expected non-private IP to be rejected in development');
+    }
+    console.log('✓ Development mode rejects external and non-private origins');
+
+    // 3. Production mode with no allowlist (fails closed)
+    if (isAllowedOrigin('http://localhost:5173', { nodeEnv: 'production', corsAllowedOrigins: '' })) {
+      throw new Error('Expected localhost to be rejected in production when allowlist is empty');
+    }
+    if (isAllowedOrigin('https://nutronics.app', { nodeEnv: 'production', corsAllowedOrigins: '' })) {
+      throw new Error('Production mode must fail closed when CORS_ALLOWED_ORIGINS is empty');
+    }
+    if (isAllowedOrigin('https://nutronics.app', { nodeEnv: 'production', corsAllowedOrigins: undefined })) {
+      throw new Error('Production mode must fail closed when CORS_ALLOWED_ORIGINS is undefined');
+    }
+    console.log('✓ Production mode fails closed when CORS_ALLOWED_ORIGINS is empty or unset');
+
+    // 4. Production mode with explicit allowlist
+    const prodConfig = {
+      nodeEnv: 'production',
+      corsAllowedOrigins: 'https://nutronics.health, https://admin.nutronics.health',
+    };
+    if (!isAllowedOrigin('https://nutronics.health', prodConfig)) {
+      throw new Error('Expected configured origin to be allowed in production');
+    }
+    if (!isAllowedOrigin('https://admin.nutronics.health', prodConfig)) {
+      throw new Error('Expected secondary configured origin to be allowed in production');
+    }
+    if (isAllowedOrigin('https://evil.com', prodConfig)) {
+      throw new Error('Expected unlisted origin to be rejected in production');
+    }
+    if (isAllowedOrigin('http://localhost:5173', prodConfig)) {
+      throw new Error('Expected localhost to be rejected in production even with other allowlists');
+    }
+    console.log('✓ Production mode correctly allows only explicit CORS_ALLOWED_ORIGINS allowlist entries');
+
+    // 5. Express HTTP request headers check
+    const allowedCorsRes = await fetch(`http://localhost:${port}/api/test-protected`, {
+      method: 'GET',
+      headers: {
+        Origin: 'http://localhost:5173',
+        Authorization: `Bearer ${regData.token}`,
+      },
+    });
+    if (allowedCorsRes.headers.get('access-control-allow-origin') !== 'http://localhost:5173') {
+      throw new Error(`Expected Access-Control-Allow-Origin header for allowed origin, got ${allowedCorsRes.headers.get('access-control-allow-origin')}`);
+    }
+    const disallowedCorsRes = await fetch(`http://localhost:${port}/api/test-protected`, {
+      method: 'GET',
+      headers: {
+        Origin: 'https://attacker-site.com',
+        Authorization: `Bearer ${regData.token}`,
+      },
+    });
+    if (disallowedCorsRes.headers.get('access-control-allow-origin') !== null) {
+      throw new Error('Access-Control-Allow-Origin header must NOT be present for rejected origin');
+    }
+    console.log('✓ Express HTTP server correctly sets and omits CORS headers based on origin validation');
+
     console.log('\n======================================================');
-    console.log('✓ ALL 10 COMPREHENSIVE TESTS PASSED WITH 100% SUCCESS');
+    console.log('✓ ALL 12 COMPREHENSIVE TESTS PASSED WITH 100% SUCCESS');
     console.log('======================================================\n');
   } finally {
     server.close();
