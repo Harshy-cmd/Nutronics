@@ -205,24 +205,27 @@ export const RECIPE_INGREDIENT_DEFINITIONS: Record<string, string[]> = {
 };
 
 // Populate ingredients column for recipes and direct-mapped foods if not already set
-try {
-  const unpopulated = (db.prepare("SELECT count(*) as c FROM foods WHERE id = 'food-008' AND (ingredients IS NULL OR ingredients = 'null')").get() as any)?.c || 0;
-  if (unpopulated > 0) {
-    const updateStmt = db.prepare("UPDATE foods SET ingredients = ? WHERE id = ?");
-    for (const [id, ingList] of Object.entries(RECIPE_INGREDIENT_DEFINITIONS)) {
-      updateStmt.run(JSON.stringify(ingList), id);
+export function populateIngredientsIfMissing(targetDb = db): void {
+  try {
+    const unpopulated = (targetDb.prepare("SELECT count(*) as c FROM foods WHERE id = 'food-008' AND (ingredients IS NULL OR ingredients = 'null')").get() as any)?.c || 0;
+    if (unpopulated > 0) {
+      const updateStmt = targetDb.prepare("UPDATE foods SET ingredients = ? WHERE id = ?");
+      for (const [id, ingList] of Object.entries(RECIPE_INGREDIENT_DEFINITIONS)) {
+        updateStmt.run(JSON.stringify(ingList), id);
+      }
+      // Direct mappings (food-017 through food-034 excluding 028)
+      const directFoods = targetDb.prepare("SELECT id, name FROM foods WHERE id LIKE 'food-%' AND id NOT IN ('food-013', 'food-028') AND CAST(SUBSTR(id, 6) AS INTEGER) BETWEEN 17 AND 34").all() as any[];
+      for (const df of directFoods) {
+        updateStmt.run(JSON.stringify([df.name]), df.id);
+      }
+      // Standard IFCT foods
+      targetDb.exec("UPDATE foods SET ingredients = json_array(name) WHERE id LIKE 'IFCT-%';");
     }
-    // Direct mappings (food-017 through food-034 excluding 028)
-    const directFoods = db.prepare("SELECT id, name FROM foods WHERE id LIKE 'food-%' AND id NOT IN ('food-013', 'food-028') AND CAST(SUBSTR(id, 6) AS INTEGER) BETWEEN 17 AND 34").all() as any[];
-    for (const df of directFoods) {
-      updateStmt.run(JSON.stringify([df.name]), df.id);
-    }
-    // Standard IFCT foods
-    db.exec("UPDATE foods SET ingredients = json_array(name) WHERE id LIKE 'IFCT-%';");
+  } catch {
+    // Silent fallback if table is locked
   }
-} catch {
-  // Silent fallback if table is locked
 }
+populateIngredientsIfMissing(db);
 
 const safetyCols = (db.prepare("PRAGMA table_info(safety_events)").all() as { name: string }[]).map(c => c.name);
 if (safetyCols.includes("trigger_phrase") || safetyCols.includes("trigger_text")) {
@@ -301,37 +304,41 @@ if (!migrationDoneV3) {
   db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES('migration_chat_verified_v3', 'done')").run();
 }
 
-// FTS5 Full-text search for foods table
+// FTS5 Full-text search for foods table (Standalone table joined by id, stable across VACUUM)
+const ftsSql = (db.prepare("SELECT sql FROM sqlite_master WHERE name='foods_fts'").get() as any)?.sql || "";
+if (ftsSql.includes("content=")) {
+  // Migrate legacy external-content FTS table to standalone table
+  db.exec("DROP TABLE IF EXISTS foods_fts;");
+}
+
 db.exec(`
 CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
   id UNINDEXED,
   name,
   category,
-  servingSize,
-  content='foods',
-  content_rowid='rowid'
+  servingSize
 );
 
 CREATE TRIGGER IF NOT EXISTS foods_ai AFTER INSERT ON foods BEGIN
-  INSERT INTO foods_fts(rowid, id, name, category, servingSize) VALUES (new.rowid, new.id, new.name, new.category, new.servingSize);
+  INSERT INTO foods_fts(id, name, category, servingSize) VALUES (new.id, new.name, new.category, new.servingSize);
 END;
 
 CREATE TRIGGER IF NOT EXISTS foods_ad AFTER DELETE ON foods BEGIN
-  INSERT INTO foods_fts(foods_fts, rowid, id, name, category, servingSize) VALUES('delete', old.rowid, old.id, old.name, old.category, old.servingSize);
+  DELETE FROM foods_fts WHERE id = old.id;
 END;
 
 CREATE TRIGGER IF NOT EXISTS foods_au AFTER UPDATE ON foods BEGIN
-  INSERT INTO foods_fts(foods_fts, rowid, id, name, category, servingSize) VALUES('delete', old.rowid, old.id, old.name, old.category, old.servingSize);
-  INSERT INTO foods_fts(rowid, id, name, category, servingSize) VALUES (new.rowid, new.id, new.name, new.category, new.servingSize);
+  DELETE FROM foods_fts WHERE id = old.id;
+  INSERT INTO foods_fts(id, name, category, servingSize) VALUES (new.id, new.name, new.category, new.servingSize);
 END;
 `);
 
-// Synchronize FTS5 index if existing rows are present but not yet indexed
+// Synchronize standalone FTS5 index if rows are present in foods but missing in foods_fts
 try {
   const ftsCount = (db.prepare("SELECT count(*) as c FROM foods_fts").get() as any)?.c || 0;
   const foodsCount = (db.prepare("SELECT count(*) as c FROM foods").get() as any)?.c || 0;
   if (ftsCount < foodsCount) {
-    db.exec("INSERT INTO foods_fts(foods_fts) VALUES('rebuild');");
+    db.exec("DELETE FROM foods_fts; INSERT INTO foods_fts(id, name, category, servingSize) SELECT id, name, category, servingSize FROM foods;");
   }
 } catch {
   // Silent fallback if FTS table is busy

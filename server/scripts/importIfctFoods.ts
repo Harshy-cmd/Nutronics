@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { db } from "../src/db/schema.js";
+import { db, populateIngredientsIfMissing } from "../src/db/schema.js";
 
 function parseCsv(content: string): string[][] {
   const rows: string[][] = [];
@@ -67,33 +67,7 @@ export function importIfct() {
 
   const ifctNutrients = new Map<string, NutrientProfile>();
 
-  // Ensure foods table matches nullable nutrient schema
-  db.exec(`
-    DROP TABLE IF EXISTS foods;
-    CREATE TABLE foods (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      category TEXT NOT NULL,
-      servingSize TEXT NOT NULL,
-      calories REAL DEFAULT NULL,
-      proteinG REAL DEFAULT NULL,
-      carbsG REAL DEFAULT NULL,
-      fatG REAL DEFAULT NULL,
-      fiberG REAL DEFAULT NULL,
-      sodiumMg REAL DEFAULT NULL,
-      sugarG REAL DEFAULT NULL,
-      potassiumMg REAL DEFAULT NULL,
-      phosphorusMg REAL DEFAULT NULL,
-      glycemicIndex TEXT DEFAULT NULL,
-      safeForConditions TEXT DEFAULT NULL,
-      source TEXT NOT NULL,
-      isEstimated INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_foods_name ON foods(name);
-    CREATE INDEX IF NOT EXISTS idx_foods_category ON foods(category);
-  `);
-
+  // schema.ts owns the foods table, FTS, and triggers. Do NOT DROP foods.
   const insertStmt = db.prepare(`
     INSERT OR REPLACE INTO foods (
       id, name, category, servingSize, calories, proteinG, carbsG, fatG,
@@ -107,10 +81,13 @@ export function importIfct() {
   `);
 
   let ifctCount = 0;
-
-  db.exec("BEGIN TRANSACTION;");
+  let inTx = false;
 
   try {
+    db.exec("BEGIN TRANSACTION;");
+    inTx = true;
+    db.exec("DELETE FROM foods;");
+
     // 1. Insert all 542 real IFCT foods
     for (let i = 1; i < rows.length; i++) {
       const r = rows[i];
@@ -655,8 +632,18 @@ export function importIfct() {
     }
 
     db.exec("COMMIT;");
-    // Ensure foods_fts is synchronized
-    db.exec("DELETE FROM foods_fts; INSERT INTO foods_fts(rowid, id, name, category, servingSize) SELECT rowid, id, name, category, servingSize FROM foods;");
+    inTx = false;
+
+    // Repopulate standalone foods_fts index from foods table
+    db.exec(`
+      DELETE FROM foods_fts;
+      INSERT INTO foods_fts(id, name, category, servingSize)
+      SELECT id, name, category, servingSize FROM foods;
+    `);
+
+    // Ensure recipe ingredients are populated
+    populateIngredientsIfMissing(db);
+
     console.log(`Successfully imported ${ifctCount} IFCT 2017 foods.`);
     console.log(`Computed ${computedRecipeCount} care-plan dishes from real IFCT ingredient ratios.`);
     console.log(`Set ${nullCount} unverified legacy food items to strict NULL nutrient values.`);
@@ -671,7 +658,11 @@ export function importIfct() {
       .all();
     console.log("Foods breakdown by source:", bySource);
   } catch (err) {
-    db.exec("ROLLBACK;");
+    if (inTx) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {}
+    }
     throw err;
   }
 }

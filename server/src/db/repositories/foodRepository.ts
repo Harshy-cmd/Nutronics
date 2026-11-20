@@ -154,7 +154,7 @@ export const foodRepository = {
       const rows = db.prepare(`
         SELECT f.* 
         FROM foods_fts fts
-        JOIN foods f ON f.rowid = fts.rowid
+        JOIN foods f ON f.id = fts.id
         WHERE foods_fts MATCH ? AND f.source IN (${placeholders})
         ORDER BY 
           CASE 
