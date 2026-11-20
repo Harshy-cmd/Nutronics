@@ -470,7 +470,7 @@ async function runHttpTests() {
 
     // TEST 12: CORS Origin Allowlist Verification
     console.log('\n[TEST 12] CORS Origin verification: dev private LAN vs prod fail-closed');
-    // 1. Allowed dev origin (loopback and private network IPs) when NODE_ENV !== 'production' (development or unset)
+    // 1. Allowed dev origin (loopback and private network IPs) ONLY when explicitly in development
     if (!isAllowedOrigin('http://localhost:5173', { nodeEnv: 'development' })) {
       throw new Error('Expected http://localhost:5173 to be allowed in development');
     }
@@ -486,14 +486,7 @@ async function runHttpTests() {
     if (!isAllowedOrigin('http://172.20.0.1:5173', { nodeEnv: 'development' })) {
       throw new Error('Expected 172.16-31.x.x to be allowed in development');
     }
-    // Also allowed when NODE_ENV is unset (defaults to development mode)
-    if (!isAllowedOrigin('http://localhost:5173', { nodeEnv: undefined })) {
-      throw new Error('Expected http://localhost:5173 to be allowed when NODE_ENV is unset');
-    }
-    if (!isAllowedOrigin('http://192.168.1.50:5173', { nodeEnv: undefined })) {
-      throw new Error('Expected 192.168.x.x to be allowed when NODE_ENV is unset');
-    }
-    console.log('✓ Development mode (explicit and unset NODE_ENV) allows localhost, 127.0.0.1, and private LAN IPs');
+    console.log('✓ Explicit development mode allows localhost, 127.0.0.1, and private LAN IPs');
 
     // 2. Disallowed external origin in dev
     if (isAllowedOrigin('https://malicious-site.com', { nodeEnv: 'development' })) {
@@ -504,7 +497,23 @@ async function runHttpTests() {
     }
     console.log('✓ Development mode rejects external and non-private origins');
 
-    // 3. Production mode with unset / empty allowlist (fails closed)
+    // 3. Unset / undefined NODE_ENV fails closed (production-like default)
+    if (isAllowedOrigin('http://localhost:5173', { nodeEnv: undefined, corsAllowedOrigins: '' })) {
+      throw new Error('Unset NODE_ENV must fail closed for localhost when no allowlist');
+    }
+    if (isAllowedOrigin('https://nutronics.app', { nodeEnv: undefined, corsAllowedOrigins: '' })) {
+      throw new Error('Unset NODE_ENV must fail closed when CORS_ALLOWED_ORIGINS is empty');
+    }
+    if (isAllowedOrigin('http://192.168.1.50:5173', { nodeEnv: undefined, corsAllowedOrigins: '' })) {
+      throw new Error('Unset NODE_ENV must NOT allow LAN origins without explicit allowlist');
+    }
+    // With explicit allowlist in unset NODE_ENV:
+    if (!isAllowedOrigin('https://nutronics.app', { nodeEnv: undefined, corsAllowedOrigins: 'https://nutronics.app' })) {
+      throw new Error('Unset NODE_ENV with explicit allowlist should permit configured origin');
+    }
+    console.log('✓ Unset NODE_ENV behaves fail-closed by default (requires explicit CORS_ALLOWED_ORIGINS)');
+
+    // 4. Production mode with unset / empty allowlist (fails closed)
     if (isAllowedOrigin('http://localhost:5173', { nodeEnv: 'production', corsAllowedOrigins: '' })) {
       throw new Error('Expected localhost to be rejected in production when allowlist is empty');
     }
@@ -519,7 +528,7 @@ async function runHttpTests() {
     }
     console.log('✓ Production mode fails closed when CORS_ALLOWED_ORIGINS is empty or unset');
 
-    // 4. Production mode with explicit allowlist (match vs mismatch)
+    // 5. Production mode with explicit allowlist (match vs mismatch)
     const prodConfig = {
       nodeEnv: 'production',
       corsAllowedOrigins: 'https://nutronics.health, https://admin.nutronics.health',

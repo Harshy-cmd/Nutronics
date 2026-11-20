@@ -3,28 +3,37 @@ export type AppEnvironment = 'development' | 'production' | 'test';
 /**
  * Centralized environment resolution for server runtime configuration.
  *
- * Defaults to 'development' when NODE_ENV is unset or empty, ensuring local
- * developer commands (`npm run dev`) succeed out of the box with development defaults.
+ * Strict security policy: Fail closed by default.
+ * Only explicit NODE_ENV === 'development' enables permissive development rules
+ * (LAN/loopback CORS, HTTP non-secure cookies).
+ * Unset, empty, or unknown values are treated as production-like / fail-closed.
  */
-export function getNodeEnv(override?: string): string {
-  const env = override !== undefined ? override : process.env.NODE_ENV;
-  if (!env || !env.trim()) {
-    return 'development';
-  }
-  return env.trim();
+export function getNodeEnv(...args: [string?]): string {
+  const env = args.length > 0 ? args[0] : process.env.NODE_ENV;
+  return env ? env.trim() : '';
 }
 
 /**
- * Returns true if the environment is strictly 'production'.
+ * Returns true strictly and only when NODE_ENV is explicitly 'development'.
  */
-export function isProduction(override?: string): boolean {
-  return getNodeEnv(override) === 'production';
+export function isDevelopment(...args: [string?]): boolean {
+  const env = args.length > 0 ? args[0] : process.env.NODE_ENV;
+  return env === 'development';
 }
 
 /**
- * Returns true if the environment is non-production (e.g. 'development', 'test', or unset).
- * In non-production, loopback and private LAN origins are permitted for development.
+ * Returns true strictly when NODE_ENV is explicitly 'production'.
  */
-export function isDevelopment(override?: string): boolean {
-  return !isProduction(override);
+export function isProduction(...args: [string?]): boolean {
+  const env = args.length > 0 ? args[0] : process.env.NODE_ENV;
+  return env === 'production';
+}
+
+/**
+ * Returns true when running in fail-closed / production-like mode.
+ * Any environment not explicitly 'development' (including unset/empty)
+ * must fail closed (require explicit CORS allowlist, require Secure cookies).
+ */
+export function isFailClosed(...args: [string?]): boolean {
+  return !isDevelopment(...args);
 }
