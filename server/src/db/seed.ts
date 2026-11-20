@@ -79,12 +79,20 @@ for (const pid of ["patient-1", "patient-2", "patient-3"]) {
   addAssignment.run("doctor-1", pid);
 }
 
-// Seed patient consent records
-const addConsent = db.prepare(
-  "INSERT OR IGNORE INTO patient_consent(user_id, consented, version, consented_at) VALUES(?,?,?,datetime('now'))"
-);
-for (const pid of ["patient-1", "patient-2", "patient-3"]) {
-  addConsent.run(pid, 1, "1.0");
+// Seed patient consent records for demo patients ONLY under explicit synthetic-dev setting (SEED_DEMO_CONSENT=true)
+// In test and default production environments, demo consent is NOT automatically granted.
+const shouldSeedConsent = process.env.SEED_DEMO_CONSENT === "true" || process.env.SEED_DEMO_CONSENT === "1";
+if (shouldSeedConsent) {
+  const addConsent = db.prepare(
+    "INSERT INTO patient_consent(user_id, consented, version, consented_at) VALUES(?,?,?,datetime('now'))"
+  );
+  for (const pid of ["patient-1", "patient-2", "patient-3"]) {
+    // Idempotency check: if ANY consent record exists for this patient (active or revoked), do NOT re-grant or duplicate
+    const existing = db.prepare("SELECT 1 FROM patient_consent WHERE user_id = ? LIMIT 1").get(pid);
+    if (!existing) {
+      addConsent.run(pid, 1, "1.0");
+    }
+  }
 }
 
 const insertGuideline = db.prepare(

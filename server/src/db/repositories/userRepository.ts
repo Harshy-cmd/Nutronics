@@ -65,6 +65,16 @@ export function toParsedUser(row: any): ParsedUser | null {
   };
 }
 
+export const CURRENT_CONSENT_VERSION = "1.0";
+
+export interface ConsentRecord {
+  consented: boolean;
+  version: string;
+  consentedAt: string | null;
+  revokedAt: string | null;
+  isValid: boolean;
+}
+
 export const userRepository = {
   getById(id: string): ParsedUser | null {
     const row = db.prepare("SELECT * FROM users WHERE id=?").get(id);
@@ -78,7 +88,7 @@ export const userRepository = {
 
   getAssignedPatients(doctorId: string): ParsedUser[] {
     const rows = db.prepare(`
-      SELECT u.* 
+      SELECT u.*
       FROM users u
       JOIN doctor_patient_assignments dpa ON dpa.patient_id = u.id
       WHERE dpa.doctor_id = ? AND u.role = 'PATIENT' AND u.active = 1
@@ -102,22 +112,30 @@ export const userRepository = {
     `).run(doctorId, patientId);
   },
 
-  getConsent(userId: string): { consented: boolean; version: string; consentedAt: string | null } | null {
+  getConsent(userId: string): ConsentRecord | null {
     const row = db.prepare(`
-      SELECT consented, version, consented_at 
-      FROM patient_consent 
-      WHERE user_id = ? 
+      SELECT consented, version, consented_at, revoked_at
+      FROM patient_consent
+      WHERE user_id = ?
       ORDER BY id DESC LIMIT 1
     `).get(userId) as any;
     if (!row) return null;
+    const isValid = row.consented === 1 && row.revoked_at === null && row.version === CURRENT_CONSENT_VERSION;
     return {
       consented: Boolean(row.consented),
       version: row.version,
       consentedAt: row.consented_at,
+      revokedAt: row.revoked_at,
+      isValid,
     };
   },
 
-  setConsent(userId: string, consented: boolean, version = "1.0"): void {
+  hasValidConsent(userId: string): boolean {
+    const consent = this.getConsent(userId);
+    return Boolean(consent?.isValid);
+  },
+
+  setConsent(userId: string, consented: boolean, version = CURRENT_CONSENT_VERSION): void {
     db.prepare(`
       INSERT INTO patient_consent(user_id, consented, version, consented_at, revoked_at)
       VALUES (?, ?, ?, CASE WHEN ?=1 THEN datetime('now') ELSE NULL END, CASE WHEN ?=0 THEN datetime('now') ELSE NULL END)
