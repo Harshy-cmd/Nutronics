@@ -39,8 +39,10 @@ try {
 
   // [PART B] Run importer against a scratch copy of the dev DB
   console.log("\n[PART B] Running importer against scratch copy of development database...");
-  console.log(`Copying ${devDbPath} to ${tempScratchDbPath}...`);
-  fs.copyFileSync(devDbPath, tempScratchDbPath);
+  console.log(`Snapshotting ${devDbPath} to ${tempScratchDbPath} via read-only VACUUM INTO...`);
+  const readOnlyDev = new DatabaseSync(devDbPath, { readOnly: true });
+  readOnlyDev.exec(`VACUUM INTO '${tempScratchDbPath.replace(/'/g, "''")}';`);
+  readOnlyDev.close();
 
   const importOutput = execSync("npx tsx scripts/importIfctFoods.ts", {
     cwd: serverDir,
@@ -83,39 +85,39 @@ try {
   scratchDb.exec("INSERT INTO foods_fts(foods_fts) VALUES('integrity-check');");
   console.log("✓ Part D Passed: Counts match (702/702) and FTS5 integrity-check passed without errors");
 
-  // [PART E] Verify rice search ranking remains unchanged from baseline
-  console.log("\n[PART E] Verifying rice search ranking against established baseline...");
-  const riceSql = `
-    SELECT f.id, f.name, f.category, f.servingSize, f.calories, f.source
-    FROM foods_fts fts
-    JOIN foods f ON f.id = fts.id
-    WHERE foods_fts MATCH 'rice*'
-    ORDER BY
-      CASE
-        WHEN f.name = 'Rice, raw, milled' THEN 1
-        WHEN f.name = 'Rice, parboiled, milled' THEN 2
-        WHEN f.name = 'Rice, raw, brown' THEN 3
-        WHEN f.name = 'Brown Rice' THEN 4
-        WHEN f.name LIKE 'Rice, flakes%' THEN 5
-        WHEN f.name LIKE 'Rice, puffed%' THEN 6
-        ELSE 7
-      END,
-      bm25(foods_fts) ASC
-    LIMIT 8;
-  `;
-  const riceRows = scratchDb.prepare(riceSql).all() as any[];
-  console.log(`Rice FTS search returned ${riceRows.length} items:`);
+  // [PART E] Verify rice search ranking via foodRepository.searchFoods
+  console.log("\n[PART E] Verifying rice search ranking via foodRepository.searchFoods...");
+  process.env.DATABASE_PATH = tempScratchDbPath;
+  assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
+  console.log(`[TEST DB] Running searchFoods against isolated scratch DB: ${process.env.DATABASE_PATH}`);
+  const { foodRepository } = await import("../src/db/repositories/foodRepository.js");
+
+  const riceRows = foodRepository.searchFoods("rice", 8);
+  console.log(`foodRepository.searchFoods('rice', 8) returned ${riceRows.length} items:`);
   riceRows.forEach((r, idx) => {
     console.log(`  ${idx + 1}. [${r.id}] ${r.name} (${r.source}, ${r.calories} kcal)`);
   });
 
-  assert.equal(riceRows[0].name, "Rice, raw, milled", "Rank 1 must be 'Rice, raw, milled'");
-  assert.equal(riceRows[1].name, "Rice, parboiled, milled", "Rank 2 must be 'Rice, parboiled, milled'");
-  assert.equal(riceRows[2].name, "Rice, raw, brown", "Rank 3 must be 'Rice, raw, brown'");
-  assert.equal(riceRows[3].name, "Brown Rice", "Rank 4 must be 'Brown Rice'");
-  assert.equal(riceRows[4].name, "Rice, flakes", "Rank 5 must be 'Rice, flakes'");
-  assert.equal(riceRows[5].name, "Rice, puffed", "Rank 6 must be 'Rice, puffed'");
-  console.log("✓ Part E Passed: Rice search ranking perfectly matches established baseline");
+  const expectedIds = [
+    "IFCT-A015", // Rice, raw, milled
+    "IFCT-A014", // Rice, parboiled, milled
+    "IFCT-A013", // Rice, raw, brown
+    "food-007",  // Brown Rice
+    "IFCT-A011", // Rice, flakes
+    "IFCT-A012", // Rice, puffed
+    "IFCT-B023", // Ricebean
+    "IFCT-T008", // Rice bran oil
+  ];
+
+  assert.equal(riceRows.length, 8, "Expected exactly 8 rice search results");
+  for (let i = 0; i < expectedIds.length; i++) {
+    assert.equal(riceRows[i].id, expectedIds[i], `Rank ${i + 1} item ID must be ${expectedIds[i]}, got ${riceRows[i].id}`);
+  }
+
+  // Assert NO LEGACY_UNVERIFIED rows appear in searchFoods results
+  const legacyRows = riceRows.filter(r => r.source === "LEGACY_UNVERIFIED");
+  assert.equal(legacyRows.length, 0, "foodRepository.searchFoods must strictly exclude LEGACY_UNVERIFIED foods!");
+  console.log("✓ Part E Passed: searchFoods returns exact expected 8 ordered items with zero LEGACY_UNVERIFIED rows");
 
   // [PART F] Insert temporary food row and demonstrate it becomes searchable
   console.log("\n[PART F] Testing INSERT trigger (foods_ai)...");
@@ -174,9 +176,10 @@ try {
   scratchDbAfter.exec("INSERT INTO foods_fts(foods_fts) VALUES('integrity-check');");
   console.log("FTS5 integrity check after second import: PASSED");
 
-  const riceAfter = scratchDbAfter.prepare(riceSql).all() as any[];
+  const riceAfter = foodRepository.searchFoods("rice", 8);
   assert.equal(riceAfter.length, 8, "Rice search must still return 8 items after rerun");
-  assert.equal(riceAfter[0].name, "Rice, raw, milled", "Ranking unchanged");
+  assert.equal(riceAfter[0].id, "IFCT-A015", "Ranking unchanged");
+  assert.equal(riceAfter.filter(r => r.source === "LEGACY_UNVERIFIED").length, 0, "No legacy foods after rerun");
   scratchDbAfter.close();
   console.log("✓ Part H Passed: Importer re-run is strictly idempotent and creates zero duplicates");
 
@@ -184,11 +187,19 @@ try {
   console.log("✓ ALL PARTS A-H OF DB SETUP & FTS TEST SUITE PASSED (100%)");
   console.log("=======================================================");
 } finally {
-  if (fs.existsSync(tempFreshDbPath)) fs.unlinkSync(tempFreshDbPath);
-  if (fs.existsSync(`${tempFreshDbPath}-wal`)) fs.unlinkSync(`${tempFreshDbPath}-wal`);
-  if (fs.existsSync(`${tempFreshDbPath}-shm`)) fs.unlinkSync(`${tempFreshDbPath}-shm`);
+  try {
+    const { db } = await import("../src/db/schema.js");
+    db.close();
+  } catch {}
 
-  if (fs.existsSync(tempScratchDbPath)) fs.unlinkSync(tempScratchDbPath);
-  if (fs.existsSync(`${tempScratchDbPath}-wal`)) fs.unlinkSync(`${tempScratchDbPath}-wal`);
-  if (fs.existsSync(`${tempScratchDbPath}-shm`)) fs.unlinkSync(`${tempScratchDbPath}-shm`);
+  for (const ext of ["", "-wal", "-shm"]) {
+    const freshFile = `${tempFreshDbPath}${ext}`;
+    if (fs.existsSync(freshFile)) {
+      try { fs.unlinkSync(freshFile); } catch {}
+    }
+    const scratchFile = `${tempScratchDbPath}${ext}`;
+    if (fs.existsSync(scratchFile)) {
+      try { fs.unlinkSync(scratchFile); } catch {}
+    }
+  }
 }
