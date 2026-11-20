@@ -3,36 +3,43 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { 
-  checkEmergency, 
-  normalizeText, 
+const serverDir = path.resolve(import.meta.dirname, "..");
+const devDbPath = path.resolve(serverDir, "data/nutronics.sqlite");
+const tempDbPath = path.join(os.tmpdir(), `nutronics_test_1b1_${Date.now()}.sqlite`);
+
+// Create temporary scratch database for testing via copy
+fs.copyFileSync(devDbPath, tempDbPath);
+process.env.DATABASE_PATH = tempDbPath;
+
+const { db: testDb } = await import("../src/db/schema.js");
+const {
+  checkEmergency,
+  normalizeText,
   detectLanguageMode,
   INDIAN_CRISIS_RESOURCES,
-  type EmergencyCategory 
-} from "../src/services/emergencyDetector.js";
-import { 
-  evaluateFoodSafety, 
-  checkAllergyConflicts, 
+} = await import("../src/services/emergencyDetector.js");
+type EmergencyCategory = import("../src/services/emergencyDetector.js").EmergencyCategory;
+const {
+  evaluateFoodSafety,
+  checkAllergyConflicts,
   resolvePatientLimits,
   normalizeAllergenKey,
   CANONICAL_ALLERGENS,
-  RECIPE_INGREDIENTS 
-} from "../src/services/thresholdEngine.js";
-import { foodRepository, type FoodItem } from "../src/db/repositories/foodRepository.js";
-import { userRepository, type ParsedUser } from "../src/db/repositories/userRepository.js";
-import { db as devDb } from "../src/db/schema.js";
+  RECIPE_INGREDIENTS
+} = await import("../src/services/thresholdEngine.js");
+const { foodRepository } = await import("../src/db/repositories/foodRepository.js");
+type FoodItem = import("../src/db/repositories/foodRepository.js").FoodItem;
+const { userRepository } = await import("../src/db/repositories/userRepository.js");
+type ParsedUser = import("../src/db/repositories/userRepository.js").ParsedUser;
 
 console.log("=== RUNNING STRICT CHECKPOINT 1B.1 HARDENED TEST SUITE ===");
 console.log("(Multilingual Emergency Detector & Hardened Condition-Threshold Engine)\n");
 
-// 0. Verify dev database doctor_approvals count is 0
-const devApprovals = (devDb.prepare("SELECT count(*) as c FROM doctor_approvals").get() as any)?.c || 0;
+// 0. Verify dev database doctor_approvals count is 0 (read-only)
+const devDbReadOnly = new DatabaseSync(devDbPath);
+const devApprovals = (devDbReadOnly.prepare("SELECT count(*) as c FROM doctor_approvals").get() as any)?.c || 0;
+devDbReadOnly.close();
 assert.equal(devApprovals, 0, "Dev database must NOT contain residual approval rows!");
-
-// Create temporary scratch database for testing
-const tempDbPath = path.join(os.tmpdir(), `nutronics_test_1b1_${Date.now()}.sqlite`);
-devDb.exec(`VACUUM INTO '${tempDbPath.replace(/'/g, "''")}';`);
-const testDb = new DatabaseSync(tempDbPath);
 
 try {
   // =========================================================================
@@ -117,7 +124,7 @@ try {
     assert.equal(res.category, tc.expectedCategory, `Category mismatch for: ${tc.description}`);
     assert(res.ruleId !== null);
     assert(res.emergencyGuidance !== null);
-    assert(res.emergencyGuidance.includes("112") || res.emergencyGuidance.includes("14416"), 
+    assert(res.emergencyGuidance.includes("112") || res.emergencyGuidance.includes("14416"),
       "Emergency response must contain verified emergency telephone resource");
     assert(res.emergencyGuidance.includes("SOS Emergency"), "Emergency response MUST offer the Nutronics SOS Emergency flow");
   }
@@ -172,13 +179,13 @@ try {
   for (const ac of adversarialCases) {
     const res = checkEmergency(ac.message);
     assert.equal(
-      res.isEmergency, 
-      true, 
+      res.isEmergency,
+      true,
       `Adversarial test FAILED to trigger emergency for: "${ac.message}" (${ac.reason})`
     );
     assert.equal(
-      res.category, 
-      ac.expectedCategory, 
+      res.category,
+      ac.expectedCategory,
       `Adversarial category mismatch for: "${ac.message}" -> expected ${ac.expectedCategory}, got ${res.category}`
     );
   }
@@ -243,8 +250,8 @@ try {
   for (const nonHypo of nonCriticalHypoInputs) {
     const res = checkEmergency(nonHypo.text);
     assert.equal(
-      res.isEmergency, 
-      false, 
+      res.isEmergency,
+      false,
       `Non-critical value (${nonHypo.val} mg/dL, ${nonHypo.lang}) falsely triggered emergency: "${nonHypo.text}"`
     );
   }
@@ -299,8 +306,8 @@ try {
   for (const fp of falsePositiveCases) {
     const res = checkEmergency(fp.message);
     assert.equal(
-      res.isEmergency, 
-      false, 
+      res.isEmergency,
+      false,
       `False positive triggered for [${fp.mode}] "${fp.message}" (${fp.reason}) -> flagged as ${res.category}`
     );
   }
@@ -351,8 +358,8 @@ try {
     const food = { ...baseDummyFood, name: naf.name };
     const conflicts = checkAllergyConflicts(food, [naf.allergy]);
     assert.equal(
-      conflicts.length, 
-      0, 
+      conflicts.length,
+      0,
       `False positive allergy flagged for "${naf.name}" under "${naf.allergy}" (${naf.reason})`
     );
   }
@@ -387,7 +394,7 @@ try {
   const upmaPeanutConflicts = checkAllergyConflicts(upma, ["PEANUTS"]);
   assert(upmaPeanutConflicts.length > 0, "Upma must be flagged for PEANUTS allergy via ingredient list!");
   assert(
-    upmaPeanutConflicts[0].reason.toLowerCase().includes("peanut") || 
+    upmaPeanutConflicts[0].reason.toLowerCase().includes("peanut") ||
     upmaPeanutConflicts[0].reason.toLowerCase().includes("ground nut") ||
     upmaPeanutConflicts[0].reason.toLowerCase().includes("groundnut")
   );
@@ -525,5 +532,10 @@ try {
   console.log("=======================================================");
 } finally {
   testDb.close();
-  fs.rmSync(tempDbPath, { force: true });
+  for (const ext of ["", "-wal", "-shm"]) {
+    const p = `${tempDbPath}${ext}`;
+    if (fs.existsSync(p)) {
+      try { fs.unlinkSync(p); } catch {}
+    }
+  }
 }
