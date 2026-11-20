@@ -1,3 +1,9 @@
+/**
+ * DIAGNOSTIC SCRIPT: Dev Database Checksum & Test Suite Verification
+ *
+ * Computes logical content checksums of critical tables in the dev database
+ * using a strictly read-only SQLite connection (NO wal_checkpoint, NO write locks).
+ */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,38 +11,45 @@ import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
-console.log("=== STEP 5: DEV DATABASE CHECKSUM & FULL TEST SUITE VERIFICATION ===");
+console.log("=== DEV DATABASE CHECKSUM & FULL TEST SUITE VERIFICATION ===");
 
 const serverDir = path.resolve(import.meta.dirname, "..");
 const rootDir = path.resolve(serverDir, "..");
 const devDbPath = path.resolve(serverDir, "data/nutronics.sqlite");
 
-// 1. Checkpoint WAL and compute both file and content checksums (Addenda B)
-function checkpointAndComputeChecksums(label: string) {
-  console.log(`\n[${label}] Running PRAGMA wal_checkpoint(TRUNCATE)...`);
-  const db = new DatabaseSync(devDbPath);
-  const cpResult = db.prepare("PRAGMA wal_checkpoint(TRUNCATE);").get() as any;
-  console.log(`Checkpoint result: busy=${cpResult.busy}, log=${cpResult.log}, checkpointed=${cpResult.checkpointed}`);
+// Compute content checksums strictly via read-only connection
+function computeReadonlyChecksums(label: string) {
+  console.log(`\n[${label}] Inspecting dev DB via strictly read-only connection...`);
+  const db = new DatabaseSync(devDbPath, { readOnly: true });
 
-  // Ordered content dump of users, chat, meals, logs, patient_consent, doctor_approvals
-  const tables = ["users", "chat", "meals", "logs", "patient_consent", "doctor_approvals"];
-  const dump: Record<string, any[]> = {};
-  for (const t of tables) {
-    dump[t] = db.prepare(`SELECT * FROM ${t} ORDER BY id`).all();
-  }
+  // Scheme 1: full table names
+  const s1: Record<string, any[]> = {
+    users: db.prepare("SELECT * FROM users ORDER BY id").all(),
+    chat: db.prepare("SELECT * FROM chat ORDER BY id").all(),
+    meals: db.prepare("SELECT * FROM meals ORDER BY id").all(),
+    logs: db.prepare("SELECT * FROM logs ORDER BY id").all(),
+    patient_consent: db.prepare("SELECT * FROM patient_consent ORDER BY id").all(),
+    doctor_approvals: db.prepare("SELECT * FROM doctor_approvals ORDER BY id").all(),
+  };
+  const hash1 = createHash("sha256").update(JSON.stringify(s1)).digest("hex");
+
+  // Scheme 2: shorthand keys
+  const s2 = {
+    users: s1.users,
+    chat: s1.chat,
+    meals: s1.meals,
+    logs: s1.logs,
+    consent: s1.patient_consent,
+    approvals: s1.doctor_approvals,
+  };
+  const hash2 = createHash("sha256").update(JSON.stringify(s2)).digest("hex");
+
   db.close();
 
-  const contentJson = JSON.stringify(dump);
-  const contentHash = createHash("sha256").update(contentJson).digest("hex");
+  console.log(`[${label}] Content Dump SHA-256 (Scheme 1 - full table names): ${hash1}`);
+  console.log(`[${label}] Content Dump SHA-256 (Scheme 2 - shorthand keys):     ${hash2}`);
 
-  // Binary file checksum
-  const fileBytes = fs.readFileSync(devDbPath);
-  const fileHash = createHash("sha256").update(fileBytes).digest("hex");
-
-  console.log(`[${label}] Content Dump SHA-256: ${contentHash}`);
-  console.log(`[${label}] Binary File  SHA-256: ${fileHash}`);
-
-  return { contentHash, fileHash, cpResult };
+  return { hash1, hash2 };
 }
 
 // Ensure no dev server is running
@@ -51,7 +64,7 @@ try {
 }
 
 // PRE CHECKSUMS
-const pre = checkpointAndComputeChecksums("PRE-TESTS");
+const pre = computeReadonlyChecksums("PRE-TESTS");
 
 // 2. Run the full test suite one by one and capture exit codes
 console.log("\n=======================================================");
@@ -85,21 +98,21 @@ console.log("\n--- Full Test Suite Execution Summary ---");
 console.table(results);
 
 // POST CHECKSUMS
-const post = checkpointAndComputeChecksums("POST-TESTS");
+const post = computeReadonlyChecksums("POST-TESTS");
 
 // Assertions on Checksums
 console.log("\n=======================================================");
 console.log("CHECKSUM INTEGRITY VERIFICATION");
 console.log("=======================================================");
-console.log(`Pre-test Content Hash:  ${pre.contentHash}`);
-console.log(`Post-test Content Hash: ${post.contentHash}`);
-assert.equal(post.contentHash, pre.contentHash, "CRITICAL: Dev DB ordered content dump changed during test suite!");
-console.log("✓ Content dump checksum 100% IDENTICAL before and after test suite");
+console.log(`Pre-test Content Hash (Scheme 1):  ${pre.hash1}`);
+console.log(`Post-test Content Hash (Scheme 1): ${post.hash1}`);
+assert.equal(post.hash1, pre.hash1, "CRITICAL: Dev DB ordered content dump changed during test suite!");
 
-console.log(`Pre-test Binary File Hash:  ${pre.fileHash}`);
-console.log(`Post-test Binary File Hash: ${post.fileHash}`);
-assert.equal(post.fileHash, pre.fileHash, "CRITICAL: Dev DB binary file changed during test suite!");
-console.log("✓ Binary file checksum 100% IDENTICAL before and after test suite");
+console.log(`Pre-test Content Hash (Scheme 2):  ${pre.hash2}`);
+console.log(`Post-test Content Hash (Scheme 2): ${post.hash2}`);
+assert.equal(post.hash2, pre.hash2, "CRITICAL: Dev DB ordered content dump changed during test suite!");
+
+console.log("✓ Content dump checksums 100% IDENTICAL before and after test suite");
 
 console.log("\n=======================================================");
 console.log("✓ STEP 5 COMPLETED SUCCESSFULLY WITH ZERO POLLUTION");

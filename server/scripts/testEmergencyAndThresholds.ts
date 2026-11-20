@@ -7,9 +7,18 @@ const serverDir = path.resolve(import.meta.dirname, "..");
 const devDbPath = path.resolve(serverDir, "data/nutronics.sqlite");
 const tempDbPath = path.join(os.tmpdir(), `nutronics_test_1b1_${Date.now()}.sqlite`);
 
-// Create temporary scratch database for testing via copy
-fs.copyFileSync(devDbPath, tempDbPath);
+// 0. Verify dev database doctor_approvals count is 0 (strictly read-only)
+const devDbReadOnly = new DatabaseSync(devDbPath, { readOnly: true });
+const devApprovals = (devDbReadOnly.prepare("SELECT count(*) as c FROM doctor_approvals").get() as any)?.c || 0;
+assert.equal(devApprovals, 0, "Dev database must NOT contain residual approval rows!");
+
+// Create temporary scratch database for testing via read-only VACUUM INTO
+devDbReadOnly.exec(`VACUUM INTO '${tempDbPath.replace(/'/g, "''")}';`);
+devDbReadOnly.close();
+
 process.env.DATABASE_PATH = tempDbPath;
+console.log(`[TEST DB] Running test suite against isolated database: ${process.env.DATABASE_PATH}`);
+assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
 
 const { db: testDb } = await import("../src/db/schema.js");
 const {
@@ -34,12 +43,6 @@ type ParsedUser = import("../src/db/repositories/userRepository.js").ParsedUser;
 
 console.log("=== RUNNING STRICT CHECKPOINT 1B.1 HARDENED TEST SUITE ===");
 console.log("(Multilingual Emergency Detector & Hardened Condition-Threshold Engine)\n");
-
-// 0. Verify dev database doctor_approvals count is 0 (read-only)
-const devDbReadOnly = new DatabaseSync(devDbPath);
-const devApprovals = (devDbReadOnly.prepare("SELECT count(*) as c FROM doctor_approvals").get() as any)?.c || 0;
-devDbReadOnly.close();
-assert.equal(devApprovals, 0, "Dev database must NOT contain residual approval rows!");
 
 try {
   // =========================================================================

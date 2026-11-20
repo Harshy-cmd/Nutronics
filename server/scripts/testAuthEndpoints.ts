@@ -1,9 +1,11 @@
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 
 async function runTests() {
   console.log('--- Starting Auth Endpoints Diagnostic Tests ---');
@@ -12,9 +14,14 @@ async function runTests() {
   const devDbPath = path.resolve(serverDir, 'data/nutronics.sqlite');
   const tempDbPath = path.join(os.tmpdir(), `nutronics_test_auth_${Date.now()}.sqlite`);
 
-  // Create scratch copy of dev DB for testing
-  fs.copyFileSync(devDbPath, tempDbPath);
+  // Create scratch copy of dev DB via read-only VACUUM INTO
+  const readOnlyDb = new DatabaseSync(devDbPath, { readOnly: true });
+  readOnlyDb.exec(`VACUUM INTO '${tempDbPath.replace(/'/g, "''")}';`);
+  readOnlyDb.close();
+
   process.env.DATABASE_PATH = tempDbPath;
+  console.log(`[TEST DB] Running test suite against isolated database: ${process.env.DATABASE_PATH}`);
+  assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), 'CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!');
 
   const { config } = await import('../src/config.js');
   const { db } = await import('../src/db/schema.js');

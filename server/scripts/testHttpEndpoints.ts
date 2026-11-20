@@ -1,4 +1,5 @@
 /// <reference path="../src/types.d.ts" />
+import assert from 'node:assert/strict';
 import express from 'express';
 import cors from 'cors';
 import fs from 'node:fs';
@@ -14,6 +15,9 @@ async function runHttpTests() {
   const tempDbPath = path.join(os.tmpdir(), `nutronics_test_${Date.now()}.sqlite`);
   console.log(`[TEST DB] Initializing temporary database: ${tempDbPath}`);
   process.env.DATABASE_PATH = tempDbPath;
+  assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
+  console.log(`[TEST DB] Running test suite against isolated scratch database: ${process.env.DATABASE_PATH}`);
+  process.env.NODE_ENV = 'development';
 
   const { config } = await import('../src/config.js');
   const { db } = await import('../src/db/schema.js');
@@ -382,9 +386,91 @@ async function runHttpTests() {
     }
     console.log('✓ Doctor request for unassigned patient details rejected with 403 Forbidden');
 
+    // Verification Queue Scoping: Unassigned patient's pending chat items must be absent from queue
+    db.prepare(`
+      INSERT INTO chat(user_id, question, answer, status)
+      VALUES(?,?,?,'PENDING')
+    `).run(unassignedPatientId, 'Is ginger safe for me?', 'Ginger is generally safe in culinary amounts.');
+    const unassignedChatId = (db.prepare('SELECT last_insert_rowid() as id').get() as any).id;
+
+    const queueBeforeAssignRes = await fetch(`http://localhost:${port}/api/doctor/verification-queue`, {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+    });
+    if (queueBeforeAssignRes.status !== 200) {
+      throw new Error(`Expected 200 for verification queue, got ${queueBeforeAssignRes.status}`);
+    }
+    const queueBeforeData = await queueBeforeAssignRes.json();
+    const isChatInQueue = queueBeforeData.items.some((item: any) => item.id === unassignedChatId);
+    if (isChatInQueue) {
+      throw new Error("Unassigned patient's pending chat item unexpectedly appeared in doctor verification queue!");
+    }
+    console.log("✓ Unassigned patient's chat item is absent from doctor verification queue");
+
+    // Check dashboard queue count is 0 for unassigned doctor
+    const docDashBeforeRes = await fetch(`http://localhost:${port}/api/doctor/dashboard`, {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+    });
+    const docDashBeforeData = await docDashBeforeRes.json();
+    if (docDashBeforeData.queue !== 0) {
+      throw new Error(`Expected doctor dashboard queue count to be 0 for unassigned patient items, got ${docDashBeforeData.queue}`);
+    }
+    console.log('✓ Doctor dashboard queue count is scoped to assigned patients (0 items pending)');
+
+    // Attempt direct review via PATCH: must return 403 Forbidden
+    const patchBeforeAssignRes = await fetch(`http://localhost:${port}/api/doctor/verification-queue/${unassignedChatId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${doctorToken}`,
+      },
+      body: JSON.stringify({ status: 'VERIFIED', doctorNote: 'Unauthorized review attempt' }),
+    });
+    if (patchBeforeAssignRes.status !== 403) {
+      throw new Error(`Expected 403 on direct review of unassigned patient chat item, got ${patchBeforeAssignRes.status}`);
+    }
+    console.log('✓ Direct PATCH on unassigned patient chat item rejected with 403 Forbidden');
+
+    // Explicitly assign patient to doctor
+    db.prepare('INSERT INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?,?)').run(doctorId, unassignedPatientId);
+
+    // Now item must appear in verification queue
+    const queueAfterAssignRes = await fetch(`http://localhost:${port}/api/doctor/verification-queue`, {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+    });
+    const queueAfterData = await queueAfterAssignRes.json();
+    const isChatInQueueAfter = queueAfterData.items.some((item: any) => item.id === unassignedChatId);
+    if (!isChatInQueueAfter) {
+      throw new Error('Assigned patient chat item missing from verification queue after assignment!');
+    }
+    console.log('✓ Assigned patient chat item appears in verification queue');
+
+    // Dashboard queue count is now 1
+    const docDashAfterRes = await fetch(`http://localhost:${port}/api/doctor/dashboard`, {
+      headers: { Authorization: `Bearer ${doctorToken}` },
+    });
+    const docDashAfterData = await docDashAfterRes.json();
+    if (docDashAfterData.queue !== 1) {
+      throw new Error(`Expected doctor dashboard queue count 1 after assignment, got ${docDashAfterData.queue}`);
+    }
+    console.log('✓ Doctor dashboard queue count correctly increments to 1 for assigned patient items');
+
+    // Doctor can now review item
+    const patchAfterAssignRes = await fetch(`http://localhost:${port}/api/doctor/verification-queue/${unassignedChatId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${doctorToken}`,
+      },
+      body: JSON.stringify({ status: 'VERIFIED', doctorNote: 'Verified for culinary portion' }),
+    });
+    if (patchAfterAssignRes.status !== 200) {
+      throw new Error(`Expected 200 on reviewing assigned patient chat item, got ${patchAfterAssignRes.status}`);
+    }
+    console.log('✓ Assigned doctor successfully reviews item with 200 OK');
+
     // TEST 12: CORS Origin Allowlist Verification
     console.log('\n[TEST 12] CORS Origin verification: dev private LAN vs prod fail-closed');
-    // 1. Allowed dev origin (loopback and private network IPs)
+    // 1. Allowed dev origin (loopback and private network IPs) when NODE_ENV !== 'production' (development or unset)
     if (!isAllowedOrigin('http://localhost:5173', { nodeEnv: 'development' })) {
       throw new Error('Expected http://localhost:5173 to be allowed in development');
     }
@@ -400,7 +486,14 @@ async function runHttpTests() {
     if (!isAllowedOrigin('http://172.20.0.1:5173', { nodeEnv: 'development' })) {
       throw new Error('Expected 172.16-31.x.x to be allowed in development');
     }
-    console.log('✓ Development mode allows localhost, 127.0.0.1, and private LAN IPs');
+    // Also allowed when NODE_ENV is unset (defaults to development mode)
+    if (!isAllowedOrigin('http://localhost:5173', { nodeEnv: undefined })) {
+      throw new Error('Expected http://localhost:5173 to be allowed when NODE_ENV is unset');
+    }
+    if (!isAllowedOrigin('http://192.168.1.50:5173', { nodeEnv: undefined })) {
+      throw new Error('Expected 192.168.x.x to be allowed when NODE_ENV is unset');
+    }
+    console.log('✓ Development mode (explicit and unset NODE_ENV) allows localhost, 127.0.0.1, and private LAN IPs');
 
     // 2. Disallowed external origin in dev
     if (isAllowedOrigin('https://malicious-site.com', { nodeEnv: 'development' })) {
@@ -411,7 +504,7 @@ async function runHttpTests() {
     }
     console.log('✓ Development mode rejects external and non-private origins');
 
-    // 3. Production mode with no allowlist (fails closed)
+    // 3. Production mode with unset / empty allowlist (fails closed)
     if (isAllowedOrigin('http://localhost:5173', { nodeEnv: 'production', corsAllowedOrigins: '' })) {
       throw new Error('Expected localhost to be rejected in production when allowlist is empty');
     }
@@ -421,9 +514,12 @@ async function runHttpTests() {
     if (isAllowedOrigin('https://nutronics.app', { nodeEnv: 'production', corsAllowedOrigins: undefined })) {
       throw new Error('Production mode must fail closed when CORS_ALLOWED_ORIGINS is undefined');
     }
+    if (isAllowedOrigin('http://192.168.1.50:5173', { nodeEnv: 'production', corsAllowedOrigins: '' })) {
+      throw new Error('Production mode must fail closed for LAN origins when allowlist is empty');
+    }
     console.log('✓ Production mode fails closed when CORS_ALLOWED_ORIGINS is empty or unset');
 
-    // 4. Production mode with explicit allowlist
+    // 4. Production mode with explicit allowlist (match vs mismatch)
     const prodConfig = {
       nodeEnv: 'production',
       corsAllowedOrigins: 'https://nutronics.health, https://admin.nutronics.health',

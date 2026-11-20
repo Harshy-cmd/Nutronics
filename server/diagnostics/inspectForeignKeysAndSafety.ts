@@ -1,3 +1,9 @@
+/**
+ * DIAGNOSTIC SCRIPT: Foreign Key & Schema Investigation.
+ * This script performs read-only inspections on the development database schema
+ * and runs destructive foreign key experiments exclusively on temporary scratch
+ * databases in os.tmpdir().
+ */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -21,8 +27,8 @@ function cleanup(p: string) {
 }
 
 try {
-  // 1. Inspect existing schema and foreign keys in dev database
-  const devDb = new DatabaseSync(devDbPath);
+  // 1. Inspect existing schema and foreign keys in dev database (read-only)
+  const devDb = new DatabaseSync(devDbPath, { readOnly: true });
   const tables = devDb.prepare(`
     SELECT name FROM sqlite_master
     WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%fts%'

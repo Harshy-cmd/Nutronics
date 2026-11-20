@@ -66,6 +66,8 @@ try {
   console.log("\n[CHECK 2] hasValidConsent repository behavior");
   // Set DATABASE_PATH before dynamically importing userRepository
   process.env.DATABASE_PATH = tempDbPath;
+  assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
+  console.log(`[TEST DB] Running test suite against isolated scratch database: ${process.env.DATABASE_PATH}`);
   const { userRepository, CURRENT_CONSENT_VERSION } = await import("../src/db/repositories/userRepository.js");
 
   // Valid consent check

@@ -11,14 +11,20 @@ import { DatabaseSync } from "node:sqlite";
 let totalAssertions = 0;
 function trackedAssert(condition: any, message?: string | Error) {
   totalAssertions++;
+  const name = typeof message === "string" ? message : (message instanceof Error ? message.message : `Assertion #${totalAssertions}`);
+  console.log(`  [ASSERT ${totalAssertions}] ${name}`);
   assert(condition, message);
 }
 trackedAssert.equal = (actual: any, expected: any, message?: string | Error) => {
   totalAssertions++;
+  const name = typeof message === "string" ? message : (message instanceof Error ? message.message : `Assertion #${totalAssertions} (equal)`);
+  console.log(`  [ASSERT ${totalAssertions}] ${name}`);
   assert.equal(actual, expected, message);
 };
 trackedAssert.throws = (fn: () => any, expected?: any, message?: string | Error) => {
   totalAssertions++;
+  const name = typeof message === "string" ? message : (message instanceof Error ? message.message : `Assertion #${totalAssertions} (throws)`);
+  console.log(`  [ASSERT ${totalAssertions}] ${name}`);
   assert.throws(fn, expected, message);
 };
 
@@ -66,6 +72,8 @@ async function runTestSuite() {
 
   // Set environment variable BEFORE importing any server/database modules
   process.env.DATABASE_PATH = tempDbPath;
+  console.log(`[TEST DB] Running test suite against isolated scratch database: ${process.env.DATABASE_PATH}`);
+  assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
 
   // Dynamically import modules now that process.env.DATABASE_PATH is bound to scratch DB
   const { db: testDb } = await import("../src/db/schema.js");
@@ -149,7 +157,7 @@ async function runTestSuite() {
     const banana = foodRepository.getById("food-018")!;
     trackedAssert(banana !== null, "Banana must exist");
     trackedAssert.equal(banana.nutrientBasis, "per_serving", "Banana with portion descriptor '1 medium (100g)' must have nutrientBasis='per_serving', NOT 'per_100g'");
-    trackedAssert.equal(banana.servingGrams, 100);
+    trackedAssert.equal(banana.servingGrams, 100, "Banana servingGrams must be 100g");
 
     // Test custom 150g banana to confirm basis is derived strictly from data (with complete nutrition attributes)
     const banana150g = toFoodItem({
@@ -173,7 +181,7 @@ async function runTestSuite() {
       ingredients: '["Banana"]',
     })!;
     trackedAssert.equal(banana150g.nutrientBasis, "per_serving", "Banana '1 medium (150g)' must have nutrientBasis='per_serving' derived from servingSize data");
-    trackedAssert.equal(banana150g.servingGrams, 150);
+    trackedAssert.equal(banana150g.servingGrams, 150, "150g portion banana servingGrams must be 150g");
 
     // Verify Upma recipe ingredients in database
     const upma = foodRepository.getById("food-008")!;
@@ -226,8 +234,16 @@ async function runTestSuite() {
     const collisionTargetId = "100";
 
     // Check before approvals
-    trackedAssert.equal(chatRepository.isDoctorApproved("MESSAGE", collisionTargetId), false);
-    trackedAssert.equal(chatRepository.isDoctorApproved("LEGACY_CHAT", collisionTargetId), false);
+    trackedAssert.equal(
+      chatRepository.isDoctorApproved("MESSAGE", collisionTargetId),
+      false,
+      "Target ID 100 with type MESSAGE must NOT be approved before approval is recorded"
+    );
+    trackedAssert.equal(
+      chatRepository.isDoctorApproved("LEGACY_CHAT", collisionTargetId),
+      false,
+      "Target ID 100 with type LEGACY_CHAT must NOT be approved before approval is recorded"
+    );
 
     // Approve the MESSAGE 100 with named doctor
     chatRepository.recordDoctorApproval({
@@ -250,8 +266,16 @@ async function runTestSuite() {
     });
 
     // Verify both are now approved independently
-    trackedAssert.equal(chatRepository.isDoctorApproved("MESSAGE", collisionTargetId), true);
-    trackedAssert.equal(chatRepository.isDoctorApproved("LEGACY_CHAT", collisionTargetId), true);
+    trackedAssert.equal(
+      chatRepository.isDoctorApproved("MESSAGE", collisionTargetId),
+      true,
+      "Target ID 100 with type MESSAGE must remain approved after independent LEGACY_CHAT approval"
+    );
+    trackedAssert.equal(
+      chatRepository.isDoctorApproved("LEGACY_CHAT", collisionTargetId),
+      true,
+      "Target ID 100 with type LEGACY_CHAT must be approved independently without affecting MESSAGE"
+    );
 
     // Verify the legacy approval row has doctor_id = NULL in scratch DB (never fabricated attribution)
     const legacyApprovalRow = testDb.prepare(`
