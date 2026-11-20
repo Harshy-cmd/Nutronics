@@ -23,7 +23,7 @@ trackedAssert.throws = (fn: () => any, expected?: any, message?: string | Error)
 };
 
 function computeDevDbChecksum(dbPath: string): string {
-  const db = new DatabaseSync(dbPath);
+  const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const users = db.prepare("SELECT * FROM users ORDER BY id").all();
     const chat = db.prepare("SELECT * FROM chat ORDER BY id").all();
@@ -49,7 +49,7 @@ async function runTestSuite() {
   console.log(`Pre-test Dev DB Checksum: ${preChecksum}`);
 
   // 0b. Read-only verification of dev DB doctor_approvals count
-  const devDbReadOnly = new DatabaseSync(devDbPath);
+  const devDbReadOnly = new DatabaseSync(devDbPath, { readOnly: true });
   const devApprovals = (devDbReadOnly.prepare("SELECT count(*) as c FROM doctor_approvals").get() as any)?.c || 0;
   devDbReadOnly.close();
   console.log(`Dev database doctor_approvals count: ${devApprovals}`);
@@ -59,8 +59,10 @@ async function runTestSuite() {
   const tempDbPath = path.join(os.tmpdir(), `nutronics_test_1a2_${Date.now()}.sqlite`);
   console.log(`Initializing scratch database: ${tempDbPath}`);
 
-  // Create snapshot copy of dev DB for scratch testing
-  fs.copyFileSync(devDbPath, tempDbPath);
+  // Create snapshot copy of dev DB for scratch testing via read-only connection with VACUUM INTO
+  const readOnlyDb = new DatabaseSync(devDbPath, { readOnly: true });
+  readOnlyDb.exec(`VACUUM INTO '${tempDbPath.replace(/'/g, "''")}';`);
+  readOnlyDb.close();
 
   // Set environment variable BEFORE importing any server/database modules
   process.env.DATABASE_PATH = tempDbPath;
