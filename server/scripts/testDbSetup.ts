@@ -86,19 +86,19 @@ try {
   console.log("✓ Part D Passed: Counts match (702/702) and FTS5 integrity-check passed without errors");
 
   // [PART E] Verify rice search ranking via foodRepository.searchFoods
-  console.log("\n[PART E] Verifying rice search ranking via foodRepository.searchFoods...");
+  console.log("\n[PART E] Verifying rice search ranking via foodRepository.searchFoods (high limit: 50)...");
   process.env.DATABASE_PATH = tempScratchDbPath;
   assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
   console.log(`[TEST DB] Running searchFoods against isolated scratch DB: ${process.env.DATABASE_PATH}`);
   const { foodRepository } = await import("../src/db/repositories/foodRepository.js");
 
-  const riceRows = foodRepository.searchFoods("rice", 8);
-  console.log(`foodRepository.searchFoods('rice', 8) returned ${riceRows.length} items:`);
+  const riceRows = foodRepository.searchFoods("rice", 50);
+  console.log(`foodRepository.searchFoods('rice', 50) returned ${riceRows.length} items:`);
   riceRows.forEach((r, idx) => {
     console.log(`  ${idx + 1}. [${r.id}] ${r.name} (${r.source}, ${r.calories} kcal)`);
   });
 
-  const expectedIds = [
+  const expectedPrefixIds = [
     "IFCT-A015", // Rice, raw, milled
     "IFCT-A014", // Rice, parboiled, milled
     "IFCT-A013", // Rice, raw, brown
@@ -109,15 +109,32 @@ try {
     "IFCT-T008", // Rice bran oil
   ];
 
-  assert.equal(riceRows.length, 8, "Expected exactly 8 rice search results");
-  for (let i = 0; i < expectedIds.length; i++) {
-    assert.equal(riceRows[i].id, expectedIds[i], `Rank ${i + 1} item ID must be ${expectedIds[i]}, got ${riceRows[i].id}`);
+  assert(riceRows.length >= expectedPrefixIds.length, `Expected at least ${expectedPrefixIds.length} rice search results, got ${riceRows.length}`);
+  for (let i = 0; i < expectedPrefixIds.length; i++) {
+    assert.equal(riceRows[i].id, expectedPrefixIds[i], `Rank ${i + 1} item ID must be ${expectedPrefixIds[i]}, got ${riceRows[i].id}`);
   }
 
-  // Assert NO LEGACY_UNVERIFIED rows appear in searchFoods results
+  // Assert NO LEGACY_UNVERIFIED rows appear across ALL search results (up to limit 50)
   const legacyRows = riceRows.filter(r => r.source === "LEGACY_UNVERIFIED");
-  assert.equal(legacyRows.length, 0, "foodRepository.searchFoods must strictly exclude LEGACY_UNVERIFIED foods!");
-  console.log("✓ Part E Passed: searchFoods returns exact expected 8 ordered items with zero LEGACY_UNVERIFIED rows");
+  assert.equal(legacyRows.length, 0, "foodRepository.searchFoods must strictly exclude LEGACY_UNVERIFIED foods across ALL results!");
+
+  // Adversarial check: Insert a LEGACY_UNVERIFIED row named 'Rice test' and assert it never appears in searchFoods
+  console.log("  Testing adversarial insertion: inserting 'Rice test' with source='LEGACY_UNVERIFIED' into scratch DB...");
+  scratchDb.prepare(`
+    INSERT INTO foods(id, name, category, servingSize, calories, source)
+    VALUES('temp-legacy-rice-test', 'Rice test', 'Cereals', '100g', NULL, 'LEGACY_UNVERIFIED')
+  `).run();
+
+  const searchWithAdversarialLegacy = foodRepository.searchFoods("rice", 50);
+  const foundAdversarial = searchWithAdversarialLegacy.some(r => r.id === "temp-legacy-rice-test" || r.name === "Rice test");
+  assert.equal(foundAdversarial, false, "Inserted LEGACY_UNVERIFIED food 'Rice test' MUST NOT appear in searchFoods results!");
+  const legacyAfterAdversarial = searchWithAdversarialLegacy.filter(r => r.source === "LEGACY_UNVERIFIED");
+  assert.equal(legacyAfterAdversarial.length, 0, "Zero LEGACY_UNVERIFIED rows must appear even when 'Rice test' exists in DB");
+
+  // Clean up adversarial test food from scratch DB
+  scratchDb.prepare("DELETE FROM foods WHERE id = 'temp-legacy-rice-test'").run();
+  console.log("  ✓ Adversarially inserted 'Rice test' (LEGACY_UNVERIFIED) verified completely excluded from search results");
+  console.log("✓ Part E Passed: searchFoods returns exact expected 8 ordered prefix items with zero LEGACY_UNVERIFIED rows across all results");
 
   // [PART F] Insert temporary food row and demonstrate it becomes searchable
   console.log("\n[PART F] Testing INSERT trigger (foods_ai)...");
@@ -176,10 +193,10 @@ try {
   scratchDbAfter.exec("INSERT INTO foods_fts(foods_fts) VALUES('integrity-check');");
   console.log("FTS5 integrity check after second import: PASSED");
 
-  const riceAfter = foodRepository.searchFoods("rice", 8);
-  assert.equal(riceAfter.length, 8, "Rice search must still return 8 items after rerun");
+  const riceAfter = foodRepository.searchFoods("rice", 50);
+  assert(riceAfter.length >= 8, "Rice search must return at least 8 items after rerun");
   assert.equal(riceAfter[0].id, "IFCT-A015", "Ranking unchanged");
-  assert.equal(riceAfter.filter(r => r.source === "LEGACY_UNVERIFIED").length, 0, "No legacy foods after rerun");
+  assert.equal(riceAfter.filter(r => r.source === "LEGACY_UNVERIFIED").length, 0, "No legacy foods after rerun across all 50 results");
   scratchDbAfter.close();
   console.log("✓ Part H Passed: Importer re-run is strictly idempotent and creates zero duplicates");
 
