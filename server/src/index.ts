@@ -30,19 +30,13 @@ const upload = multer({
     cb(null, /\.(pdf|png|jpe?g|txt)$/i.test(file.originalname)),
 });
 
+import { isAllowedOrigin } from './corsConfig.js';
+export { isAllowedOrigin };
+
 const app = express();
 if (config.trustProxy) {
   app.set('trust proxy', config.trustProxy);
 }
-
-// Support CORS with credentials for localhost, 127.0.0.1, and LAN IP clients
-const isAllowedOrigin = (origin?: string): boolean => {
-  if (!origin) return true;
-  if (origin === config.clientOrigin) return true;
-  const lanPattern =
-    /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/;
-  return lanPattern.test(origin);
-};
 
 app.use(
   cors({
@@ -442,8 +436,8 @@ app.get('/api/shared/guidelines', (_req, res) =>
 
 app.use(errorHandler);
 
-app.listen(config.port, () =>
-  console.log(`Nutronics API listening on http://localhost:${config.port}`)
+app.listen(config.port, config.host, () =>
+  console.log(`Nutronics API listening on http://${config.host}:${config.port}`)
 );
 // TODO(email): integrate transactional email provider
 // TODO(sms): integrate Twilio / native SMS gateway

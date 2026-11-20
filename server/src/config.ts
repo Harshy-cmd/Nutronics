@@ -29,8 +29,11 @@ const trustProxy: number | boolean =
 
 const serverDir = path.resolve(import.meta.dirname, "..");
 
+const host = process.env.HOST || (process.env.ALLOW_LAN === "true" ? "0.0.0.0" : "127.0.0.1");
+
 export const config = {
   port: Number(process.env.PORT || 4000),
+  host,
   jwtSecret,
   databasePath: path.resolve(
     serverDir,
