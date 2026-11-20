@@ -32,7 +32,14 @@ export function attachRoutes(app: Express) {
     }));
     res.json({
       patients,
-      queue: get("SELECT COUNT(*) n FROM chat WHERE status='PENDING'").n,
+      queue:
+        get(
+          `SELECT COUNT(*) n 
+           FROM chat c 
+           JOIN doctor_patient_assignments dpa ON dpa.patient_id = c.user_id 
+           WHERE dpa.doctor_id = ? AND c.status = 'PENDING'`,
+          doctorId,
+        )?.n || 0,
     });
   });
   app.get("/api/doctor/patients/:id", (req, res) => {
@@ -69,13 +76,20 @@ export function attachRoutes(app: Express) {
       ),
     });
   });
-  app.get("/api/doctor/verification-queue", (_req, res) =>
+  app.get("/api/doctor/verification-queue", (req, res) => {
+    const doctorId = req.user?.id;
     res.json({
       items: all(
-        "SELECT c.*,u.name patient_name FROM chat c JOIN users u ON u.id=c.user_id WHERE c.status='PENDING' ORDER BY c.id DESC",
+        `SELECT c.*, u.name patient_name 
+         FROM chat c 
+         JOIN users u ON u.id = c.user_id 
+         JOIN doctor_patient_assignments dpa ON dpa.patient_id = c.user_id 
+         WHERE dpa.doctor_id = ? AND c.status = 'PENDING' 
+         ORDER BY c.id DESC`,
+        doctorId,
       ),
-    }),
-  );
+    });
+  });
   app.patch("/api/doctor/verification-queue/:id", (req, res) => {
     const status = req.body.status;
     if (!["VERIFIED", "REJECTED"].includes(status)) {

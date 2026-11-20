@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 import path from "node:path";
 import fs from "node:fs";
+import { getNodeEnv, isProduction } from "./envConfig.js";
 
 // Resolve .env path relative to this file's directory instead of process.cwd()
 const rootEnvPath = path.resolve(import.meta.dirname, "../../.env");
@@ -9,11 +10,11 @@ const envPath = fs.existsSync(rootEnvPath) ? rootEnvPath : serverEnvPath;
 
 dotenv.config({ path: envPath });
 
-const nodeEnv = process.env.NODE_ENV || "development";
+const nodeEnv = getNodeEnv();
 const jwtSecret = process.env.JWT_SECRET || "local-development-secret-change-me";
 
 if (
-  nodeEnv === "production" &&
+  isProduction() &&
   (!process.env.JWT_SECRET || process.env.JWT_SECRET === "local-development-secret-change-me")
 ) {
   throw new Error("FATAL: JWT_SECRET must be set to a secure, non-default value in production");
