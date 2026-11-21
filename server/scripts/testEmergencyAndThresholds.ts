@@ -469,6 +469,49 @@ try {
   assert.equal(oatsEval.requiresReview, true, "Dish without ingredient list MUST require clinician review");
   console.log("✓ Recipe/legacy food without ingredient list safely returns CANNOT_EVALUATE and requiresReview");
 
+  // Allergy gate: Single whole foods with isEstimated=1 (e.g. Chicken breast food-026) must NOT fail allergy check
+  const kabir = userRepository.getById("patient-3")!;
+  assert(kabir !== null, "Kabir (patient-3) must exist in DB");
+  assert(kabir.allergies.includes("SHELLFISH"), "Kabir must have SHELLFISH allergy");
+
+  const chickenBreast = foodRepository.getById("food-026")!;
+  assert(chickenBreast !== null, "Chicken breast (food-026) must exist");
+  assert.equal(chickenBreast.isEstimated, true, "Chicken breast has isEstimated=true");
+  const chickenEval = evaluateFoodSafety(chickenBreast, kabir);
+  assert.equal(chickenEval.overallStatus, "PASSES", "Kabir (shellfish allergy) + Chicken breast must evaluate to PASSES");
+  assert.equal(chickenEval.requiresReview, false, "Chicken breast must not require clinician review for Kabir");
+  console.log("✓ Single whole food with isEstimated=1 (Chicken breast) evaluates to PASSES for allergic patient (Kabir)");
+
+  // Composite recipe without ingredient list MUST return CANNOT_EVALUATE
+  const dummyCompositeNoIng: FoodItem = {
+    ...baseDummyFood,
+    id: "composite-no-ing-test",
+    name: "Unknown Composite Dish",
+    source: "IFCT_RECIPE_ESTIMATE",
+    ingredients: null,
+  };
+  const compositeEval = evaluateFoodSafety(dummyCompositeNoIng, kabir);
+  assert.equal(compositeEval.overallStatus, "CANNOT_EVALUATE", "Composite recipe without ingredients must return CANNOT_EVALUATE for allergic patient");
+  console.log("✓ Composite recipe without ingredients reliably returns CANNOT_EVALUATE for allergic patient");
+
+  // Allergy result wording for recipe estimates:
+  // A pass must read "no allergen found in the modeled ingredients; verify the recipe", never "safe"
+  const idli = foodRepository.getById("food-003")!;
+  assert(idli !== null, "Steamed Idli (food-003) must exist");
+  assert.equal(idli.source, "IFCT_RECIPE_ESTIMATE", "Steamed Idli source is IFCT_RECIPE_ESTIMATE");
+  const idliEval = evaluateFoodSafety(idli, kabir);
+  assert.equal(idliEval.overallStatus, "PASSES", "Steamed Idli must evaluate to PASSES for Kabir");
+  assert.equal(
+    idliEval.allergyStatement,
+    "no allergen found in the modeled ingredients; verify the recipe",
+    "Recipe estimate pass must match required wording exactly"
+  );
+  assert(
+    !idliEval.allergyStatement.toLowerCase().includes("safe"),
+    "Recipe estimate allergyStatement must NEVER contain 'safe'"
+  );
+  console.log("✓ Recipe estimate pass allergyStatement verified: 'no allergen found in the modeled ingredients; verify the recipe' (no 'safe')");
+
   // =========================================================================
   // SECTION 8: ALLERGEN KEY NORMALIZATION (UI / SEED / REPO ALIGNMENT)
   // =========================================================================

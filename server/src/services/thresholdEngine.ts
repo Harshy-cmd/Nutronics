@@ -92,6 +92,7 @@ export interface ThresholdEvaluationResult {
   checks: ThresholdCheckItem[];
   allergyConflicts: AllergyConflict[];
   summaryNote: string;
+  allergyStatement?: string;
 }
 
 // Deep allergy synonym dictionary across English, Hindi, and Kannada
@@ -250,7 +251,10 @@ export function checkAllergyConflicts(food: FoodItem, patientAllergies: string[]
 
   // Check if ingredients are available
   const hasKnownIngredients = Array.isArray(food.ingredients) && food.ingredients.length > 0;
-  const isCompositeOrLegacy = food.isEstimated || food.isUnverified || food.source === "LEGACY_UNVERIFIED" || food.source === "IFCT_RECIPE_ESTIMATE";
+  // Composite recipes or legacy unverified foods require verified ingredients for allergy screening.
+  // Note: Single whole foods (e.g. chicken breast, salmon, quinoa) may have isEstimated=true for cooking state,
+  // but are not composite recipes. Only IFCT_RECIPE_ESTIMATE or unverified foods require recipe ingredient breakdown.
+  const isCompositeOrLegacy = food.source === "IFCT_RECIPE_ESTIMATE" || food.isUnverified || food.source === "LEGACY_UNVERIFIED";
 
   // CLINICAL SAFETY RULE: A composite recipe or unverified food with NO verified ingredient list
   // MUST return CANNOT_EVALUATE, never a pass!
@@ -527,11 +531,28 @@ export function evaluateFoodSafety(
 
   const requiresReview = overallStatus !== "PASSES";
 
+  // Formulate dedicated allergyStatement
+  let allergyStatement: string | undefined;
+  if (food.source === "IFCT_RECIPE_ESTIMATE") {
+    if (allergyConflicts.length === 0) {
+      allergyStatement = "no allergen found in the modeled ingredients; verify the recipe";
+    } else {
+      allergyStatement = allergyConflicts[0].reason;
+    }
+  } else if (user.allergies && user.allergies.length > 0) {
+    if (allergyConflicts.length === 0) {
+      allergyStatement = "No declared allergens detected for this item.";
+    } else {
+      allergyStatement = allergyConflicts[0].reason;
+    }
+  }
+
   return {
     overallStatus,
     requiresReview,
     checks,
     allergyConflicts,
     summaryNote,
+    ...(allergyStatement ? { allergyStatement } : {}),
   };
 }
