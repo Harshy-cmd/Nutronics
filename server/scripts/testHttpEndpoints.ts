@@ -80,7 +80,7 @@ async function runHttpTests() {
     console.log('\n[TEST 2] Exact Set-Cookie header check');
     const setCookie = regRes.headers.get('set-cookie');
     if (!setCookie) throw new Error('Missing Set-Cookie header');
-    console.log('   Received Set-Cookie:', setCookie);
+    console.log('   Received Set-Cookie (under NODE_ENV=development):', setCookie);
     if (!setCookie.includes('HttpOnly') && !setCookie.includes('httponly')) {
       throw new Error('Set-Cookie must contain HttpOnly');
     }
@@ -90,7 +90,36 @@ async function runHttpTests() {
     if (!setCookie.includes('Path=/api/auth')) {
       throw new Error('Set-Cookie must contain Path=/api/auth');
     }
-    console.log('✓ Set-Cookie has HttpOnly, SameSite=Lax, and Path=/api/auth');
+    // In development mode, Secure flag must NOT be set on HTTP
+    if (setCookie.includes('Secure') || setCookie.includes('secure')) {
+      throw new Error('Under NODE_ENV=development, Set-Cookie must NOT contain Secure');
+    }
+    console.log('✓ Set-Cookie has HttpOnly, SameSite=Lax, Path=/api/auth, and NO Secure under NODE_ENV=development');
+
+    // Verify NODE_ENV unset -> Set-Cookie MUST contain Secure (strict fail-closed default)
+    const prevEnv = process.env.NODE_ENV;
+    delete process.env.NODE_ENV;
+    try {
+      const unsetRegRes = await fetch(`${base}/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: `patient-cookie-unset-${Date.now()}@example.com`,
+          password: 'Password123!',
+          name: 'Cookie Unset Test Patient',
+          role: 'PATIENT',
+        }),
+      });
+      if (unsetRegRes.status !== 201) throw new Error('Unset NODE_ENV register failed');
+      const unsetCookie = unsetRegRes.headers.get('set-cookie') || '';
+      console.log('   Received Set-Cookie (under NODE_ENV unset):', unsetCookie);
+      if (!unsetCookie.includes('Secure') && !unsetCookie.includes('secure')) {
+        throw new Error('When NODE_ENV is unset, Set-Cookie MUST contain Secure');
+      }
+      console.log('✓ When NODE_ENV is unset, Set-Cookie contains Secure');
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+    }
 
     const initialRefreshToken = setCookie.match(/nutronics_refresh=([^;]+)/)![1];
 
