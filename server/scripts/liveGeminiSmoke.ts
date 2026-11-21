@@ -199,15 +199,15 @@ async function runLiveSmoke() {
       // Ground truth comparison against fresh tool lookup on scratch DB
       if (response.referencedFoodIds && response.referencedFoodIds.length > 0) {
         for (const fid of response.referencedFoodIds) {
-          const foodRow: any = db.prepare("SELECT id, name, calories, potassium FROM foods WHERE id = ?").get(fid);
+          const foodRow: any = db.prepare("SELECT id, name, calories, potassiumMg FROM foods WHERE id = ?").get(fid);
           if (foodRow) {
-            console.log(`  DB ground-truth: ${foodRow.id} ("${foodRow.name}") -> ${foodRow.calories} kcal, ${foodRow.potassium ?? "N/A"} mg K`);
+            console.log(`  DB ground-truth: ${foodRow.id} ("${foodRow.name}") -> ${foodRow.calories} kcal, ${foodRow.potassiumMg ?? "N/A"} mg K`);
             const matchedNumbers: string[] = [];
             if (foodRow.calories !== null && response.replyText.includes(String(foodRow.calories))) {
               matchedNumbers.push(`${foodRow.calories} kcal`);
             }
-            if (foodRow.potassium !== null && response.replyText.includes(String(foodRow.potassium))) {
-              matchedNumbers.push(`${foodRow.potassium} mg`);
+            if (foodRow.potassiumMg !== null && response.replyText.includes(String(foodRow.potassiumMg))) {
+              matchedNumbers.push(`${foodRow.potassiumMg} mg`);
             }
             console.log(`  groundedInReply: ${matchedNumbers.length > 0 ? matchedNumbers.join(", ") : "None detected"}`);
           }
