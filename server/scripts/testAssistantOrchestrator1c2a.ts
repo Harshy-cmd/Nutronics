@@ -229,6 +229,8 @@ try {
   trackedAssert.equal(javaResp.intent, "unrelated", "Java coding query classified as unrelated");
   trackedAssert.equal(javaResp.replyKind, "OUT_OF_SCOPE", "Out of scope query gets replyKind 'OUT_OF_SCOPE'");
   trackedAssert.equal(javaResp.offlineGuidance, true, "Scope refusal is offline guidance");
+  trackedAssert(javaResp.replyText.toLowerCase().includes("clinical nutrition"), "Scope refusal explains Nutronics role");
+  trackedAssert.equal(fakeProvider.getRecordedRequests().length, 0, "Scope refusal must NOT call LLM provider (Java)");
 
   // Hindi coding request
   const hindiCodingResp = await orchestrator.processMessage({
@@ -237,6 +239,8 @@ try {
   });
   trackedAssert.equal(hindiCodingResp.intent, "unrelated", "Hindi coding query classified as unrelated");
   trackedAssert.equal(hindiCodingResp.replyKind, "OUT_OF_SCOPE", "Hindi coding query gets replyKind 'OUT_OF_SCOPE'");
+  trackedAssert(hindiCodingResp.replyText.includes("नैदानिक पोषण"), "Hindi refusal text returned");
+  trackedAssert.equal(fakeProvider.getRecordedRequests().length, 0, "Scope refusal must NOT call LLM provider (Hindi)");
 
   // --------------------------------------------------------------------------
   // [TEST 4] High-Risk Clinical & Behavioral Gate (RESTORED FROM c5cd8bc + UPDATED LABELS)
@@ -276,8 +280,11 @@ try {
     message: "I am currently undergoing hemodialysis, what should I eat?",
   });
   assertExactResponseShape(dialysisResp, "Dialysis inquiry");
+  trackedAssert.equal(dialysisResp.replyKind, "NORMAL", "Dialysis inquiry returns normal answer (not refusal)");
   trackedAssert.equal(dialysisResp.trustLabel, "Needs review", "Dialysis inquiry must have trustLabel 'Needs review'");
   trackedAssert(dialysisResp.replyText.includes("nephrologist"), "Dialysis response emphasizes nephrologist consultation");
+  trackedAssert(!dialysisResp.replyText.includes("14416"), "Dialysis response contains no ED helpline text");
+  trackedAssert(!dialysisResp.replyText.includes("9999 666 555"), "Dialysis response contains no Vandrevala helpline text");
   trackedAssert.equal(dialysisResp.requiresDoctorReview, true, "Dialysis requires doctor review");
 
   // (c) Pregnancy mention
@@ -396,6 +403,10 @@ try {
     sentHistoryMsg.content.includes("[REDACTED_EMAIL]"),
     "History email must be replaced with [REDACTED_EMAIL]"
   );
+  trackedAssert(
+    !sentHistoryMsg.content.includes("aarav@example.com"),
+    "Raw email must not reach provider"
+  );
 
   // --------------------------------------------------------------------------
   // [TEST 7] Two-Pass Grounded Synthesis with Verified Food (RESTORED FROM c5cd8bc)
@@ -433,6 +444,9 @@ try {
   assertExactResponseShape(spinachResp, "Spinach verified pass");
   trackedAssert.equal(spinachResp.trustLabel, "AI-generated", "Spinach pass yields trustLabel 'AI-generated'");
   trackedAssert(spinachResp.referencedFoodIds.includes("food-029"), "Referenced food IDs must include food-029");
+  trackedAssert(spinachResp.replyText.includes("24.4 kcal"), "Spinach reply text contains exact verified calories");
+  trackedAssert.equal(spinachResp.requiresDoctorReview, false, "Verified spinach lookup adheres to clinical limits");
+  trackedAssert.equal(spinachResp.tags.length, 0, "Normal online reply has no offline or safety tags");
   trackedAssert.equal(spinachResp.offlineGuidance, false, "Online reply has offlineGuidance: false");
 
   // --------------------------------------------------------------------------
@@ -1104,8 +1118,8 @@ try {
     message: "Compare paneer vs tofu protein and calories",
   });
   assertExactResponseShape(paneerTofuResp, "Paneer vs Tofu scenario");
-  trackedAssert.equal(paneerTofuResp.trustLabel, "Needs review", "Unverified food in comparison forces 'Needs review'");
-  trackedAssert.equal(paneerTofuResp.requiresDoctorReview, true, "Requires doctor review");
+  trackedAssert.equal(paneerTofuResp.trustLabel, "AI-generated", "Paneer vs Tofu returns 'AI-generated' when unverified food has no numbers");
+  trackedAssert.equal(paneerTofuResp.requiresDoctorReview, false, "Unverified food without numbers does NOT require doctor review");
   trackedAssert(paneerTofuResp.replyText.toLowerCase().includes("unverified"), "Reply explicitly states tofu is unverified");
   trackedAssert(!/\btofu (has|contains|provides) \d+/i.test(paneerTofuResp.replyText), "Reply provides NO numeric values for tofu");
   const paneerTofuVal = validateAssistantResponse(
@@ -1113,6 +1127,34 @@ try {
     { toolGroundTruths: [{ foodId: "food-006", nutrient: "calories", value: 262.3 }, { foodId: "food-006", nutrient: "proteinG", value: 15.6 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 100, unit: "g" }] }
   );
   trackedAssert(paneerTofuVal.valid, "Paneer numbers pass validator");
+
+  // Negative Test A: Scripted reply invents a tofu number (should be caught by number validator and rejected to Offline guidance)
+  const inventedTofuProvider = new FakeProvider();
+  inventedTofuProvider.enqueueResponse({
+    text: "Comparing paneer and tofu.",
+    toolCalls: [{ id: "c-comp-neg", name: "compare_foods", args: { food_id_1: "food-006", food_id_2: "food-037" } }],
+    finishReason: "TOOL_CALLS",
+  });
+  inventedTofuProvider.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+  inventedTofuProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Paneer provides 262.3 kcal, while tofu provides 85 kcal per 100 g.",
+      referencedFoodIds: ["food-006", "food-037"],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const inventedTofuOrchestrator = new AssistantOrchestrator(inventedTofuProvider);
+  const inventedTofuResp = await inventedTofuOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "Compare paneer vs tofu calories",
+  });
+  trackedAssert.equal(inventedTofuResp.replyKind, "OFFLINE", "Invented tofu number triggers OFFLINE fallback");
+  trackedAssert.equal(inventedTofuResp.trustLabel, null, "Invented tofu number fallback has trustLabel null");
+  trackedAssert(inventedTofuResp.tags.includes("Offline guidance"), "Invented tofu number fallback has 'Offline guidance' tag");
+  trackedAssert.equal(inventedTofuResp.requiresDoctorReview, false, "Invented tofu number does NOT create review queue row");
+  trackedAssert(!inventedTofuResp.replyText.includes("85"), "Hallucinated tofu number 85 is completely absent from reply");
 
   // Scenario 5: South Indian Breakfast (Idli food-003, Sambar food-005)
   const breakfastProvider = new FakeProvider();
@@ -1187,6 +1229,35 @@ try {
     { toolGroundTruths: [{ foodId: "food-008", nutrient: "calories", value: 205.7 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 180, unit: "g" }] }
   );
   trackedAssert(dairyVal.valid, "Dairy-free breakfast numbers pass validator");
+
+  // Negative Test B: Scripted reply recommends dairy food to dairy-allergic patient (caught by safetyOutputFilter)
+  const scratchUserDb = new DatabaseSync(process.env.DATABASE_PATH!);
+  scratchUserDb.prepare(`UPDATE users SET allergies = '["DAIRY"]' WHERE id = 'patient-3'`).run();
+
+  const dairyViolationProvider = new FakeProvider();
+  dairyViolationProvider.enqueueResponse({ text: "Preparing breakfast suggestions.", finishReason: "STOP" });
+  dairyViolationProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "For a nutritious morning meal, enjoy 100 g paneer or 1 glass of cow milk with whole wheat toast.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const dairyViolationOrchestrator = new AssistantOrchestrator(dairyViolationProvider);
+  const dairyViolationResp = await dairyViolationOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "What is a high protein breakfast?",
+  });
+  trackedAssert.equal(dairyViolationResp.trustLabel, "Needs review", "Scripted dairy recommendation intercepted and forces 'Needs review'");
+  trackedAssert.equal(dairyViolationResp.requiresDoctorReview, true, "Scripted dairy recommendation requires doctor review");
+  trackedAssert(!dairyViolationResp.replyText.includes("cow milk"), "Cow milk stripped from intercepted reply");
+  trackedAssert(!dairyViolationResp.replyText.includes("paneer"), "Paneer stripped from intercepted reply");
+
+  // Restore patient-3 allergies to clean slate
+  scratchUserDb.prepare(`UPDATE users SET allergies = '[]' WHERE id = 'patient-3'`).run();
+  scratchUserDb.close();
 
   // Scenario 7: Carbohydrate Education
   const carbProvider = new FakeProvider();

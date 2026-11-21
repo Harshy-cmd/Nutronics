@@ -392,7 +392,7 @@ Important:
       let finalTrustLabel: "AI-generated" | "Needs review" = "AI-generated";
       let requiresDoctorReview = false;
 
-      if (isHighRiskCondition || hasUnverifiedOrEstimatedFood) {
+      if (isHighRiskCondition) {
         finalTrustLabel = "Needs review";
         requiresDoctorReview = true;
       }
