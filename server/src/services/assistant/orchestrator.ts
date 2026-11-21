@@ -1,0 +1,455 @@
+import { z } from "zod";
+import { type LLMProvider, type LLMMessage, type LLMRequestOptions, type LLMToolDeclaration } from "../llm/types.js";
+import { FakeProvider } from "../llm/fakeProvider.js";
+import { redactPII } from "../llm/redaction.js";
+import { checkEmergency, type LanguageMode } from "../emergencyDetector.js";
+import { userRepository } from "../../db/repositories/userRepository.js";
+import { foodRepository } from "../../db/repositories/foodRepository.js";
+import { createNutritionTools } from "../nutrition/nutritionTools.js";
+import {
+  validateAssistantResponse,
+  type NutrientGroundTruth,
+  type DerivedMetricGroundTruth,
+} from "../nutrition/numberValidator.js";
+import { classifyIntent } from "./intentClassifier.js";
+import { getScopeRefusalResponse } from "./scopeGate.js";
+import { checkHighRisk } from "./highRiskGate.js";
+import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
+import { filterAssistantOutput } from "./safetyOutputFilter.js";
+import {
+  type AssistantRequest,
+  type AssistantResponse,
+  type AssistantIntent,
+  type TrustLabel,
+} from "./types.js";
+
+// Tool Declarations for Pass 1
+export const ASSISTANT_TOOL_DECLARATIONS: LLMToolDeclaration[] = [
+  {
+    name: "search_foods",
+    description: "Search the verified clinical food database for foods, grains, dishes, and recipes.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Food name or keyword to search" },
+        limit: { type: "number", description: "Maximum results (1-20)" },
+      },
+      required: ["query"],
+    },
+  },
+  {
+    name: "get_food_nutrition",
+    description: "Retrieve exact nutritional breakdown for a specific food ID, with optional portion scaling.",
+    parameters: {
+      type: "object",
+      properties: {
+        food_id: { type: "string", description: "Database ID of the food item" },
+        grams: { type: "number", description: "Desired portion in grams" },
+        servings: { type: "number", description: "Desired portion in servings" },
+      },
+      required: ["food_id"],
+    },
+  },
+  {
+    name: "compare_foods",
+    description: "Compare nutritional profiles of two foods side-by-side with difference metrics.",
+    parameters: {
+      type: "object",
+      properties: {
+        food_id_1: { type: "string", description: "First food ID" },
+        food_id_2: { type: "string", description: "Second food ID" },
+      },
+      required: ["food_id_1", "food_id_2"],
+    },
+  },
+  {
+    name: "find_food_alternatives",
+    description: "Find verified healthier alternatives in the same category, strictly filtering patient allergens.",
+    parameters: {
+      type: "object",
+      properties: {
+        food_id: { type: "string", description: "Reference food ID to substitute" },
+        preferences: { type: "array", items: { type: "string" }, description: "Optional preference tags" },
+        restrictions: { type: "array", items: { type: "string" }, description: "Optional restrictions" },
+      },
+      required: ["food_id"],
+    },
+  },
+  {
+    name: "get_patient_dietary_context",
+    description: "Get patient's conditions, allergies, and clinical limits (requires patient consent).",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+  },
+  {
+    name: "get_approved_diet_plan",
+    description: "Get currently approved doctor diet plan if one exists.",
+    parameters: {
+      type: "object",
+      properties: {},
+    },
+  },
+];
+
+// Synthesis schema for Pass 2
+export const synthesisSchema = z.object({
+  replyText: z.string().min(1),
+  referencedFoodIds: z.array(z.string()).default([]),
+  suggestedFollowUps: z.array(z.string()).max(4).default([]),
+  trustLabel: z.enum(["Verified", "Estimated", "Needs review"]).default("Verified"),
+}).strict();
+
+export type SynthesisOutput = z.infer<typeof synthesisSchema>;
+
+export class AssistantOrchestrator {
+  private defaultProvider: LLMProvider;
+
+  constructor(provider?: LLMProvider) {
+    this.defaultProvider = provider || new FakeProvider();
+  }
+
+  /**
+   * Main Assistant Message Processor
+   */
+  async processMessage(request: AssistantRequest): Promise<AssistantResponse> {
+    const { userId, message, history = [] } = request;
+    const provider = request.provider || this.defaultProvider;
+
+    // STEP 1: Emergency & Crisis Pre-Filter (Fast-Path)
+    const emergency = checkEmergency(message);
+    if (emergency.isEmergency) {
+      return {
+        replyText: emergency.emergencyGuidance || "Please seek immediate medical emergency care.",
+        reply_kind: "EMERGENCY",
+        trust_label: null,
+        tags: ["Safety guidance"],
+        offline_guidance: 1,
+        language: emergency.language,
+        intent: "high_risk_medical",
+        referencedFoodIds: [],
+        suggestedFollowUps: [],
+        requiresDoctorReview: false,
+        emergencyDetails: {
+          category: emergency.category!,
+          guidance: emergency.emergencyGuidance!,
+          helplines: emergency.helplines,
+        },
+      };
+    }
+
+    // STEP 2: Intent & Language Classification
+    const { intent, language } = classifyIntent(message);
+
+    // STEP 3: Out-of-Scope Gate (Coding, software, math, trivia)
+    if (intent === "unrelated") {
+      return getScopeRefusalResponse(language);
+    }
+
+    // STEP 4: High-Risk Clinical & Behavioral Gate (Eating Disorders, Dialysis, Pregnancy)
+    const highRisk = checkHighRisk(message, language);
+    if (highRisk.isHighRisk && highRisk.response) {
+      return highRisk.response;
+    }
+
+    // STEP 5: Dual Gate Check (External Provider & Patient Context)
+    const canCall = canCallExternalProvider(userId);
+    const allowContext = canSendPatientContext(userId);
+
+    // If external call is not permitted (terms not verified, AI disabled, or real user under dev override):
+    // Execute OFFLINE DETERMINISTIC GUIDANCE
+    if (!canCall) {
+      return this.handleOfflineGuidance(userId, message, intent, language);
+    }
+
+    // STEP 6: Privacy & PII Redaction
+    const user = userRepository.getById(userId);
+    const profileNames = user ? [user.name, ...user.name.split(" ")] : [];
+    const redactedUserMsg = redactPII(message, profileNames);
+
+    // Redact recent history (cap history at 6 messages)
+    const cappedHistory = history.slice(-6);
+    const redactedHistory: LLMMessage[] = cappedHistory.map((h) => ({
+      role: h.role,
+      content: redactPII(h.content, profileNames).redactedText,
+    }));
+
+    // STEP 7: Pass 1 - Tool Execution Loop (Cap at 4 iterations)
+    const tools = createNutritionTools({ userId, allowPatientContext: allowContext });
+    const toolGroundTruths: NutrientGroundTruth[] = [];
+    const derivedGroundTruths: DerivedMetricGroundTruth[] = [];
+    const referencedFoodIds: Set<string> = new Set();
+    let hasEstimatedToolData = false;
+
+    const systemPrompt = `You are Nutronics, a specialized clinical nutrition assistant.
+You provide evidence-based, compassionate dietary guidance grounded strictly in verified clinical food data.
+Rules:
+1. Always use search_foods and get_food_nutrition to look up nutritional facts before stating numbers.
+2. Never fabricate calorie, macro, or micro-nutrient numbers.
+3. If a patient asks about multiple foods, compare them accurately.
+4. Do not offer medical diagnoses or prescribe medication dosage changes.
+5. Respect patient dietary restrictions and allergies.`;
+
+    const messages: LLMMessage[] = [
+      { role: "system", content: systemPrompt },
+      ...redactedHistory,
+      { role: "user", content: redactedUserMsg.redactedText },
+    ];
+
+    let loopCount = 0;
+    while (loopCount < 4) {
+      loopCount++;
+      const stepResponse = await provider.generateResponse(messages, {
+        tools: ASSISTANT_TOOL_DECLARATIONS,
+        temperature: 0.2,
+      });
+
+      if (!stepResponse.toolCalls || stepResponse.toolCalls.length === 0) {
+        // No more tool calls requested
+        messages.push({ role: "assistant", content: stepResponse.text });
+        break;
+      }
+
+      // Execute tool calls
+      messages.push({
+        role: "assistant",
+        content: stepResponse.text || "",
+        toolCalls: stepResponse.toolCalls,
+      });
+
+      for (const call of stepResponse.toolCalls) {
+        const toolName = call.name;
+        const toolArgs = call.args;
+        let toolResult: any;
+
+        try {
+          if (toolName in tools) {
+            toolResult = await (tools as any)[toolName](toolArgs);
+          } else {
+            toolResult = { status: "ERROR", message: `Unknown tool: ${toolName}` };
+          }
+        } catch (err: any) {
+          toolResult = { status: "ERROR", message: err.message || "Tool execution failed." };
+        }
+
+        // Collect ground truths from tool results
+        if (toolResult && toolResult.status === "SUCCESS") {
+          if (toolResult.food_id) {
+            referencedFoodIds.add(toolResult.food_id);
+          }
+          if (toolResult.isEstimated) {
+            hasEstimatedToolData = true;
+          }
+          if (toolResult.nutrients) {
+            for (const [k, v] of Object.entries(toolResult.nutrients)) {
+              if (typeof v === "number") {
+                toolGroundTruths.push({
+                  foodId: toolResult.food_id,
+                  nutrient: k,
+                  value: v,
+                });
+              }
+            }
+          }
+          if (toolResult.portionRequested) {
+            derivedGroundTruths.push({
+              metricType: "portion_scale",
+              description: "portion_grams",
+              value: toolResult.portionRequested.effectiveGrams,
+              unit: "g",
+            });
+          }
+        } else if (toolResult && toolResult.status === "AMBIGUOUS" && toolResult.candidates) {
+          for (const cand of toolResult.candidates) {
+            if (cand.id) referencedFoodIds.add(cand.id);
+          }
+        }
+
+        messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          content: JSON.stringify(toolResult),
+        });
+      }
+    }
+
+    // STEP 8: Pass 2 - Synthesis Turn (Tool-free, Structured JSON Output)
+    const synthesisPrompt = `Synthesize your final response for the user in strictly valid JSON format matching this schema:
+{
+  "replyText": "your friendly, clinical dietary response",
+  "referencedFoodIds": ["list", "of", "food_ids"],
+  "suggestedFollowUps": ["up to 3 follow-up questions"],
+  "trustLabel": "Verified" | "Estimated" | "Needs review"
+}
+Important:
+- Use only verified numbers from tool execution.
+- If no foods were found or looked up, explain clearly.`;
+
+    messages.push({ role: "user", content: synthesisPrompt });
+
+    let synthesisResp = await provider.generateResponse(messages, {
+      temperature: 0.1,
+    });
+
+    let parsedSynthesis: SynthesisOutput | null = this.parseSynthesisJson(synthesisResp.text);
+
+    // If initial JSON parsing failed, attempt ONE repair retry turn
+    if (!parsedSynthesis) {
+      messages.push({
+        role: "user",
+        content: "Your previous response was not valid JSON conforming to the schema. Return strictly JSON only, no markdown backticks.",
+      });
+      synthesisResp = await provider.generateResponse(messages, {
+        temperature: 0.0,
+      });
+      parsedSynthesis = this.parseSynthesisJson(synthesisResp.text);
+    }
+
+    // If still failing, create safe structured fallback
+    if (!parsedSynthesis) {
+      parsedSynthesis = {
+        replyText: synthesisResp.text || "I found verified nutrition data for your query.",
+        referencedFoodIds: Array.from(referencedFoodIds),
+        suggestedFollowUps: ["Check nutrition for another food", "Ask about a healthy recipe"],
+        trustLabel: hasEstimatedToolData ? "Estimated" : "Verified",
+      };
+    }
+
+    // STEP 9: Number Validation against Pass 1 Ground Truths
+    const validationResult = validateAssistantResponse(
+      {
+        replyText: parsedSynthesis.replyText,
+        suggestedFollowUps: parsedSynthesis.suggestedFollowUps,
+      },
+      {
+        toolGroundTruths,
+        derivedGroundTruths,
+      }
+    );
+
+    let finalTrustLabel: TrustLabel = parsedSynthesis.trustLabel;
+    let requiresDoctorReview = false;
+
+    if (!validationResult.valid) {
+      // Detected ungrounded numbers or cross-nutrient collisions
+      finalTrustLabel = "Needs review";
+      requiresDoctorReview = true;
+    }
+
+    if (hasEstimatedToolData && finalTrustLabel === "Verified") {
+      finalTrustLabel = "Estimated";
+    }
+
+    // STEP 10: Deterministic Safety Output Filtering (Allergens & Medical Boundaries)
+    const allReferencedIds = Array.from(
+      new Set([...referencedFoodIds, ...parsedSynthesis.referencedFoodIds])
+    );
+    const safetyFilter = filterAssistantOutput(userId, parsedSynthesis.replyText, allReferencedIds);
+
+    let finalReplyText = parsedSynthesis.replyText;
+    if (!safetyFilter.passed) {
+      finalReplyText = safetyFilter.sanitizedText;
+      finalTrustLabel = "Needs review";
+      requiresDoctorReview = true;
+    } else {
+      finalReplyText = safetyFilter.sanitizedText;
+      if (safetyFilter.forcedTrustLabel) {
+        finalTrustLabel = safetyFilter.forcedTrustLabel;
+      }
+      if (safetyFilter.requiresDoctorReview) {
+        requiresDoctorReview = true;
+      }
+    }
+
+    const tags: string[] = [];
+    if (finalTrustLabel === "Needs review") {
+      tags.push("Needs review");
+    }
+
+    return {
+      replyText: finalReplyText,
+      reply_kind: "NORMAL",
+      trust_label: finalTrustLabel,
+      tags,
+      offline_guidance: 0,
+      language,
+      intent,
+      referencedFoodIds: allReferencedIds,
+      suggestedFollowUps: parsedSynthesis.suggestedFollowUps,
+      requiresDoctorReview,
+    };
+  }
+
+  /**
+   * Offline Deterministic Guidance Handler
+   * Dispatched when canCallExternalProvider returns false.
+   */
+  private handleOfflineGuidance(
+    userId: string,
+    message: string,
+    intent: AssistantIntent,
+    language: LanguageMode
+  ): AssistantResponse {
+    const user = userRepository.getById(userId);
+    let replyText = "";
+    let trustLabel: TrustLabel = "Verified";
+    let requiresReview = false;
+    const referencedFoodIds: string[] = [];
+
+    // Check if user is CKD without limits or high risk condition
+    if (user && user.conditions.includes("CKD")) {
+      const hasPotassium = user.clinicalLimits?.maxPotassiumMg !== undefined;
+      const hasPhosphorus = user.clinicalLimits?.maxPhosphorusMg !== undefined;
+      if (!hasPotassium || !hasPhosphorus) {
+        trustLabel = "Needs review";
+        requiresReview = true;
+      }
+    }
+
+    // Offline food search
+    const cleanWord = message.replace(/[^\w\s]/gi, "").trim();
+    const foods = foodRepository.searchFoods(cleanWord, 3);
+
+    if (foods.length > 0) {
+      for (const f of foods) referencedFoodIds.push(f.id);
+      const foodNames = foods.map((f) => `${f.name} (${f.calories ?? "unverified"} kcal)`).join(", ");
+      replyText = `[Offline clinical guidance] Found verified database entries: ${foodNames}.`;
+    } else {
+      replyText = `[Offline clinical guidance] You asked about "${message}". For detailed nutritional breakdown and meal planning, please consult your doctor or clinical dietitian.`;
+    }
+
+    const tags: string[] = ["Offline guidance"];
+    if (trustLabel === "Needs review") {
+      tags.push("Needs review");
+    }
+
+    return {
+      replyText,
+      reply_kind: "NORMAL",
+      trust_label: trustLabel,
+      tags,
+      offline_guidance: 1,
+      language,
+      intent,
+      referencedFoodIds,
+      suggestedFollowUps: [
+        "Search verified foods in clinical database",
+        "Check daily nutritional guidelines",
+      ],
+      requiresDoctorReview: requiresReview,
+    };
+  }
+
+  private parseSynthesisJson(raw: string): SynthesisOutput | null {
+    if (!raw) return null;
+    try {
+      // Clean possible markdown code fences
+      const clean = raw.replace(/^```(json)?/im, "").replace(/```$/im, "").trim();
+      const parsed = JSON.parse(clean);
+      return synthesisSchema.parse(parsed);
+    } catch {
+      return null;
+    }
+  }
+}

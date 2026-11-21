@@ -31,11 +31,17 @@ export interface LLMResponse {
   usage?: LLMUsage;
 }
 
+export interface LLMToolDeclaration {
+  name: string;
+  description: string;
+  parameters: Record<string, any>;
+}
+
 export interface LLMRequestOptions {
   model?: string;
   temperature?: number;
   maxTokens?: number;
-  tools?: Record<string, any>[];
+  tools?: LLMToolDeclaration[] | Record<string, any>[];
   responseSchema?: Record<string, any>;
   responseMimeType?: string;
   timeoutMs?: number;
