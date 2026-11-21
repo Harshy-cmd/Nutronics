@@ -83,10 +83,17 @@ export function detectLanguageMode(text: string): LanguageMode {
   return "en";
 }
 
+const DIETARY_UNITS = new Set([
+  "g", "gm", "gms", "gram", "grams",
+  "spoon", "spoons", "tsp", "tbsp",
+  "teaspoon", "teaspoons", "tablespoon", "tablespoons",
+  "chamach", "katori", "cup", "cups"
+]);
+
 /**
  * Evaluates hypoglycemia with exact numerical parsing.
- * Rule: Blood glucose <= 50 mg/dL (e.g. 35, 40, 45, 50) is critical hypoglycemia.
- * Values > 50 mg/dL (e.g. 70, 140, 400) are NOT critical hypoglycemia emergencies.
+ * Supports mg/dL (integer or decimal) and mmol/L (decimal, converted to mg/dL via * 18.0182).
+ * Strictly excludes dietary food measurements (e.g. grams/spoons of sugar in food or tea).
  */
 function checkHypoglycemiaNumeric(norm: string): boolean {
   // Check past history or resolved status (e.g. "kal sugar 40 thi ab theek hu", "yesterday it was 40 now fine")
@@ -103,42 +110,82 @@ function checkHypoglycemiaNumeric(norm: string): boolean {
     !/\b(now|today|right now|currently|aaj|eega)\b/i.test(norm);
   if (isPastOnly) return false;
 
-  // Pattern 1: sugar / glucose followed by number (allowing intermediate particles like "level", "ಮಟ್ಟ", "dropped to", etc.)
-  // Handles: "sugar 40", "sugar: 35", "blood sugar dropped to 45 mg", "sugar is 50 mg/dl"
-  // Devanagari: "शुगर 40", "ब्लड शुगर 45", Kannada: "ಸಕ್ಕರೆ ಮಟ್ಟ 40", "ಶುಗರ್ ಲೆವೆಲ್ 35"
+  const unitRegexStr = "(mg(?:\\/dl)?|mmol(?:\\/l)?|g|gm|gms|gram|grams|spoon|spoons|tsp|tbsp|teaspoon|teaspoons|tablespoon|tablespoons|chamach|katori|cup|cups)";
+
+  // Pattern 1: sugar / glucose followed by number + optional unit
+  // e.g. "sugar 40", "sugar: 35", "blood sugar dropped to 45 mg", "sugar is 2.8 mmol/l", "sugar 20 g"
   const sugarNumMatches = norm.matchAll(
-    /(?:blood\s*sugar|sugar|shugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)(?:[^0-9\n]{0,35})[:=]?\s*(\d{1,4})\s*(mg(?:\/dl)?)?\b/gi
+    new RegExp(`(?:blood\\s*sugar|sugar|shugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)(?:[^0-9\\n]{0,35})[:=]?\\s*(\\d+(?:\\.\\d+)?)\\s*${unitRegexStr}?\\b`, "gi")
   );
 
   let detectedNumericResult: boolean | null = null;
-  for (const match of sugarNumMatches) {
-    const val = parseInt(match[1], 10);
-    const hasUnit = Boolean(match[2]);
-    if (!isNaN(val)) {
-      // If explicit unit mg/dl is stated: 1..50 is critical hypoglycemia
-      // If no unit is stated: 15..50 is critical hypoglycemia (below 15 could be spoons of sugar)
-      const isCriticalLow = hasUnit ? (val > 0 && val <= 50) : (val >= 15 && val <= 50);
-      if (isCriticalLow) {
+
+  const evaluateMeasurement = (rawVal: string, rawUnit?: string): boolean | null => {
+    const val = parseFloat(rawVal);
+    if (isNaN(val)) return null;
+
+    const unit = rawUnit ? rawUnit.toLowerCase() : null;
+
+    // Strict dietary exclusion: ignore food amounts (e.g. "sugar 20 g", "added 2 spoons sugar")
+    if (unit && DIETARY_UNITS.has(unit)) {
+      return null;
+    }
+
+    if (unit === "mmol" || unit === "mmol/l") {
+      /* REVIEW: Clinician sign-off required: Consensus level-2 hypoglycemia cutoff is < 54 mg/dL (3.0 mmol/L).
+       * Current system cutoff is <= 50 mg/dL (approx <= 2.8 mmol/L, exactly 2.8 * 18.0182 = 50.45 mg/dL).
+       * Any reading <= 2.8 mmol/L (or val * 18.0182 <= 50.5 mg/dL) triggers critical hypoglycemia emergency. */
+      const valMgDl = val * 18.0182;
+      if (val > 0 && (val <= 2.8 || valMgDl <= 50.5)) {
         return true; // Critical hypoglycemia!
       }
-      if (val > 50) {
-        detectedNumericResult = false; // Valid measurement above critical emergency threshold
+      if (val > 2.8) {
+        return false; // Valid measurement above emergency threshold
       }
+      return null;
     }
+
+    if (unit === "mg" || unit === "mg/dl") {
+      /* REVIEW: Clinician sign-off required: Consensus level-2 hypoglycemia cutoff is < 54 mg/dL (3.0 mmol/L).
+       * Current system cutoff is <= 50 mg/dL. Values 1..50 mg/dL trigger critical emergency red-flag guidance. */
+      if (val > 0 && val <= 50) {
+        return true;
+      }
+      if (val > 50) {
+        return false;
+      }
+      return null;
+    }
+
+    // Unitless measurement (e.g. "sugar is 40", "sugar 35")
+    /* REVIEW: Clinician sign-off required: Unitless numbers in 15..50 are treated as mg/dL hypoglycemia.
+     * Numbers below 15 are excluded to prevent false alarms on dietary units (e.g. spoons) or unlabelled mmol/L. */
+    if (val >= 15 && val <= 50) {
+      return true;
+    }
+    if (val > 50) {
+      return false;
+    }
+
+    return null;
+  };
+
+  for (const match of sugarNumMatches) {
+    const res = evaluateMeasurement(match[1], match[2]);
+    if (res === true) return true;
+    if (res === false) detectedNumericResult = false;
   }
 
-  // Pattern 2: number followed by "mg/dl sugar" or "mg sugar"
+  // Pattern 2: number + optional unit followed by sugar
+  // e.g. "40 mg/dl sugar", "3.5 mmol sugar", "2 spoons sugar"
   const numBeforeSugarMatches = norm.matchAll(
-    /\b(\d{1,4})\s*(mg(?:\/dl)?)?(?:[^a-z0-9\n]{0,15})(?:blood\s*sugar|sugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)\b/gi
+    new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*${unitRegexStr}?(?:[^a-z0-9\\n]{0,15})(?:blood\\s*sugar|sugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)\\b`, "gi")
   );
+
   for (const match of numBeforeSugarMatches) {
-    const val = parseInt(match[1], 10);
-    const hasUnit = Boolean(match[2]);
-    if (!isNaN(val)) {
-      const isCriticalLow = hasUnit ? (val > 0 && val <= 50) : (val >= 15 && val <= 50);
-      if (isCriticalLow) return true;
-      if (val > 50) detectedNumericResult = false;
-    }
+    const res = evaluateMeasurement(match[1], match[2]);
+    if (res === true) return true;
+    if (res === false) detectedNumericResult = false;
   }
 
   if (detectedNumericResult === false) {

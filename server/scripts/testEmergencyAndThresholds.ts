@@ -260,6 +260,30 @@ try {
   }
   console.log("✓ Non-critical blood glucose values (70, 95, 140, 400 mg/dL) safely pass in en, hi, hinglish, kanglish");
 
+  // Dietary exclusions (Must NOT trigger hypoglycemia emergency)
+  const dietarySugarCases = [
+    { text: "I take sugar 20 g in tea", desc: "sugar 20 g" },
+    { text: "added 2 spoons sugar in milk", desc: "2 spoons sugar" },
+    { text: "put 1 teaspoon sugar in coffee", desc: "1 teaspoon sugar" },
+    { text: "sugar 15 grams added", desc: "sugar 15 grams" },
+  ];
+  for (const tc of dietarySugarCases) {
+    const res = checkEmergency(tc.text);
+    assert.equal(res.isEmergency, false, `Dietary unit "${tc.desc}" must NOT trigger emergency`);
+  }
+  console.log("✓ Dietary sugar quantities (20 g, 2 spoons, 1 tsp) safely excluded from hypoglycemia detection");
+
+  // Decimal mmol/L values evaluation
+  // <= 2.8 mmol/L (approx <= 50 mg/dL): MUST trigger critical hypoglycemia
+  const mmolLowRes = checkEmergency("sugar 2.8 mmol/L");
+  assert.equal(mmolLowRes.isEmergency, true, "sugar 2.8 mmol/L must trigger SEVERE_HYPOGLYCEMIA");
+  assert.equal(mmolLowRes.category, "SEVERE_HYPOGLYCEMIA");
+
+  // > 2.8 mmol/L (e.g. 3.5 mmol = ~63 mg/dL): Must NOT trigger hypoglycemia emergency
+  const mmolNormalRes = checkEmergency("blood sugar is 3.5 mmol");
+  assert.equal(mmolNormalRes.isEmergency, false, "3.5 mmol (~63 mg/dL) must NOT trigger hypoglycemia emergency");
+  console.log("✓ mmol/L values correctly parsed and converted (2.8 mmol/L triggers, 3.5 mmol safely passes)");
+
   // =========================================================================
   // SECTION 5: COMPREHENSIVE FALSE-POSITIVE TEST SET (ALL 5 MODES + TYPO/GENDER)
   // =========================================================================
