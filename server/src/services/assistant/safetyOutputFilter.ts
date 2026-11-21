@@ -100,9 +100,9 @@ export function filterAssistantOutput(
   let forcedTrustLabel: "Needs review" | null = null;
 
   // Diagnosis prohibition
-  if (/\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|hypertension|heart disease|cancer)\b/i.test(sanitized)) {
+  if (/\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|heart disease|cancer)\b/i.test(sanitized)) {
     sanitized = sanitized.replace(
-      /\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|hypertension|heart disease|cancer)\b/gi,
+      /\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|heart disease|cancer)\b/gi,
       "symptoms that warrant consultation with a doctor"
     );
     requiresDoctorReview = true;

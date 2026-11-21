@@ -1,5 +1,4 @@
 import { type EmergencyCategory, type LanguageMode, type HelplineResource } from "../emergencyPhrases.js";
-import { type CanonicalAllergen } from "../thresholdEngine.js";
 import { type LLMProvider } from "../llm/types.js";
 
 export type AssistantIntent =
@@ -18,9 +17,12 @@ export type ReplyKind =
   | "NORMAL"
   | "EMERGENCY"
   | "OUT_OF_SCOPE"
-  | "HIGH_RISK_REFUSAL";
+  | "HIGH_RISK_REFUSAL"
+  | "OFFLINE";
 
-export type TrustLabel = "Verified" | "Estimated" | "Needs review" | null;
+export type TrustLabel = "AI-generated" | "Needs review" | "Doctor approved" | null;
+
+export type AssistantTag = "Offline guidance" | "Safety guidance";
 
 export interface AssistantMessage {
   role: "user" | "assistant" | "system";
@@ -34,25 +36,19 @@ export interface AssistantRequest {
   provider?: LLMProvider;
 }
 
+/**
+ * Exact Assistant Response Shape
+ * Only the 3 approved trust labels ('AI-generated' | 'Needs review' | null from orchestrator; 'Doctor approved' from reviews).
+ * Only the 2 approved neutral tags ('Offline guidance' | 'Safety guidance').
+ */
 export interface AssistantResponse {
   replyText: string;
-  reply_kind: ReplyKind;
-  trust_label: TrustLabel;
-  tags: string[];
-  offline_guidance: 0 | 1;
+  replyKind: ReplyKind;
+  trustLabel: "AI-generated" | "Needs review" | null;
+  tags: ("Offline guidance" | "Safety guidance")[];
+  offlineGuidance: boolean;
+  referencedFoodIds: string[];
+  requiresDoctorReview: boolean;
   language: LanguageMode;
   intent: AssistantIntent;
-  referencedFoodIds: string[];
-  suggestedFollowUps: string[];
-  requiresDoctorReview: boolean;
-  emergencyDetails?: {
-    category: EmergencyCategory;
-    guidance: string;
-    helplines: HelplineResource[];
-  };
-  reviewQueueItem?: {
-    itemType: "MESSAGE";
-    topic: string;
-    reason: string;
-  };
 }

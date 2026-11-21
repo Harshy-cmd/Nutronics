@@ -80,7 +80,8 @@ export function classifyIntent(text: string): { intent: AssistantIntent; languag
   if (
     /\b(diabetic|diabetes|sugar patient|hypertension|bp patient|ckd|kidney disease|cholesterol|sugar me|bp me|madhumeha)\b/i.test(
       lower
-    )
+    ) ||
+    /(डायबिटीज|मधुमेह|ಮಧುಮೇಹ|ಬಿಪಿ|ರಕ್ತದೊತ್ತಡ|ಹೈಪರ್‌ಟೆನ್ಷನ್)/i.test(norm)
   ) {
     return { intent: "condition_nutrition_education", language: lang };
   }
