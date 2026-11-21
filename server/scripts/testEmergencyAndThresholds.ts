@@ -490,6 +490,9 @@ try {
   const chickenEval = evaluateFoodSafety(chickenBreast, kabir);
   assert.equal(chickenEval.overallStatus, "PASSES", "Kabir (shellfish allergy) + Chicken breast must evaluate to PASSES");
   assert.equal(chickenEval.requiresReview, false, "Chicken breast must not require clinician review for Kabir");
+  const chickenSodiumCheck = chickenEval.checks.find((c) => c.nutrient === "sodiumMg");
+  assert(chickenSodiumCheck, "Sodium check must be evaluated for Chicken breast");
+  assert.equal(chickenSodiumCheck.status, "PASSES", "Chicken breast sodium check must be PASSES");
   console.log("✓ Single whole food with isEstimated=1 (Chicken breast) evaluates to PASSES for allergic patient (Kabir)");
 
   // Composite recipe without ingredient list MUST return CANNOT_EVALUATE
@@ -509,6 +512,15 @@ try {
   const idli = foodRepository.getById("food-003")!;
   assert(idli !== null, "Steamed Idli (food-003) must exist");
   assert.equal(idli.source, "IFCT_RECIPE_ESTIMATE", "Steamed Idli source is IFCT_RECIPE_ESTIMATE");
+
+  // Steamed Idli has sodiumMg: null (table salt excluded from recipe estimate)
+  // For Kabir (HEART_DISEASE with sodium limit), it must evaluate to CANNOT_EVALUATE on sodiumMg
+  const kabirIdliEval = evaluateFoodSafety(idli, kabir);
+  assert.equal(kabirIdliEval.overallStatus, "CANNOT_EVALUATE", "Steamed Idli must evaluate to CANNOT_EVALUATE for Kabir due to missing sodium in recipe estimate");
+  assert.equal(kabirIdliEval.requiresReview, true, "Steamed Idli must require clinician review for Kabir");
+  const idliSodiumCheck = kabirIdliEval.checks.find((c) => c.nutrient === "sodiumMg");
+  assert(idliSodiumCheck, "Sodium check must be evaluated for Steamed Idli");
+  assert.equal(idliSodiumCheck.status, "CANNOT_EVALUATE", "Sodium check for Steamed Idli must be CANNOT_EVALUATE");
 
   // Allergic patient without cardiovascular sodium restriction to test whole evaluation pass
   const allergicUserHealthyHeart: ParsedUser = {
