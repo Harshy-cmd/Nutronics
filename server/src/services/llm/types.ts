@@ -1,0 +1,50 @@
+export interface LLMMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  name?: string;
+  toolCalls?: LLMToolCall[];
+  toolCallId?: string;
+}
+
+export interface LLMToolCall {
+  id: string;
+  name: string;
+  args: Record<string, any>;
+}
+
+export interface LLMToolResult {
+  toolCallId: string;
+  name: string;
+  result: Record<string, any>;
+}
+
+export interface LLMUsage {
+  promptTokens: number;
+  candidatesTokens: number;
+  totalTokens: number;
+}
+
+export interface LLMResponse {
+  text: string;
+  toolCalls?: LLMToolCall[];
+  finishReason: "STOP" | "TOOL_CALLS" | "MAX_TOKENS" | "SAFETY" | "ERROR";
+  usage?: LLMUsage;
+}
+
+export interface LLMRequestOptions {
+  model?: string;
+  temperature?: number;
+  maxTokens?: number;
+  tools?: Record<string, any>[];
+  responseSchema?: Record<string, any>;
+  responseMimeType?: string;
+  timeoutMs?: number;
+}
+
+export interface LLMProvider {
+  readonly providerName: string;
+  generateResponse(
+    messages: LLMMessage[],
+    options?: LLMRequestOptions
+  ): Promise<LLMResponse>;
+}
