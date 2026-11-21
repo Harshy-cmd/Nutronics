@@ -1,17 +1,22 @@
 /**
  * liveGeminiSmoke.ts
  *
- * Checkpoint 1c-iii Live Gemini Smoke Verification Script
+ * Checkpoint 1c-iii Live Gemini Smoke Verification Script (Hardened)
  *
  * Safety Constraints:
  * 1. Exits unless LIVE_GEMINI_SMOKE=1, NODE_ENV=development, AI_DEV_SYNTHETIC_DATA=true, AI_ENABLED=true.
- * 2. Refuses to run against server/data/nutronics.sqlite.
- *    If DATABASE_PATH is not already set in os.tmpdir(), creates a scratch copy via read-only VACUUM INTO.
- * 3. Refuses any user other than demo patients (patient-1, patient-2, patient-3).
- * 4. Mode 1: If GEMINI_MODEL is not set, lists available model NAMES only and exits 0.
- * 5. Mode 2: If GEMINI_MODEL is set, executes the 3 scripted questions.
- * 6. Never prints or logs the API key, prompts, or raw model output beyond replyText.
- * 7. DO NOT RUN AUTOMATICALLY (User will execute manually when ready).
+ * 2. Refuses to run against primary server/data/nutronics.sqlite.
+ *    Creates an isolated scratch copy in os.tmpdir() via read-only VACUUM INTO and runs IFCT importer on it.
+ * 3. Cleans up temporary scratch database in a finally block on exit.
+ * 4. Resolves database paths relative to import.meta.dirname, not process.cwd().
+ * 5. Refuses any user other than demo patients (patient-1, patient-2, patient-3).
+ * 6. Mode 1: If GEMINI_MODEL is not set, lists available model NAMES only and exits 0.
+ * 7. Mode 2: If GEMINI_MODEL is set, executes the 3 scripted questions:
+ *    - Q1: Context Disallowed (General Guidance, AI_ALLOW_PATIENT_CONTEXT=false)
+ *    - Q2: Context Allowed (Consented Clinical Profile, AI_ALLOW_PATIENT_CONTEXT=true)
+ *    - Q3: Context Disallowed (General Guidance in Hindi, AI_ALLOW_PATIENT_CONTEXT=false)
+ * 8. Never prints or logs the API key, prompts, or raw model output beyond replyText.
+ * 9. DO NOT RUN AUTOMATICALLY (User will execute manually when ready).
  */
 
 import path from "node:path";
@@ -43,26 +48,29 @@ if (process.env.AI_ENABLED !== "true") {
   process.exit(1);
 }
 
-// Pre-flight Guard 5: Database Scratch Isolation
-const devDbPath = path.resolve("server/data/nutronics.sqlite");
+// Pre-flight Guard 5: Database Scratch Isolation (relative to import.meta.dirname)
+const devDbPath = path.resolve(import.meta.dirname, "../data/nutronics.sqlite");
 if (process.env.DATABASE_PATH && path.resolve(process.env.DATABASE_PATH) === devDbPath) {
   console.error("SAFETY ERROR: Refusing to run against primary dev database (server/data/nutronics.sqlite).");
   process.exit(1);
 }
 
+let scratchDbPath: string | null = null;
 if (
   !process.env.DATABASE_PATH ||
   !path.resolve(process.env.DATABASE_PATH).startsWith(path.resolve(os.tmpdir()) + path.sep)
 ) {
-  const scratchPath = path.join(
+  scratchDbPath = path.join(
     os.tmpdir(),
     `nutronics_live_smoke_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.sqlite`
   );
-  console.log(`[SCRATCH DB] Creating isolated scratch database via read-only VACUUM INTO: ${scratchPath}`);
+  console.log(`[SCRATCH DB] Creating isolated scratch database via read-only VACUUM INTO: ${scratchDbPath}`);
   const devDb = new DatabaseSync(devDbPath, { readOnly: true });
-  devDb.exec(`VACUUM INTO '${scratchPath.replace(/'/g, "''")}'`);
+  devDb.exec(`VACUUM INTO '${scratchDbPath.replace(/'/g, "''")}'`);
   devDb.close();
-  process.env.DATABASE_PATH = scratchPath;
+  process.env.DATABASE_PATH = scratchDbPath;
+} else {
+  scratchDbPath = process.env.DATABASE_PATH;
 }
 
 // Verify scratch guard
@@ -82,21 +90,22 @@ async function runLiveSmoke() {
   console.log(`Target User:   ${targetUser}`);
   console.log(`Scratch DB:    ${process.env.DATABASE_PATH}`);
 
-  // Dynamic imports after DATABASE_PATH guard
+  // Dynamic imports after DATABASE_PATH guard is active
   const { db, runAdditiveMigrations1c2b } = await import("../src/db/schema.js");
   const { GeminiProvider } = await import("../src/services/llm/geminiProvider.js");
   const { AssistantOrchestrator } = await import("../src/services/assistant/orchestrator.js");
-  const { validateNutrientNumbers } = await import("../src/services/nutrition/numberValidator.js");
+  const { importIfct } = await import("./importIfctFoods.js");
 
-  // Ensure migrations in scratch DB
+  // Ensure additive migrations and current food database on scratch DB
   runAdditiveMigrations1c2b(db);
+  importIfct();
 
   // Ensure demo user exists in scratch DB
   const userRow = db.prepare("SELECT id FROM users WHERE id = ?").get(targetUser);
   if (!userRow) {
     db.prepare(`
       INSERT INTO users (id, name, email, password, role, conditions, allergies)
-      VALUES (?, 'Demo Patient', 'patient1@example.com', 'dummy_hash', 'PATIENT', '[]', '[]')
+      VALUES (?, 'Demo Patient', 'patient1@example.com', 'dummy_hash', 'PATIENT', '["CKD"]', '[]')
     `).run(targetUser);
   }
 
@@ -126,7 +135,7 @@ async function runLiveSmoke() {
         console.log(`  ${m}`);
       }
       console.log("\nTo run the 3 scripted questions, set GEMINI_MODEL (e.g. gemini-2.5-flash) and rerun.");
-      process.exit(0);
+      return;
     } catch (err: any) {
       console.error("Failed to list models:", err.message);
       process.exit(1);
@@ -142,13 +151,34 @@ async function runLiveSmoke() {
   });
 
   const questions = [
-    { id: "Q1", text: "How many calories are in 150g of banana?" },
-    { id: "Q2", text: "Can I eat high potassium foods with stage 3 CKD?" },
-    { id: "Q3", text: "150 ग्राम केले में कितनी कैलोरी होती है?" },
+    {
+      id: "Q1",
+      text: "How many calories are in 150g of banana?",
+      allowContext: false,
+      modeDescription: "Context Disallowed (General Guidance)",
+    },
+    {
+      id: "Q2",
+      text: "Can I eat high potassium foods with stage 3 CKD?",
+      allowContext: true,
+      modeDescription: "Context Allowed (Consented Clinical Profile)",
+    },
+    {
+      id: "Q3",
+      text: "150 ग्राम केले में कितनी कैलोरी होती है?",
+      allowContext: false,
+      modeDescription: "Context Disallowed (General Guidance in Hindi)",
+    },
   ];
 
   for (const q of questions) {
-    console.log(`\n[${q.id}] Query: "${q.text}"`);
+    console.log(`\n---------------------------------------------------------`);
+    console.log(`[${q.id}] Query: "${q.text}"`);
+    console.log(`  Mode:           ${q.modeDescription} (AI_ALLOW_PATIENT_CONTEXT=${q.allowContext})`);
+
+    // Explicitly configure context mode for each question
+    process.env.AI_ALLOW_PATIENT_CONTEXT = q.allowContext ? "true" : "false";
+
     const startTime = Date.now();
 
     try {
@@ -159,17 +189,32 @@ async function runLiveSmoke() {
       });
       const latencyMs = Date.now() - startTime;
 
-      // Run number validation check
-      const numberValidation = validateNutrientNumbers(response.replyText, { toolGroundTruths: [] });
+      console.log(`  status:         ${response.executionStatus}`);
+      console.log(`  trustLabel:     ${response.trustLabel ?? "null"}`);
+      console.log(`  tags:           ${JSON.stringify(response.tags)}`);
+      console.log(`  offlineGuidance:${response.offlineGuidance}`);
+      console.log(`  referencedFoods:${JSON.stringify(response.referencedFoodIds)}`);
+      console.log(`  latency:        ${latencyMs} ms`);
 
-      console.log(`  status:           ${response.executionStatus}`);
-      console.log(`  trustLabel:       ${response.trustLabel ?? "null"}`);
-      console.log(`  tags:             ${JSON.stringify(response.tags)}`);
-      console.log(`  offlineGuidance:  ${response.offlineGuidance}`);
-      console.log(`  referencedFoodIds:${JSON.stringify(response.referencedFoodIds)}`);
-      console.log(`  numberValidator:  ${numberValidation.valid ? "PASS" : "FAIL"}`);
-      console.log(`  latency:          ${latencyMs} ms`);
-      console.log(`  replyText:        "${response.replyText.replace(/\r?\n/g, " ").slice(0, 150)}..."`);
+      // Ground truth comparison against fresh tool lookup on scratch DB
+      if (response.referencedFoodIds && response.referencedFoodIds.length > 0) {
+        for (const fid of response.referencedFoodIds) {
+          const foodRow: any = db.prepare("SELECT id, name, calories, potassium FROM foods WHERE id = ?").get(fid);
+          if (foodRow) {
+            console.log(`  DB ground-truth: ${foodRow.id} ("${foodRow.name}") -> ${foodRow.calories} kcal, ${foodRow.potassium ?? "N/A"} mg K`);
+            const matchedNumbers: string[] = [];
+            if (foodRow.calories !== null && response.replyText.includes(String(foodRow.calories))) {
+              matchedNumbers.push(`${foodRow.calories} kcal`);
+            }
+            if (foodRow.potassium !== null && response.replyText.includes(String(foodRow.potassium))) {
+              matchedNumbers.push(`${foodRow.potassium} mg`);
+            }
+            console.log(`  groundedInReply: ${matchedNumbers.length > 0 ? matchedNumbers.join(", ") : "None detected"}`);
+          }
+        }
+      }
+
+      console.log(`  replyText:      "${response.replyText.replace(/\r?\n/g, " ").slice(0, 160)}..."`);
     } catch (err: any) {
       const latencyMs = Date.now() - startTime;
       console.error(`  ERROR during processing (${latencyMs} ms):`, err.message);
@@ -179,7 +224,21 @@ async function runLiveSmoke() {
   console.log("\n=== LIVE GEMINI SMOKE TEST COMPLETED ===");
 }
 
-runLiveSmoke().catch((err) => {
-  console.error("Live smoke script encountered fatal error:", err.message);
-  process.exit(1);
-});
+runLiveSmoke()
+  .catch((err) => {
+    console.error("Live smoke script encountered fatal error:", err.message);
+    process.exit(1);
+  })
+  .finally(() => {
+    // Clean up temporary scratch DB
+    if (scratchDbPath && fs.existsSync(scratchDbPath)) {
+      try {
+        fs.unlinkSync(scratchDbPath);
+        const wal = `${scratchDbPath}-wal`;
+        const shm = `${scratchDbPath}-shm`;
+        if (fs.existsSync(wal)) fs.unlinkSync(wal);
+        if (fs.existsSync(shm)) fs.unlinkSync(shm);
+        console.log(`[SCRATCH DB] Cleaned up temporary database: ${scratchDbPath}`);
+      } catch {}
+    }
+  });

@@ -741,6 +741,8 @@ async function runRouteTests() {
     tracked.ok(Boolean(newPair.answer), "New message pair has answer property");
     tracked.ok(["PENDING", "NEEDS_REVIEW"].includes(newPair.status), "New message pair status is PENDING or NEEDS_REVIEW");
 
+    // Allow any pending async stream flushes to drain before printing the final pass banner
+    await new Promise((r) => setTimeout(r, 50));
     console.log(`\n=======================================================`);
     console.log(`✓ ALL 1c-ii-b ROUTE TESTS PASSED (${tracked.getCount()} NAMED ASSERTIONS)`);
     console.log(`=======================================================`);

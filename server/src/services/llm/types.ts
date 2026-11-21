@@ -37,6 +37,11 @@ export interface LLMToolDeclaration {
   parameters: Record<string, any>;
 }
 
+export interface AttemptBudget {
+  totalAttempts: number;
+  maxAttempts: number;
+}
+
 export interface LLMRequestOptions {
   model?: string;
   temperature?: number;
@@ -45,6 +50,8 @@ export interface LLMRequestOptions {
   responseSchema?: Record<string, any>;
   responseMimeType?: string;
   timeoutMs?: number;
+  attemptBudget?: AttemptBudget;
+  sleepFn?: (ms: number) => Promise<void>;
 }
 
 export interface LLMProvider {

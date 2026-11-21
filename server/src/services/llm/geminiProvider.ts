@@ -8,6 +8,13 @@ import {
   type LLMToolDeclaration,
 } from "./types.js";
 import { ASSISTANT_TOOL_DECLARATIONS } from "../assistant/orchestrator.js";
+import {
+  globalProviderRateLimiter,
+  GlobalProviderRateLimiter,
+  GlobalRateLimitExceededError,
+  MAX_HTTP_ATTEMPTS_PER_MESSAGE,
+  MAX_RETRY_AFTER_MS,
+} from "./rateLimiter.js";
 
 export interface GeminiProviderOptions {
   apiKey?: string;
@@ -16,6 +23,8 @@ export interface GeminiProviderOptions {
   maxRetries?: number;
   retryBaseDelayMs?: number;
   client?: any;
+  sleepFn?: (ms: number) => Promise<void>;
+  rateLimiter?: GlobalProviderRateLimiter;
 }
 
 /**
@@ -69,6 +78,8 @@ export class GeminiProvider implements LLMProvider {
   private maxRetries: number;
   private retryBaseDelayMs: number;
   private client: any;
+  private sleepFn?: (ms: number) => Promise<void>;
+  private rateLimiter: GlobalProviderRateLimiter;
 
   constructor(options?: GeminiProviderOptions) {
     this.apiKey = options?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
@@ -76,6 +87,8 @@ export class GeminiProvider implements LLMProvider {
     this.timeoutMs = options?.timeoutMs ?? parseTimeout(process.env.AI_REQUEST_TIMEOUT);
     this.maxRetries = options?.maxRetries ?? 2;
     this.retryBaseDelayMs = options?.retryBaseDelayMs ?? 500;
+    this.sleepFn = options?.sleepFn;
+    this.rateLimiter = options?.rateLimiter ?? globalProviderRateLimiter;
 
     // Fail-fast startup invariant when AI_ENABLED is set to true
     if (process.env.AI_ENABLED === "true") {
@@ -121,8 +134,30 @@ export class GeminiProvider implements LLMProvider {
       throw new Error("Gemini client is not initialized (missing API key or client instance).");
     }
 
+    const budget = options?.attemptBudget ?? {
+      totalAttempts: 0,
+      maxAttempts: MAX_HTTP_ATTEMPTS_PER_MESSAGE,
+    };
+
+    const sleep =
+      options?.sleepFn ??
+      this.sleepFn ??
+      ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
+
     let lastError: any;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      if (budget.totalAttempts >= budget.maxAttempts) {
+        throw new Error(
+          `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
+        );
+      }
+
+      if (!this.rateLimiter.tryAcquire()) {
+        throw new GlobalRateLimitExceededError();
+      }
+
+      budget.totalAttempts++;
+
       try {
         return await this.executeCall(messages, options);
       } catch (err: any) {
@@ -134,9 +169,24 @@ export class GeminiProvider implements LLMProvider {
           String(err?.message || "").includes("429") ||
           String(err?.message || "").includes("503");
 
-        if (isRetryable && attempt < this.maxRetries) {
-          const delay = this.retryBaseDelayMs * Math.pow(2, attempt);
-          await new Promise((resolve) => setTimeout(resolve, delay));
+        if (isRetryable && attempt < this.maxRetries && budget.totalAttempts < budget.maxAttempts) {
+          let delay = this.retryBaseDelayMs * Math.pow(2, attempt);
+
+          // Honor Retry-After header if present (capped at MAX_RETRY_AFTER_MS)
+          const retryAfterHeader =
+            err?.response?.headers?.["retry-after"] ??
+            err?.headers?.["retry-after"] ??
+            err?.headers?.get?.("retry-after") ??
+            err?.retryAfter;
+
+          if (retryAfterHeader !== undefined && retryAfterHeader !== null) {
+            const seconds = Number(retryAfterHeader);
+            if (Number.isFinite(seconds) && seconds > 0) {
+              delay = Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
+            }
+          }
+
+          await sleep(delay);
           continue;
         }
         break;

@@ -84,6 +84,7 @@ async function runTests() {
     "../src/services/assistant/safetyOutputFilter.js"
   );
   const { importIfct } = await import("./importIfctFoods.js");
+  const { globalProviderRateLimiter } = await import("../src/services/llm/rateLimiter.js");
 
   runAdditiveMigrations1c2b(db);
   importIfct();
@@ -132,6 +133,7 @@ async function runTests() {
   // SECTION 2: Request Shape Translation & Boundary Defaults
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 2: Request Shape Translation & Boundary Defaults ---");
+  globalProviderRateLimiter.reset();
   let capturedGenerateParams: any = null;
 
   const mockClientShape = {
@@ -288,6 +290,7 @@ async function runTests() {
   // SECTION 4: Timeout Handling & Safe AI_REQUEST_TIMEOUT Parsing
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 4: Timeout Handling & Safe Parsing ---");
+  globalProviderRateLimiter.reset();
   assert(parseTimeout("invalid") === 10000, "parseTimeout('invalid') safely falls back to 10000ms");
   assert(parseTimeout("-500") === 10000, "parseTimeout('-500') safely falls back to 10000ms");
   assert(parseTimeout("0") === 10000, "parseTimeout('0') safely falls back to 10000ms");
@@ -326,6 +329,7 @@ async function runTests() {
   // SECTION 5: 429 Rate Limit Retry Backoff & Eventual Success
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 5: 429 Retry Backoff Then Success ---");
+  globalProviderRateLimiter.reset();
   let attempts429 = 0;
   const retryMockClient = {
     models: {
@@ -360,44 +364,137 @@ async function runTests() {
   assert(attempts429 === 3, "Executed initial attempt plus exactly 2 retries on 429 (total 3 attempts)");
   assert(retryResult.text === "Success after 2 retries", "Successfully returned response on 3rd attempt");
 
-  // --------------------------------------------------------------------------
-  // SECTION 6: 429 Retry Exhaustion -> Sanitized Fallback
-  // --------------------------------------------------------------------------
-  console.log("\n--- SECTION 6: 429 Retry Exhaustion ---");
-  let attemptsExhausted = 0;
-  const exhaustMockClient = {
+  // Test: Retry-After Header is honored and converted to milliseconds
+  let capturedSleepMs = 0;
+  let retryAfterAttempts = 0;
+  const retryAfterMockClient = {
     models: {
       generateContent: async () => {
-        attemptsExhausted++;
-        const err: any = new Error("Rate limit exceeded 429");
+        retryAfterAttempts++;
+        if (retryAfterAttempts === 1) {
+          const err: any = new Error("Rate limit 429");
+          err.status = 429;
+          err.response = { headers: { "retry-after": "3" } };
+          throw err;
+        }
+        return {
+          candidates: [
+            {
+              content: { parts: [{ text: "Success after Retry-After wait" }] },
+              finishReason: "STOP",
+            },
+          ],
+        };
+      },
+    },
+  };
+
+  const retryAfterProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-2.5-flash",
+    maxRetries: 2,
+    sleepFn: async (ms: number) => {
+      capturedSleepMs = ms;
+    },
+    client: retryAfterMockClient,
+  });
+
+  const retryAfterResult = await retryAfterProvider.generateResponse([{ role: "user", content: "Hello" }]);
+  assert(capturedSleepMs === 3000, "Retry-After header value '3' converted to 3000ms sleep wait");
+  assert(retryAfterResult.text === "Success after Retry-After wait", "Succeeded after honoring Retry-After");
+
+  // Test: Oversized Retry-After header is capped at MAX_RETRY_AFTER_MS (5000ms)
+  globalProviderRateLimiter.reset();
+  let capturedCappedSleepMs = 0;
+  let oversizedAttempts = 0;
+  const oversizedMockClient = {
+    models: {
+      generateContent: async () => {
+        oversizedAttempts++;
+        if (oversizedAttempts === 1) {
+          const err: any = new Error("Rate limit 429");
+          err.status = 429;
+          err.response = { headers: { "retry-after": "60" } };
+          throw err;
+        }
+        return {
+          candidates: [
+            {
+              content: { parts: [{ text: "Success after capped wait" }] },
+              finishReason: "STOP",
+            },
+          ],
+        };
+      },
+    },
+  };
+
+  const oversizedProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-2.5-flash",
+    maxRetries: 2,
+    sleepFn: async (ms: number) => {
+      capturedCappedSleepMs = ms;
+    },
+    client: oversizedMockClient,
+  });
+
+  await oversizedProvider.generateResponse([{ role: "user", content: "Hello" }]);
+  assert(capturedCappedSleepMs === 5000, "Oversized Retry-After (60s) strictly capped at 5000ms ceiling");
+
+  // --------------------------------------------------------------------------
+  // SECTION 6: Total HTTP Attempts Budget under Endless 429s (Max 4 Attempts)
+  // --------------------------------------------------------------------------
+  console.log("\n--- SECTION 6: Total HTTP Attempts Budget (Max 4 Attempts per User Message) ---");
+  process.env.AI_ENABLED = "true";
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+  process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
+  globalProviderRateLimiter.reset();
+  let endless429Attempts = 0;
+  const endless429Client = {
+    models: {
+      generateContent: async () => {
+        endless429Attempts++;
+        const err: any = new Error("Resource has been exhausted (rate limit 429)");
         err.status = 429;
         throw err;
       },
     },
   };
 
-  const exhaustProvider = new GeminiProvider({
+  const endless429Provider = new GeminiProvider({
     apiKey: "test-key",
     model: "gemini-2.5-flash",
     maxRetries: 2,
     retryBaseDelayMs: 1,
-    client: exhaustMockClient,
+    client: endless429Client,
   });
 
-  let exhaustThrown = false;
-  try {
-    await exhaustProvider.generateResponse([{ role: "user", content: "Hello" }]);
-  } catch (err: any) {
-    exhaustThrown = true;
-    assert(err.message.includes("429"), "Exhausted retries error contains 429 status");
-  }
-  assert(exhaustThrown, "Provider throws sanitized error after exhausting retries");
-  assert(attemptsExhausted === 3, "Stopped after exactly 3 attempts (1 initial + 2 retries)");
+  const orchestrator429 = new AssistantOrchestrator(endless429Provider, {
+    maxToolIterations: 2,
+    maxProviderCalls: 3,
+  });
+
+  const resp429 = await orchestrator429.processMessage({
+    userId: "patient-1",
+    conversationId: "conv_429_budget_test",
+    message: "What are the calories in banana?",
+  });
+
+  assert(endless429Attempts > 0, "Provider was actually invoked during 429 budget test");
+  assert(
+    endless429Attempts <= 4,
+    `Endless 429s strictly capped at max 4 HTTP attempts across whole message lifecycle (made ${endless429Attempts})`
+  );
+  assert(resp429.offlineGuidance === true, "Exhausted attempt budget safely returns offline guidance");
+  assert(resp429.trustLabel === null, "Exhausted attempt budget trustLabel is null");
+  assert(resp429.tags.includes("Offline guidance"), "Tags include 'Offline guidance'");
 
   // --------------------------------------------------------------------------
   // SECTION 7: 5xx Server Error Handling & Fallback
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 7: 5xx Server Error Handling ---");
+  globalProviderRateLimiter.reset();
   let attempts503 = 0;
   const serverErrorMockClient = {
     models: {
@@ -432,6 +529,7 @@ async function runTests() {
   // SECTION 8: Malformed Response Handling
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 8: Malformed Response Handling ---");
+  globalProviderRateLimiter.reset();
   const malformedMockClient = {
     models: {
       generateContent: async () => ({
@@ -454,6 +552,7 @@ async function runTests() {
   // SECTION 9: Real Tool Execution Round-Trip Against Scratch DB (Banana food-018)
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 9: Real Tool Execution Round-Trip Against Scratch DB ---");
+  globalProviderRateLimiter.reset();
   process.env.AI_ENABLED = "true";
   process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
   process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
@@ -551,6 +650,7 @@ async function runTests() {
   // SECTION 10: Synthesis JSON Parsing with 1-Turn Repair Retry
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 10: Synthesis JSON Parsing with 1 Repair Retry ---");
+  globalProviderRateLimiter.reset();
   let repairTurn = 0;
   const repairMockClient = {
     models: {
@@ -652,6 +752,7 @@ async function runTests() {
   // SECTION 12: Provider Call Ceiling (At Most 3 Provider Calls per User Message)
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 12: Hard Provider Call Ceiling (Max 3 Calls) ---");
+  globalProviderRateLimiter.reset();
   assert(MAX_PROVIDER_CALLS_PER_MESSAGE === 3, "MAX_PROVIDER_CALLS_PER_MESSAGE constant is 3");
 
   process.env.AI_ENABLED = "true";
@@ -704,6 +805,199 @@ async function runTests() {
 
   assert(endlessCallCount > 0, "Provider was actually invoked during execution");
   assert(endlessCallCount <= 3, `Provider calls strictly bounded: made ${endlessCallCount} calls (ceiling <= 3)`);
+
+  // Test: Two users share the global provider rate limiter (10 calls per minute)
+  console.log("\n--- SECTION 12b: Global Limiter Shared Across Users ---");
+  globalProviderRateLimiter.reset();
+  globalProviderRateLimiter.setMaxPerMinute(10);
+
+  // User A (patient-1) consumes 6 slots
+  for (let i = 0; i < 6; i++) {
+    assert(globalProviderRateLimiter.tryAcquire(), `User A attempt ${i + 1} acquired global slot`);
+  }
+  // User B (patient-2) consumes 4 slots
+  for (let i = 0; i < 4; i++) {
+    assert(globalProviderRateLimiter.tryAcquire(), `User B attempt ${i + 1} acquired global slot`);
+  }
+  assert(
+    globalProviderRateLimiter.getCallCountInWindow() === 10,
+    "Total calls across users in 1-min window reached global ceiling (10)"
+  );
+
+  // 11th call for User A or User B is blocked by the shared global limiter
+  assert(
+    globalProviderRateLimiter.tryAcquire() === false,
+    "11th call for ANY user is blocked by shared global provider limiter"
+  );
+
+  // Orchestrator gracefully falls back to offline guidance when global limiter is tripped
+  const globalTripProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-2.5-flash",
+    maxRetries: 0,
+    client: {
+      models: {
+        generateContent: async () => ({
+          candidates: [{ content: { parts: [{ text: "Mock" }] }, finishReason: "STOP" }],
+        }),
+      },
+    },
+  });
+  const globalTripOrchestrator = new AssistantOrchestrator(globalTripProvider);
+  const globalTripResp = await globalTripOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "What are the calories in banana?",
+  });
+  assert(globalTripResp.offlineGuidance === true, "Tripped global rate limit safely yields offline guidance");
+  assert(globalTripResp.trustLabel === null, "Tripped global rate limit trustLabel is null");
+  assert(globalTripResp.tags.includes("Offline guidance"), "Tags include 'Offline guidance'");
+
+  globalProviderRateLimiter.reset();
+
+  // Test: Model Output trustLabel is rejected/ignored and NEVER derived from model JSON
+  console.log("\n--- SECTION 12c: Model Output trustLabel Rejection & Override ---");
+  let doctorApprovedSynthesisTurn = 0;
+  const doctorApproveMockClient = {
+    models: {
+      generateContent: async () => {
+        doctorApprovedSynthesisTurn++;
+        if (doctorApprovedSynthesisTurn === 1) {
+          return {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "call_nut",
+                        name: "get_food_nutrition",
+                        args: { food_id: "food-018", grams: 100 },
+                      },
+                    },
+                  ],
+                },
+                finishReason: "STOP",
+              },
+            ],
+          };
+        }
+        return {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      replyText: "A 100g serving of fresh banana provides 105.2 kcal.",
+                      referencedFoodIds: ["food-018"],
+                      suggestedFollowUps: [],
+                      trustLabel: "Doctor approved", // MODEL ATTEMPTS TO FORGE DOCTOR APPROVAL
+                    }),
+                  },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+        };
+      },
+    },
+  };
+
+  const doctorForgedProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-2.5-flash",
+    client: doctorApproveMockClient,
+  });
+
+  const doctorForgedOrchestrator = new AssistantOrchestrator(doctorForgedProvider, {
+    maxToolIterations: 1,
+    maxProviderCalls: 3,
+  });
+
+  const forgedResp = await doctorForgedOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "What are the calories in banana?",
+  });
+
+  assert(
+    forgedResp.trustLabel !== "Doctor approved",
+    "Model output JSON claiming 'Doctor approved' is NEVER accepted as Doctor approved"
+  );
+  assert(
+    forgedResp.trustLabel === "AI-generated" || forgedResp.trustLabel === null,
+    "Trust label is deterministically governed by server rules only"
+  );
+
+  // Test: Server overrides model claim to 'Needs review' when clinical risk rules fire
+  db.prepare(`UPDATE users SET conditions = '["CKD"]' WHERE id = 'patient-1'`).run();
+  let ckdTurn = 0;
+  const ckdModelClient = {
+    models: {
+      generateContent: async () => {
+        ckdTurn++;
+        if (ckdTurn === 1) {
+          return {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "call_nut_ckd",
+                        name: "get_food_nutrition",
+                        args: { food_id: "food-018", grams: 100 },
+                      },
+                    },
+                  ],
+                },
+                finishReason: "STOP",
+              },
+            ],
+          };
+        }
+        return {
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      replyText: "A 100g portion of banana provides 105.2 kcal and potassium.",
+                      referencedFoodIds: ["food-018"],
+                      suggestedFollowUps: [],
+                      trustLabel: "AI-generated", // Model self-claims AI-generated despite CKD condition
+                    }),
+                  },
+                ],
+              },
+              finishReason: "STOP",
+            },
+          ],
+        };
+      },
+    },
+  };
+
+  const ckdProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-2.5-flash",
+    client: ckdModelClient,
+  });
+  const ckdOrchestrator = new AssistantOrchestrator(ckdProvider, {
+    maxToolIterations: 1,
+    maxProviderCalls: 3,
+  });
+  const ckdResp = await ckdOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Can I eat banana with CKD?",
+  });
+  assert(
+    ckdResp.trustLabel === "Needs review",
+    "Server overrides model claim to 'Needs review' when patient has high-risk condition (CKD)"
+  );
+  assert(ckdResp.requiresDoctorReview === true, "High-risk condition flags requiresDoctorReview=true");
+  db.prepare(`UPDATE users SET conditions = '[]' WHERE id = 'patient-1'`).run();
 
   // --------------------------------------------------------------------------
   // SECTION 13: Startup Invariant (GEMINI_MODEL & GEMINI_API_KEY)

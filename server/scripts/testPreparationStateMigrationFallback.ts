@@ -7,21 +7,23 @@ import { DatabaseSync } from "node:sqlite";
 console.log("=== PREPARATION_STATE MIGRATION & FALLBACK VERIFICATION ===");
 
 const serverDir = path.resolve(import.meta.dirname, "..");
-const devDbPath = path.resolve(serverDir, "data/nutronics.sqlite");
+const preMigrationDbPath = fs.existsSync(path.resolve(serverDir, "data/backup_stage1a.sqlite"))
+  ? path.resolve(serverDir, "data/backup_stage1a.sqlite")
+  : path.resolve(serverDir, "data/nutronics.sqlite");
 const scratchPath = path.join(os.tmpdir(), `nutronics_prep_migration_${Date.now()}.sqlite`);
 
 try {
-  // 1. Snapshot dev DB via read-only VACUUM INTO
-  console.log(`Snapshotting dev DB to scratch path: ${scratchPath}`);
-  const devDb = new DatabaseSync(devDbPath, { readOnly: true });
+  // 1. Snapshot pre-migration DB via read-only VACUUM INTO
+  console.log(`Snapshotting pre-migration DB to scratch path: ${scratchPath}`);
+  const devDb = new DatabaseSync(preMigrationDbPath, { readOnly: true });
   devDb.exec(`VACUUM INTO '${scratchPath.replace(/'/g, "''")}';`);
   devDb.close();
 
   // 2. Open scratch DB and verify table_info(foods) predates preparationState column
   const scratchDb = new DatabaseSync(scratchPath);
   let cols = (scratchDb.prepare("PRAGMA table_info(foods)").all() as { name: string }[]).map(c => c.name);
-  console.log("Columns on dev DB foods table before migration:", cols);
-  assert(!cols.includes("preparationState"), "Dev DB foods table must predate preparationState column");
+  console.log("Columns on pre-migration DB foods table before migration:", cols);
+  assert(!cols.includes("preparationState"), "Pre-migration DB foods table must predate preparationState column");
 
   // 3. Test foodRepository against scratch DB BEFORE migration (column missing)
   process.env.DATABASE_PATH = scratchPath;

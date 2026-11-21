@@ -27,6 +27,7 @@ import {
 } from "./types.js";
 import { answerFor } from "../aiEngine.js";
 import { buildSystemPrompt, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
+import { MAX_HTTP_ATTEMPTS_PER_MESSAGE } from "../llm/rateLimiter.js";
 
 export const MAX_PROVIDER_CALLS_PER_MESSAGE = 3;
 
@@ -221,6 +222,7 @@ export class AssistantOrchestrator {
       { role: "user", content: redactedUserMsg.redactedText },
     ];
 
+    const attemptBudget = { totalAttempts: 0, maxAttempts: MAX_HTTP_ATTEMPTS_PER_MESSAGE };
     let providerCallCount = 0;
     const maxCalls = this.maxProviderCalls;
     const callProvider = async (msgs: LLMMessage[], opts?: LLMRequestOptions) => {
@@ -230,7 +232,7 @@ export class AssistantOrchestrator {
         );
       }
       providerCallCount++;
-      return await provider.generateResponse(msgs, opts);
+      return await provider.generateResponse(msgs, { ...opts, attemptBudget });
     };
 
     try {
