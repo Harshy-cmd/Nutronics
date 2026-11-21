@@ -230,6 +230,7 @@ populateIngredientsIfMissing(db);
 const safetyCols = (db.prepare("PRAGMA table_info(safety_events)").all() as { name: string }[]).map(c => c.name);
 if (safetyCols.includes("trigger_phrase") || safetyCols.includes("trigger_text")) {
   db.exec(`
+    BEGIN TRANSACTION;
     CREATE TABLE IF NOT EXISTS safety_events_v2 (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id TEXT NOT NULL,
@@ -242,6 +243,7 @@ if (safetyCols.includes("trigger_phrase") || safetyCols.includes("trigger_text")
     INSERT INTO safety_events_v2 SELECT id, user_id, event_type, language, COALESCE(rule_id, 'UNKNOWN'), created_at FROM safety_events;
     DROP TABLE safety_events;
     ALTER TABLE safety_events_v2 RENAME TO safety_events;
+    COMMIT;
   `);
 }
 
