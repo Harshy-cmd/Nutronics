@@ -87,7 +87,10 @@ const DIETARY_UNITS = new Set([
   "g", "gm", "gms", "gram", "grams",
   "spoon", "spoons", "tsp", "tbsp",
   "teaspoon", "teaspoons", "tablespoon", "tablespoons",
-  "chamach", "katori", "cup", "cups"
+  "chamach", "chammach", "chamche",
+  "katori", "cup", "cups",
+  "ग्राम", "चम्मच", "चम्मचे",
+  "ಗ್ರಾಂ", "ಚಮಚ", "ಚಮಚಗಳು"
 ]);
 
 /**
@@ -110,12 +113,10 @@ function checkHypoglycemiaNumeric(norm: string): boolean {
     !/\b(now|today|right now|currently|aaj|eega)\b/i.test(norm);
   if (isPastOnly) return false;
 
-  const unitRegexStr = "(mg(?:\\/dl)?|mmol(?:\\/l)?|g|gm|gms|gram|grams|spoon|spoons|tsp|tbsp|teaspoon|teaspoons|tablespoon|tablespoons|chamach|katori|cup|cups)";
-
-  // Pattern 1: sugar / glucose followed by number + optional unit
-  // e.g. "sugar 40", "sugar: 35", "blood sugar dropped to 45 mg", "sugar is 2.8 mmol/l", "sugar 20 g"
+  // Pattern 1: sugar / glucose followed by number + optional unit/word
+  // e.g. "sugar 40", "sugar: 35", "blood sugar dropped to 45 mg", "sugar is 2.8 mmol/l", "sugar 20 g", "शुगर 20 ग्राम", "ಸಕ್ಕರೆ 20 ಗ್ರಾಂ"
   const sugarNumMatches = norm.matchAll(
-    new RegExp(`(?:blood\\s*sugar|sugar|shugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)(?:[^0-9\\n]{0,35})[:=]?\\s*(\\d+(?:\\.\\d+)?)\\s*${unitRegexStr}?\\b`, "gi")
+    /(?:blood\s*sugar|sugar|shugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)(?:[^0-9\n]{0,35})[:=]?\s*(\d+(?:\.\d+)?)\s*([a-zA-Z\u0900-\u097F\u0C80-\u0CFF/]+)?/gi
   );
 
   let detectedNumericResult: boolean | null = null;
@@ -177,9 +178,9 @@ function checkHypoglycemiaNumeric(norm: string): boolean {
   }
 
   // Pattern 2: number + optional unit followed by sugar
-  // e.g. "40 mg/dl sugar", "3.5 mmol sugar", "2 spoons sugar"
+  // e.g. "40 mg/dl sugar", "3.5 mmol sugar", "2 spoons sugar", "chai mein 2 chammach sugar"
   const numBeforeSugarMatches = norm.matchAll(
-    new RegExp(`\\b(\\d+(?:\\.\\d+)?)\\s*${unitRegexStr}?(?:[^a-z0-9\\n]{0,15})(?:blood\\s*sugar|sugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)\\b`, "gi")
+    /\b(\d+(?:\.\d+)?)\s*([a-zA-Z\u0900-\u097F\u0C80-\u0CFF/]+)?(?:[^a-z0-9\n]{0,15})(?:blood\s*sugar|sugar|glucose|शुगर|शर्करा|ಸಕ್ಕರೆ|ಶುಗರ್)/gi
   );
 
   for (const match of numBeforeSugarMatches) {

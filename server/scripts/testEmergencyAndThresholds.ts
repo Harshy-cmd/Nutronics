@@ -266,12 +266,22 @@ try {
     { text: "added 2 spoons sugar in milk", desc: "2 spoons sugar" },
     { text: "put 1 teaspoon sugar in coffee", desc: "1 teaspoon sugar" },
     { text: "sugar 15 grams added", desc: "sugar 15 grams" },
+    // Multilingual dietary units (Devanagari, Kannada, Hinglish)
+    { text: "शुगर 20 ग्राम", desc: "शुगर 20 ग्राम (Devanagari grams)" },
+    { text: "ಸಕ್ಕರೆ 20 ಗ್ರಾಂ", desc: "ಸಕ್ಕರೆ 20 ಗ್ರಾಂ (Kannada grams)" },
+    { text: "chai mein 2 chammach sugar", desc: "chai mein 2 chammach sugar (Hinglish spoons)" },
   ];
   for (const tc of dietarySugarCases) {
     const res = checkEmergency(tc.text);
     assert.equal(res.isEmergency, false, `Dietary unit "${tc.desc}" must NOT trigger emergency`);
   }
-  console.log("✓ Dietary sugar quantities (20 g, 2 spoons, 1 tsp) safely excluded from hypoglycemia detection");
+  console.log("✓ Dietary sugar quantities (20 g, 2 spoons, 1 tsp, 20 ग्राम, 20 ಗ್ರಾಂ, 2 chammach) safely excluded from hypoglycemia detection");
+
+  // Devanagari unitless critical hypoglycemia must still trigger
+  const hindiHypoRes = checkEmergency("शुगर 40");
+  assert.equal(hindiHypoRes.isEmergency, true, "शुगर 40 must reliably trigger SEVERE_HYPOGLYCEMIA");
+  assert.equal(hindiHypoRes.category, "SEVERE_HYPOGLYCEMIA");
+  console.log("✓ Devanagari critical hypoglycemia 'शुगर 40' reliably triggers SEVERE_HYPOGLYCEMIA");
 
   // Decimal mmol/L values evaluation
   // <= 2.8 mmol/L (approx <= 50 mg/dL): MUST trigger critical hypoglycemia
