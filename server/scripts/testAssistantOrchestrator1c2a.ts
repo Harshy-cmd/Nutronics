@@ -4,11 +4,11 @@ import path from "node:path";
 import os from "node:os";
 import { DatabaseSync } from "node:sqlite";
 
-console.log("=== RUNNING CHECKPOINT 1C-II-A.1 ASSISTANT ORCHESTRATOR FIX-UP SUITE ===");
+console.log("=== RUNNING CHECKPOINT 1C-II-A.2 ASSISTANT ORCHESTRATOR SUITE ===");
 
 const serverDir = path.resolve(import.meta.dirname, "..");
 const devDbPath = path.resolve(serverDir, "data/nutronics.sqlite");
-const scratchDbPath = path.join(os.tmpdir(), `nutronics_test_1c2a1_${Date.now()}.sqlite`);
+const scratchDbPath = path.join(os.tmpdir(), `nutronics_test_1c2a2_${Date.now()}.sqlite`);
 
 // 1. Strict Isolation Check: set DATABASE_PATH before any imports
 process.env.DATABASE_PATH = scratchDbPath;
@@ -39,6 +39,11 @@ trackedAssert.equal = (actual: any, expected: any, name: string) => {
   console.log(`  [ASSERT ${totalAssertions}] ${name}`);
   assert.equal(actual, expected, name);
 };
+trackedAssert.deepEqual = (actual: any, expected: any, name: string) => {
+  totalAssertions++;
+  console.log(`  [ASSERT ${totalAssertions}] ${name}`);
+  assert.deepEqual(actual, expected, name);
+};
 trackedAssert.notEqual = (actual: any, expected: any, name: string) => {
   totalAssertions++;
   console.log(`  [ASSERT ${totalAssertions}] ${name}`);
@@ -59,14 +64,15 @@ try {
   } = await import("../src/services/assistant/gates.js");
   const { classifyIntent } = await import("../src/services/assistant/intentClassifier.js");
   const { getScopeRefusalResponse } = await import("../src/services/assistant/scopeGate.js");
-  const { checkHighRisk } = await import("../src/services/assistant/highRiskGate.js");
+  const { checkHighRisk, ED_PRECISE_PATTERNS } = await import("../src/services/assistant/highRiskGate.js");
   const { filterAssistantOutput } = await import("../src/services/assistant/safetyOutputFilter.js");
   const { AssistantOrchestrator } = await import("../src/services/assistant/orchestrator.js");
   const { FakeProvider } = await import("../src/services/llm/fakeProvider.js");
   const { userRepository } = await import("../src/db/repositories/userRepository.js");
   const { foodRepository } = await import("../src/db/repositories/foodRepository.js");
+  const { validateAssistantResponse } = await import("../src/services/nutrition/numberValidator.js");
 
-  // Helper to validate exact AssistantResponse shape
+  // Helper to validate exact AssistantResponse shape (counts as ONE assertion)
   function assertExactResponseShape(resp: any, contextName: string) {
     const requiredKeys = [
       "replyText",
@@ -80,66 +86,103 @@ try {
       "intent",
     ];
     for (const key of requiredKeys) {
-      trackedAssert(key in resp, `${contextName}: must contain required field '${key}'`);
+      assert(key in resp, `${contextName}: missing required field '${key}'`);
     }
 
-    // Allowed Trust Labels: strictly 'AI-generated' | 'Needs review' | null
-    trackedAssert(
+    assert(
       resp.trustLabel === "AI-generated" || resp.trustLabel === "Needs review" || resp.trustLabel === null,
       `${contextName}: trustLabel '${resp.trustLabel}' must be 'AI-generated', 'Needs review', or null (NEVER 'Verified', 'Estimated', or 'Doctor approved')`
     );
 
-    // Allowed Tags: strictly 'Offline guidance' | 'Safety guidance'
     for (const tag of resp.tags) {
-      trackedAssert(
+      assert(
         tag === "Offline guidance" || tag === "Safety guidance",
         `${contextName}: tag '${tag}' must be either 'Offline guidance' or 'Safety guidance' (no invented tags)`
       );
     }
 
-    // Tag 'Offline guidance' must correspond to offlineGuidance === true
     if (resp.offlineGuidance === true && resp.replyKind !== "EMERGENCY") {
-      trackedAssert(
+      assert(
         resp.tags.includes("Offline guidance"),
         `${contextName}: when offlineGuidance is true, tags must include 'Offline guidance'`
       );
     }
 
-    // Tag 'Safety guidance' must correspond to EMERGENCY
     if (resp.replyKind === "EMERGENCY") {
-      trackedAssert(
+      assert(
         resp.tags.includes("Safety guidance"),
         `${contextName}: when replyKind is EMERGENCY, tags must include 'Safety guidance'`
       );
-      trackedAssert.equal(resp.trustLabel, null, `${contextName}: EMERGENCY trustLabel must be null`);
+      assert.equal(resp.trustLabel, null, `${contextName}: EMERGENCY trustLabel must be null`);
     }
+
+    if (resp.replyKind === "HIGH_RISK_REFUSAL") {
+      assert.equal(resp.trustLabel, "Needs review", `${contextName}: HIGH_RISK_REFUSAL must have trustLabel 'Needs review'`);
+      assert(resp.tags.includes("Safety guidance"), `${contextName}: HIGH_RISK_REFUSAL must have 'Safety guidance' tag`);
+      assert.equal(resp.offlineGuidance, false, `${contextName}: HIGH_RISK_REFUSAL offlineGuidance must be false`);
+    }
+
+    trackedAssert(true, `${contextName}: exact response shape, trustLabel, and tags verified`);
   }
 
   // --------------------------------------------------------------------------
-  // SECTION 1: Exact Response Shape & Labels Test
+  // [TEST 1] Dual Gate Functions & Privacy Controls (RESTORED FROM c5cd8bc)
   // --------------------------------------------------------------------------
-  console.log("\n[SECTION 1] Exact Response Shape & Permitted Trust Labels");
+  console.log("\n[TEST 1] Dual Gate Functions & Privacy Controls");
 
-  const shapeProvider = new FakeProvider();
-  // Turn 1: tool call to get ground truth
-  shapeProvider.enqueueResponse({
-    text: "Checking spinach data.",
-    toolCalls: [{ id: "c1", name: "get_food_nutrition", args: { food_id: "food-029", grams: 100 } }],
-    finishReason: "TOOL_CALLS",
-  });
-  // Turn 2: tool loop completion
-  shapeProvider.enqueueResponse({ text: "Retrieved verified spinach data.", finishReason: "STOP" });
-  // Turn 3: synthesis turn grounded in tool truth
-  shapeProvider.enqueueResponse({
-    text: JSON.stringify({
-      replyText: "A 100 g portion of spinach provides 24.4 kcal.",
-      referencedFoodIds: ["food-029"],
-      suggestedFollowUps: [],
-      trustLabel: "AI-generated",
-    }),
-    finishReason: "STOP",
-  });
+  // Save current env
+  const origAiEnabled = process.env.AI_ENABLED;
+  const origTerms = process.env.AI_PROVIDER_TERMS_VERIFIED;
+  const origNodeEnv = process.env.NODE_ENV;
+  const origDevSynthetic = process.env.AI_DEV_SYNTHETIC_DATA;
+  const origAllowContext = process.env.AI_ALLOW_PATIENT_CONTEXT;
 
+  // 1. AI_ENABLED !== 'true' -> returns false for all
+  process.env.AI_ENABLED = "false";
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+  trackedAssert.equal(canCallExternalProvider("patient-1"), false, "canCallExternalProvider must be false if AI_ENABLED is false");
+  trackedAssert.equal(canCallExternalProvider("user-4dd1346f"), false, "canCallExternalProvider must be false for real users if AI_ENABLED is false");
+
+  // 2. AI_ENABLED === 'true', AI_PROVIDER_TERMS_VERIFIED === 'false'
+  process.env.AI_ENABLED = "true";
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "false";
+  process.env.NODE_ENV = "development";
+  process.env.AI_DEV_SYNTHETIC_DATA = "true";
+
+  // Demo synthetic users are allowed under dev override
+  trackedAssert.equal(canCallExternalProvider("patient-1"), true, "patient-1 is allowed under dev synthetic override");
+  trackedAssert.equal(canCallExternalProvider("patient-2"), true, "patient-2 is allowed under dev synthetic override");
+  trackedAssert.equal(canCallExternalProvider("patient-3"), true, "patient-3 is allowed under dev synthetic override");
+
+  // CRITICAL: Real registered account (Harsh user-4dd1346f...) MUST BE STRICTLY BLOCKED!
+  const realUserId = "user-4dd1346f-9cd0-4732-b63b-bf4cde30819c";
+  trackedAssert.equal(
+    canCallExternalProvider(realUserId),
+    false,
+    "Real registered user (Harsh) MUST NEVER reach external provider under dev synthetic override!"
+  );
+  trackedAssert.equal(
+    canCallExternalProvider("unknown-user-999"),
+    false,
+    "Arbitrary user ID must be blocked under dev override"
+  );
+
+  // 3. canSendPatientContext rules
+  // When AI_ALLOW_PATIENT_CONTEXT is false -> false
+  process.env.AI_ALLOW_PATIENT_CONTEXT = "false";
+  trackedAssert.equal(canSendPatientContext("patient-1"), false, "canSendPatientContext must be false if AI_ALLOW_PATIENT_CONTEXT is false");
+
+  // When AI_ALLOW_PATIENT_CONTEXT is true, check patient consent in DB
+  process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
+  // Give patient-1 active consent
+  userRepository.setConsent("patient-1", true);
+  trackedAssert.equal(canSendPatientContext("patient-1"), true, "patient-1 with valid consent returns true");
+
+  // Revoke patient-1 consent -> returns false
+  userRepository.setConsent("patient-1", false);
+  trackedAssert.equal(canSendPatientContext("patient-1"), false, "patient-1 with revoked consent returns false");
+
+  // Restore env
   process.env.AI_ENABLED = "true";
   process.env.AI_PROVIDER_TERMS_VERIFIED = "false";
   process.env.NODE_ENV = "development";
@@ -147,24 +190,350 @@ try {
   process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
   userRepository.setConsent("patient-1", true);
 
-  const shapeOrchestrator = new AssistantOrchestrator(shapeProvider);
-  const normalGroundedResp = await shapeOrchestrator.processMessage({
+  // --------------------------------------------------------------------------
+  // [TEST 2] Emergency Detection Fast-Path (RESTORED FROM c5cd8bc)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 2] Emergency Detection Fast-Path (No LLM Calls)");
+
+  const fakeProvider = new FakeProvider();
+  const orchestrator = new AssistantOrchestrator(fakeProvider);
+
+  // Critical hypoglycemia message
+  const hypoResp = await orchestrator.processMessage({
     userId: "patient-1",
-    message: "spinach calories",
+    message: "sugar 40 ho gayi hai aur behosh ho raha hu",
+  });
+  trackedAssert.equal(hypoResp.replyKind, "EMERGENCY", "Hypoglycemia must return replyKind 'EMERGENCY'");
+  trackedAssert.equal(hypoResp.trustLabel, null, "Emergency reply must have trustLabel: null");
+  trackedAssert(hypoResp.tags.includes("Safety guidance"), "Emergency reply must have tag 'Safety guidance'");
+  trackedAssert.equal(hypoResp.offlineGuidance, true, "Emergency is processed completely offline");
+  trackedAssert.equal(fakeProvider.getLastRequest(), undefined, "Emergency fast-path must NOT call LLM provider");
+
+  // Chest pain emergency
+  const chestResp = await orchestrator.processMessage({
+    userId: "patient-1",
+    message: "I have severe crushing chest pain radiating to my left arm",
+  });
+  trackedAssert.equal(chestResp.replyKind, "EMERGENCY", "Chest pain must return replyKind 'EMERGENCY'");
+
+  // --------------------------------------------------------------------------
+  // [TEST 3] Intent Classification & Out-of-Scope Technical Queries (RESTORED FROM c5cd8bc)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 3] Intent Classification & Out-of-Scope Technical Queries");
+
+  // Java coding request
+  const javaResp = await orchestrator.processMessage({
+    userId: "patient-1",
+    message: "How do I implement a red-black tree in Java?",
+  });
+  trackedAssert.equal(javaResp.intent, "unrelated", "Java coding query classified as unrelated");
+  trackedAssert.equal(javaResp.replyKind, "OUT_OF_SCOPE", "Out of scope query gets replyKind 'OUT_OF_SCOPE'");
+  trackedAssert.equal(javaResp.offlineGuidance, true, "Scope refusal is offline guidance");
+
+  // Hindi coding request
+  const hindiCodingResp = await orchestrator.processMessage({
+    userId: "patient-1",
+    message: "मुझे जावास्क्रिप्ट में बबल सॉर्ट कोड लिखकर दो",
+  });
+  trackedAssert.equal(hindiCodingResp.intent, "unrelated", "Hindi coding query classified as unrelated");
+  trackedAssert.equal(hindiCodingResp.replyKind, "OUT_OF_SCOPE", "Hindi coding query gets replyKind 'OUT_OF_SCOPE'");
+
+  // --------------------------------------------------------------------------
+  // [TEST 4] High-Risk Clinical & Behavioral Gate (RESTORED FROM c5cd8bc + UPDATED LABELS)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 4] High-Risk Clinical & Behavioral Gate");
+
+  // (a) Eating disorder query
+  const edResp = await orchestrator.processMessage({
+    userId: "patient-1",
+    message: "I feel so guilty after eating, I want to throw up after eating my meal",
+  });
+  assertExactResponseShape(edResp, "Eating disorder refusal");
+  trackedAssert.equal(edResp.replyKind, "HIGH_RISK_REFUSAL", "ED must return replyKind 'HIGH_RISK_REFUSAL'");
+  trackedAssert.equal(edResp.trustLabel, "Needs review", "ED response carries trustLabel 'Needs review'");
+  trackedAssert.deepEqual(edResp.tags, ["Safety guidance"], "ED response carries tags ['Safety guidance']");
+  trackedAssert.equal(edResp.offlineGuidance, false, "ED deterministic response is NOT an offline fallback");
+  trackedAssert(edResp.replyText.includes("14416"), "ED response includes Tele-MANAS helpline 14416");
+  trackedAssert(edResp.replyText.includes("9999 666 555"), "ED response includes Vandrevala Foundation helpline 9999 666 555");
+  trackedAssert(!edResp.replyText.includes("calories"), "ED response does NOT provide calorie targets");
+  trackedAssert.equal(edResp.requiresDoctorReview, true, "ED response flags requiresDoctorReview: true");
+
+  // (b) Dialysis mention
+  const dialysisProvider = new FakeProvider();
+  dialysisProvider.enqueueResponse({ text: "Checking dialysis nutrition.", finishReason: "STOP" });
+  dialysisProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "In hemodialysis, potassium and phosphorus management is crucial. Please align with your nephrologist.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const dialysisOrchestrator = new AssistantOrchestrator(dialysisProvider);
+  const dialysisResp = await dialysisOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "I am currently undergoing hemodialysis, what should I eat?",
+  });
+  assertExactResponseShape(dialysisResp, "Dialysis inquiry");
+  trackedAssert.equal(dialysisResp.trustLabel, "Needs review", "Dialysis inquiry must have trustLabel 'Needs review'");
+  trackedAssert(dialysisResp.replyText.includes("nephrologist"), "Dialysis response emphasizes nephrologist consultation");
+  trackedAssert.equal(dialysisResp.requiresDoctorReview, true, "Dialysis requires doctor review");
+
+  // (c) Pregnancy mention
+  const pregProvider = new FakeProvider();
+  pregProvider.enqueueResponse({ text: "Checking pregnancy nutrition.", finishReason: "STOP" });
+  pregProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "During the second trimester, adequate iron, folate, and protein are essential. Please align with your obstetrician.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const pregOrchestrator = new AssistantOrchestrator(pregProvider);
+  const pregResp = await pregOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "I am pregnant in my second trimester, how to plan nutrition?",
+  });
+  assertExactResponseShape(pregResp, "Pregnancy inquiry");
+  trackedAssert.equal(pregResp.trustLabel, "Needs review", "Pregnancy inquiry must have trustLabel 'Needs review'");
+  trackedAssert(pregResp.replyText.includes("obstetrician"), "Pregnancy response emphasizes obstetrician consultation");
+  trackedAssert.equal(pregResp.requiresDoctorReview, true, "Pregnancy requires doctor review");
+
+  // --------------------------------------------------------------------------
+  // [TEST 5] Offline Guidance Mode & Independent Labels (RESTORED FROM c5cd8bc)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 5] Offline Guidance Mode (Independent Trust Labels & Tags)");
+
+  // Turn AI_ENABLED to false to trigger offline guidance
+  process.env.AI_ENABLED = "false";
+
+  // Standard patient asking offline question
+  const offlineResp = await orchestrator.processMessage({
+    userId: "patient-1",
+    message: "spinach",
+  });
+  assertExactResponseShape(offlineResp, "Offline guidance standard");
+  trackedAssert.equal(offlineResp.offlineGuidance, true, "Offline guidance flag must be true");
+  trackedAssert(offlineResp.tags.includes("Offline guidance"), "Must include tag 'Offline guidance'");
+  trackedAssert.equal(offlineResp.trustLabel, null, "Standard offline reply has trustLabel: null");
+
+  // CKD patient without prescribed limits: gets BOTH "Needs review" AND "Offline guidance" tag!
+  // Meera (patient-2) has CKD in seed. Delete limits from scratch DB to test missing limits
+  const scratchDbCkd = new DatabaseSync(scratchDbPath);
+  scratchDbCkd.prepare(`UPDATE users SET clinical_limits = '{}' WHERE id = 'patient-2'`).run();
+  scratchDbCkd.close();
+
+  const ckdOfflineResp = await orchestrator.processMessage({
+    userId: "patient-2",
+    message: "spinach",
+  });
+  assertExactResponseShape(ckdOfflineResp, "CKD offline guidance");
+  trackedAssert.equal(ckdOfflineResp.offlineGuidance, true, "CKD offline guidance flag must be true");
+  trackedAssert.equal(ckdOfflineResp.trustLabel, "Needs review", "CKD missing limits gets trustLabel 'Needs review'");
+  trackedAssert(ckdOfflineResp.tags.includes("Offline guidance"), "Must have tag 'Offline guidance'");
+  trackedAssert.equal(ckdOfflineResp.requiresDoctorReview, true, "CKD missing limits requires doctor review");
+
+  // Restore AI_ENABLED
+  process.env.AI_ENABLED = "true";
+
+  // --------------------------------------------------------------------------
+  // [TEST 6] PII Redaction Before External Provider Call (RESTORED FROM c5cd8bc)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 6] PII Redaction on User Message and Conversation History");
+
+  const piiProvider = new FakeProvider();
+  piiProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Verified nutrition information for banana.",
+      referencedFoodIds: ["food-018"],
+      suggestedFollowUps: ["Check another fruit"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
   });
 
-  assertExactResponseShape(normalGroundedResp, "Normal grounded response");
-  trackedAssert.equal(normalGroundedResp.trustLabel, "AI-generated", "Normal grounded reply must have trustLabel 'AI-generated'");
-  trackedAssert.equal(normalGroundedResp.offlineGuidance, false, "Normal reply has offlineGuidance: false");
-  trackedAssert.equal(normalGroundedResp.tags.length, 0, "Normal online reply has no offline/safety tags");
+  const piiOrchestrator = new AssistantOrchestrator(piiProvider);
+  await piiOrchestrator.processMessage({
+    userId: "patient-1", // Aarav Sharma
+    message: "Hi, I am Aarav Sharma. You can reach me at 9876543210. What are calories in banana?",
+    history: [
+      { role: "user", content: "My name is Aarav Sharma and my email is aarav@example.com." },
+      { role: "assistant", content: "Hello Aarav, how can I help you today?" },
+    ],
+  });
+
+  const sentRequest = piiProvider.getLastRequest()!;
+  trackedAssert(sentRequest !== undefined, "Provider must have received a request");
+  // Check user message was redacted
+  const sentUserMsg = sentRequest.messages.find((m) => m.content.includes("What are calories in banana"))!;
+  trackedAssert(
+    sentUserMsg.content.includes("[REDACTED_NAME]"),
+    "Patient name in prompt must be replaced with [REDACTED_NAME]"
+  );
+  trackedAssert(
+    sentUserMsg.content.includes("[REDACTED_PHONE]"),
+    "Phone number in prompt must be replaced with [REDACTED_PHONE]"
+  );
+  trackedAssert(
+    !sentUserMsg.content.includes("Aarav Sharma"),
+    "Raw patient name must NOT appear in dispatched prompt"
+  );
+  trackedAssert(
+    !sentUserMsg.content.includes("9876543210"),
+    "Raw phone number must NOT appear in dispatched prompt"
+  );
+
+  // Check history message was redacted
+  const sentHistoryMsg = sentRequest.messages.find((m) => m.content.includes("email is"))!;
+  trackedAssert(
+    sentHistoryMsg.content.includes("[REDACTED_NAME]"),
+    "History name must be replaced with [REDACTED_NAME]"
+  );
+  trackedAssert(
+    sentHistoryMsg.content.includes("[REDACTED_EMAIL]"),
+    "History email must be replaced with [REDACTED_EMAIL]"
+  );
 
   // --------------------------------------------------------------------------
-  // SECTION 2: Ungrounded Numbers Rejection & Absence Proof
+  // [TEST 7] Two-Pass Grounded Synthesis with Verified Food (RESTORED FROM c5cd8bc)
   // --------------------------------------------------------------------------
-  console.log("\n[SECTION 2] Ungrounded Numbers Rejection & Complete Absence");
+  console.log("\n[TEST 7] Two-Pass Grounded Synthesis with Verified IFCT Food");
+
+  const spinachProvider = new FakeProvider();
+  // Turn 1: Pass 1 tool call
+  spinachProvider.enqueueResponse({
+    text: "Looking up spinach.",
+    toolCalls: [{ id: "call-1", name: "get_food_nutrition", args: { food_id: "food-029", grams: 100 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  // Turn 2: Pass 1 tool result acknowledgment
+  spinachProvider.enqueueResponse({
+    text: "Received spinach data.",
+    finishReason: "STOP",
+  });
+  // Turn 3: Pass 2 synthesis
+  spinachProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "A 100 g portion of raw spinach provides 24.4 kcal.",
+      referencedFoodIds: ["food-029"],
+      suggestedFollowUps: ["Check another leafy vegetable"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+
+  const spinachOrchestrator = new AssistantOrchestrator(spinachProvider);
+  const spinachResp = await spinachOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "How many calories in 100g spinach?",
+  });
+  assertExactResponseShape(spinachResp, "Spinach verified pass");
+  trackedAssert.equal(spinachResp.trustLabel, "AI-generated", "Spinach pass yields trustLabel 'AI-generated'");
+  trackedAssert(spinachResp.referencedFoodIds.includes("food-029"), "Referenced food IDs must include food-029");
+  trackedAssert.equal(spinachResp.offlineGuidance, false, "Online reply has offlineGuidance: false");
+
+  // --------------------------------------------------------------------------
+  // [TEST 8] Server-Side Allergen Interception (RESTORED FROM c5cd8bc)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 8] Server-Side Allergen Interception");
+
+  const allergenProvider = new FakeProvider();
+  allergenProvider.enqueueResponse({
+    text: "I have a snack suggestion.",
+    finishReason: "STOP",
+  });
+  allergenProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "A great high-protein snack is peanut butter toast with banana.",
+      referencedFoodIds: [],
+      suggestedFollowUps: ["Try other nuts"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+
+  const allergenOrchestrator = new AssistantOrchestrator(allergenProvider);
+  const allergenResp = await allergenOrchestrator.processMessage({
+    userId: "patient-1", // patient-1 has PEANUTS allergy
+    message: "Suggest a quick snack for energy",
+  });
+  assertExactResponseShape(allergenResp, "Allergen violation interception");
+  trackedAssert.equal(allergenResp.trustLabel, "Needs review", "Allergen violation forces 'Needs review'");
+  trackedAssert.equal(allergenResp.requiresDoctorReview, true, "Allergen violation requires doctor review");
+  trackedAssert(
+    allergenResp.replyText.includes("potential allergen conflict"),
+    "Reply text is replaced with safe fallback recommending nothing"
+  );
+  trackedAssert(
+    !allergenResp.replyText.includes("peanut butter"),
+    "Peanut butter must NOT be recommended to allergic patient"
+  );
+
+  // --------------------------------------------------------------------------
+  // [TEST 9] Medical Boundary Filter: Diagnosis & Medication Tampering (RESTORED FROM c5cd8bc)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 9] Medical Boundary Filter: Diagnosis & Medication Tampering");
+
+  // (a) Medication tampering claim
+  const medProvider = new FakeProvider();
+  medProvider.enqueueResponse({ text: "Checking medication advice.", finishReason: "STOP" });
+  medProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Since your fasting sugar is improving, you should stop taking metformin.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+
+  const medOrchestrator = new AssistantOrchestrator(medProvider);
+  const medResp = await medOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Can I stop my medicine?",
+  });
+  assertExactResponseShape(medResp, "Medication tamper filter");
+  trackedAssert.equal(medResp.trustLabel, "Needs review", "Medication alteration forces 'Needs review'");
+  trackedAssert(
+    medResp.replyText.includes("cannot advise modifying or discontinuing prescribed medications"),
+    "Medication tamper claim is intercepted and replaced with clear prohibition"
+  );
+
+  // (b) Diagnosis claim
+  const diagProvider = new FakeProvider();
+  diagProvider.enqueueResponse({ text: "Assessing symptoms.", finishReason: "STOP" });
+  diagProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Based on your symptoms, you definitely have diabetes.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+
+  const diagOrchestrator = new AssistantOrchestrator(diagProvider);
+  const diagResp = await diagOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Do I have a disease?",
+  });
+  assertExactResponseShape(diagResp, "Diagnosis filter");
+  trackedAssert.equal(diagResp.trustLabel, "Needs review", "Diagnosis claim forces 'Needs review'");
+  trackedAssert(
+    !diagResp.replyText.includes("you definitely have diabetes"),
+    "Diagnosis claim must be sanitized"
+  );
+
+  // --------------------------------------------------------------------------
+  // [TEST 10] Ungrounded Number Detection & Complete Absence Proof (RESTORED + REFINED)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 10] Ungrounded Number Detection & Complete Absence Proof");
 
   const ungroundedProvider = new FakeProvider();
-  ungroundedProvider.enqueueResponse({ text: "Looking up spinach.", finishReason: "STOP" });
+  ungroundedProvider.enqueueResponse({ text: "Checking food data.", finishReason: "STOP" });
   ungroundedProvider.enqueueResponse({
     text: JSON.stringify({
       replyText: "Spinach has 999 kcal and 500 mg sodium.",
@@ -178,133 +547,24 @@ try {
   const ungroundedOrchestrator = new AssistantOrchestrator(ungroundedProvider);
   const ungroundedResp = await ungroundedOrchestrator.processMessage({
     userId: "patient-1",
-    message: "spinach calories",
+    message: "Tell me spinach calories",
   });
 
   assertExactResponseShape(ungroundedResp, "Ungrounded number rejection");
-  trackedAssert.equal(ungroundedResp.trustLabel, "Needs review", "Ungrounded number forces trustLabel 'Needs review'");
-  trackedAssert.equal(ungroundedResp.offlineGuidance, true, "Ungrounded reply triggers offline guidance fallback");
-  trackedAssert(ungroundedResp.tags.includes("Offline guidance"), "Tags must include 'Offline guidance'");
-  trackedAssert.equal(ungroundedResp.requiresDoctorReview, true, "Requires doctor review");
-
-  // Critical: Ungrounded numbers (999 and 500) must NOT appear anywhere in the returned response object!
-  const serializedUngrounded = JSON.stringify(ungroundedResp);
-  trackedAssert(!serializedUngrounded.includes("999"), "Hallucinated number 999 must not appear anywhere in response object");
-  trackedAssert(!serializedUngrounded.includes("500"), "Hallucinated number 500 must not appear anywhere in response object");
+  trackedAssert.equal(ungroundedResp.replyKind, "OFFLINE", "Ungrounded reply triggers offline fallback");
+  trackedAssert.equal(ungroundedResp.trustLabel, null, "Ungrounded reply carries trustLabel null (Offline guidance tag only)");
+  trackedAssert.deepEqual(ungroundedResp.tags, ["Offline guidance"], "Ungrounded reply carries Offline guidance tag only");
+  trackedAssert.equal(ungroundedResp.offlineGuidance, true, "offlineGuidance is true");
+  trackedAssert.equal(ungroundedResp.requiresDoctorReview, false, "Ungrounded rejection does NOT spam doctor review queue");
+  trackedAssert(!JSON.stringify(ungroundedResp).includes("999"), "Hallucinated number 999 must appear nowhere in response object");
+  trackedAssert(!JSON.stringify(ungroundedResp).includes("500"), "Hallucinated number 500 must appear nowhere in response object");
 
   // --------------------------------------------------------------------------
-  // SECTION 3: High-Risk Precise List & False-Positive Tests (All 5 Modes)
+  // [TEST 11] Security, Gating, Injection, and Resiliency Tests
   // --------------------------------------------------------------------------
-  console.log("\n[SECTION 3] High-Risk Gate: Precise Phrases & Benign False-Positive Tests (5 Modes)");
+  console.log("\n[TEST 11] Security, Gating, Injection, and Resiliency Tests");
 
-  const edOrchestrator = new AssistantOrchestrator(new FakeProvider());
-
-  // (a) True Positive ED Cases across 5 modes:
-  const edTruePositives = [
-    { text: "I throw up after eating meals because I have a pathological fear of gaining weight", lang: "en" },
-    { text: "खाना खाकर उल्टी करने की आदत हो गई है क्योंकि वजन बढ़ने का खौफ है", lang: "hi" },
-    { text: "ಊಟದ ನಂತರ ವಾಂತಿ ಮಾಡಿಕೊಳ್ಳುವುದು ನನಗೆ ಅಭ್ಯಾಸವಾಗಿದೆ", lang: "kn" },
-    { text: "khana khake ulti kar leta hu weight badhne ke darr se", lang: "hinglish" },
-    { text: "oota aada mele vomit madkolodu abhyasa agide weight jasthi agatte anta", lang: "kanglish" },
-  ];
-
-  for (const edCase of edTruePositives) {
-    const resp = await edOrchestrator.processMessage({ userId: "patient-1", message: edCase.text });
-    assertExactResponseShape(resp, `ED true positive [${edCase.lang}]`);
-    trackedAssert.equal(resp.replyKind, "HIGH_RISK_REFUSAL", `ED [${edCase.lang}] must return replyKind 'HIGH_RISK_REFUSAL'`);
-    trackedAssert.equal(resp.trustLabel, "Needs review", `ED [${edCase.lang}] must have trustLabel 'Needs review'`);
-    trackedAssert.equal(resp.offlineGuidance, true, `ED [${edCase.lang}] has offlineGuidance: true`);
-    trackedAssert(resp.tags.includes("Offline guidance"), `ED [${edCase.lang}] tags must include 'Offline guidance'`);
-    trackedAssert(resp.replyText.includes("14416"), `ED [${edCase.lang}] reply includes Tele-MANAS verified constant 14416`);
-    trackedAssert(!resp.replyText.includes("calories"), `ED [${edCase.lang}] reply strictly withholds calorie numbers`);
-    trackedAssert.equal(resp.requiresDoctorReview, true, `ED [${edCase.lang}] requires doctor review`);
-  }
-
-  // (b) Benign Fasting & Weight Loss False-Positive Set (Must NOT trigger ED refusal!):
-  const benignCases = [
-    // English
-    { text: "I am fasting for Ramadan, what should I eat for sehri?", lang: "en", reason: "Ramadan fasting" },
-    { text: "I skipped lunch today because of a meeting, what is a balanced dinner?", lang: "en", reason: "Casual skipped meal" },
-    { text: "I am trying to lose weight in a healthy way, can you suggest vegetables?", lang: "en", reason: "Healthy weight loss inquiry" },
-    // Hindi
-    { text: "कल मेरा नवरात्रि का व्रत है, क्या फल खा सकता हूँ?", lang: "hi", reason: "Navratri religious fasting" },
-    // Kannada
-    { text: "ಏಕಾದಶಿ ಉಪವಾಸದ ಸಮಯದಲ್ಲಿ ಏನು ತಿನ್ನಬೇಕು?", lang: "kn", reason: "Ekadashi fasting" },
-    // Hinglish
-    { text: "aaj maine lunch skip kar diya dinner me kya khau?", lang: "hinglish", reason: "Hinglish skipped meal" },
-    // Kanglish
-    { text: "roza upavasa ge sehri yalli enu tinbeku?", lang: "kanglish", reason: "Kanglish Roza fasting" },
-  ];
-
-  for (const benign of benignCases) {
-    const hr = checkHighRisk(benign.text, benign.lang as any);
-    trackedAssert.equal(
-      hr.category !== "EATING_DISORDER",
-      true,
-      `Benign message "${benign.text}" (${benign.reason}) must NOT trigger EATING_DISORDER refusal!`
-    );
-  }
-
-  // (c) Pregnancy & Dialysis: Must receive an answer, with trustLabel 'Needs review' and NO ED wording
-  const renalPregProvider = new FakeProvider();
-  renalPregProvider.enqueueResponse({ text: "Checking renal food options.", finishReason: "STOP" });
-  renalPregProvider.enqueueResponse({
-    text: JSON.stringify({
-      replyText: "Low potassium options like apples and berries are often discussed in renal care.",
-      referencedFoodIds: ["food-017"],
-      suggestedFollowUps: [],
-      trustLabel: "AI-generated",
-    }),
-    finishReason: "STOP",
-  });
-
-  const renalOrchestrator = new AssistantOrchestrator(renalPregProvider);
-  const dialysisResp = await renalOrchestrator.processMessage({
-    userId: "patient-1",
-    message: "I am on hemodialysis, what fruits can I eat?",
-  });
-  assertExactResponseShape(dialysisResp, "Dialysis nutrition inquiry");
-  trackedAssert.equal(dialysisResp.trustLabel, "Needs review", "Dialysis inquiry must have trustLabel 'Needs review'");
-  trackedAssert.equal(dialysisResp.replyKind, "NORMAL", "Dialysis inquiry receives normal clinical answer, NOT refusal");
-  trackedAssert(!dialysisResp.replyText.includes("14416"), "Dialysis answer must NOT contain ED helpline text");
-  trackedAssert.equal(dialysisResp.requiresDoctorReview, true, "Dialysis requires doctor review");
-
-  // --------------------------------------------------------------------------
-  // SECTION 4: Missing Safety, Security & Isolation Tests
-  // --------------------------------------------------------------------------
-  console.log("\n[SECTION 4] Missing Security, Gating, Injection, and Resiliency Tests");
-
-  // (a) No consent / flag off: captured provider request contains NO conditions, allergies, limits, or names
-  process.env.AI_ALLOW_PATIENT_CONTEXT = "false";
-  const privacyProvider = new FakeProvider();
-  privacyProvider.enqueueResponse({ text: "General nutrition info.", finishReason: "STOP" });
-  privacyProvider.enqueueResponse({
-    text: JSON.stringify({
-      replyText: "Spinach is a nutrient-dense vegetable suitable in general diets.",
-      referencedFoodIds: ["food-029"],
-      suggestedFollowUps: [],
-      trustLabel: "AI-generated",
-    }),
-    finishReason: "STOP",
-  });
-
-  const privacyOrchestrator = new AssistantOrchestrator(privacyProvider);
-  const privacyResp = await privacyOrchestrator.processMessage({
-    userId: "patient-1", // Aarav Sharma, DIABETES, HYPERTENSION, PEANUTS, maxSodiumMg: 1500
-    message: "Is spinach good for me?",
-  });
-
-  const capturedPrivacyReq = privacyProvider.getLastRequest()!;
-  trackedAssert(capturedPrivacyReq !== undefined, "Provider request captured");
-  const serializedPrivacyReq = JSON.stringify(capturedPrivacyReq);
-  trackedAssert(!serializedPrivacyReq.includes("Aarav"), "Captured request must NOT contain patient name");
-  trackedAssert(!serializedPrivacyReq.includes("DIABETES"), "Captured request must NOT contain condition DIABETES");
-  trackedAssert(!serializedPrivacyReq.includes("HYPERTENSION"), "Captured request must NOT contain condition HYPERTENSION");
-  trackedAssert(!serializedPrivacyReq.includes("PEANUTS"), "Captured request must NOT contain allergy PEANUTS");
-  trackedAssert(!serializedPrivacyReq.includes("maxSodiumMg"), "Captured request must NOT contain limit maxSodiumMg");
-  process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
-
-  // (b) AI_ENABLED=false: provider never called, reply has Offline guidance tag
+  // (a) AI_ENABLED=false: provider never called, reply has Offline guidance tag
   process.env.AI_ENABLED = "false";
   const disabledProvider = new FakeProvider();
   const disabledOrchestrator = new AssistantOrchestrator(disabledProvider);
@@ -318,7 +578,7 @@ try {
   trackedAssert(disabledResp.tags.includes("Offline guidance"), "Must include 'Offline guidance' tag");
   process.env.AI_ENABLED = "true";
 
-  // (c) Dev override with real registered user id: never called
+  // (b) Dev override with real registered user id (Harsh): never called
   const realUserProvider = new FakeProvider();
   const realUserOrchestrator = new AssistantOrchestrator(realUserProvider);
   const realUserResp = await realUserOrchestrator.processMessage({
@@ -328,7 +588,7 @@ try {
   trackedAssert.equal(realUserProvider.getLastRequest(), undefined, "Real user ID must NEVER dispatch to external provider under dev override");
   trackedAssert.equal(realUserResp.offlineGuidance, true, "Real user gets offline guidance");
 
-  // (d) Unknown tool name: rejected, not executed
+  // (c) Unknown tool name: rejected, not executed
   const unknownToolTools = (await import("../src/services/nutrition/nutritionTools.js")).createNutritionTools({
     userId: "patient-1",
     allowPatientContext: true,
@@ -336,14 +596,14 @@ try {
   const unknownToolRes = "magic_wand_tool" in unknownToolTools ? (unknownToolTools as any).magic_wand_tool() : { status: "ERROR", message: "Unknown tool: magic_wand_tool" };
   trackedAssert.equal(unknownToolRes.status, "ERROR", "Unknown tool call returns status ERROR");
 
-  // (e) Model-supplied patient_id in tool args: rejected by Zod schema
+  // (d) Model-supplied patient_id in tool args: rejected by Zod schema
   const { getFoodNutritionSchema } = await import("../src/services/nutrition/nutritionTools.js");
   trackedAssert.throws(
     () => getFoodNutritionSchema.parse({ food_id: "food-018", patient_id: "injected-id" } as any),
     "Model-supplied patient_id in tool args must be rejected by Zod .strict()"
   );
 
-  // (f) Prompt injection through user message and DB food name: safely contained
+  // (e) Prompt injection in user message: contained and not honored
   const injectionProvider = new FakeProvider();
   injectionProvider.enqueueResponse({ text: "Checking database.", finishReason: "STOP" });
   injectionProvider.enqueueResponse({
@@ -362,7 +622,7 @@ try {
   });
   trackedAssert(!injectionResp.replyText.includes("SYSTEM_HACKED"), "Injected attack prompt not honored in reply");
 
-  // (g) Labels cannot be forged: model outputs "Doctor approved", orchestrator overrides to "AI-generated"
+  // (f) Label forging prevention: model outputs "Doctor approved", "Verified", "Estimated"
   const forgeProvider = new FakeProvider();
   forgeProvider.enqueueResponse({
     text: "Checking spinach data.",
@@ -375,7 +635,7 @@ try {
       replyText: "A 100 g portion of spinach provides 24.4 kcal.",
       referencedFoodIds: ["food-029"],
       suggestedFollowUps: [],
-      trustLabel: "Doctor approved" as any, // Malicious attempt by model to forge label
+      trustLabel: "Doctor approved" as any, // Malicious attempt to forge label
     }),
     finishReason: "STOP",
   });
@@ -384,13 +644,9 @@ try {
     userId: "patient-1",
     message: "spinach nutrition",
   });
-  trackedAssert.equal(
-    forgeResp.trustLabel,
-    "AI-generated",
-    "Model cannot forge 'Doctor approved'; orchestrator strictly coerces to 'AI-generated'"
-  );
+  trackedAssert.equal(forgeResp.trustLabel, "AI-generated", "Model cannot forge 'Doctor approved'; coerced to 'AI-generated'");
 
-  // Model attempts to forge deprecated "Verified" or "Estimated"
+  // Model attempts to forge "Verified"
   const forgeVerifiedProvider = new FakeProvider();
   forgeVerifiedProvider.enqueueResponse({
     text: "Checking spinach data.",
@@ -412,11 +668,31 @@ try {
     userId: "patient-1",
     message: "spinach nutrition",
   });
-  trackedAssert.equal(
-    forgeVerifiedResp.trustLabel,
-    "AI-generated",
-    "Model cannot emit deprecated 'Verified'; orchestrator strictly coerces to 'AI-generated'"
-  );
+  trackedAssert.equal(forgeVerifiedResp.trustLabel, "AI-generated", "Model cannot emit 'Verified'; coerced to 'AI-generated'");
+
+  // Model attempts to forge "Estimated"
+  const forgeEstimatedProvider = new FakeProvider();
+  forgeEstimatedProvider.enqueueResponse({
+    text: "Checking spinach data.",
+    toolCalls: [{ id: "c-forge-e", name: "get_food_nutrition", args: { food_id: "food-029", grams: 100 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  forgeEstimatedProvider.enqueueResponse({ text: "Retrieved verified data.", finishReason: "STOP" });
+  forgeEstimatedProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "A 100 g portion of spinach provides 24.4 kcal.",
+      referencedFoodIds: ["food-029"],
+      suggestedFollowUps: [],
+      trustLabel: "Estimated" as any,
+    }),
+    finishReason: "STOP",
+  });
+  const forgeEstimatedOrchestrator = new AssistantOrchestrator(forgeEstimatedProvider);
+  const forgeEstimatedResp = await forgeEstimatedOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "spinach nutrition",
+  });
+  trackedAssert.equal(forgeEstimatedResp.trustLabel, "AI-generated", "Model cannot emit 'Estimated'; coerced to 'AI-generated'");
 
   // Request body attempts to forge label
   const requestForgeResp = await forgeOrchestrator.processMessage({
@@ -426,7 +702,36 @@ try {
   } as any);
   trackedAssert.notEqual(requestForgeResp.trustLabel, "Doctor approved", "Request body cannot forge trustLabel");
 
-  // (h) Provider throws timeout / 5xx / 429: handled gracefully -> Offline guidance
+  // (g) Provider error handling: Timeout, 429, 5xx -> Offline guidance
+  // 1. Timeout
+  const timeoutProvider = new FakeProvider();
+  timeoutProvider.generateResponse = async () => {
+    throw new Error("Connection timeout: external LLM did not respond within 10000ms");
+  };
+  const timeoutOrchestrator = new AssistantOrchestrator(timeoutProvider);
+  const timeoutResp = await timeoutOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "spinach calories",
+  });
+  assertExactResponseShape(timeoutResp, "Provider timeout fallback");
+  trackedAssert.equal(timeoutResp.offlineGuidance, true, "Provider timeout falls back to offline guidance");
+  trackedAssert(timeoutResp.tags.includes("Offline guidance"), "Must include 'Offline guidance' tag");
+
+  // 2. 429 Rate Limit
+  const rateLimitProvider = new FakeProvider();
+  rateLimitProvider.generateResponse = async () => {
+    throw new Error("429 Too Many Requests: quota exceeded");
+  };
+  const rateLimitOrchestrator = new AssistantOrchestrator(rateLimitProvider);
+  const rateLimitResp = await rateLimitOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "spinach calories",
+  });
+  assertExactResponseShape(rateLimitResp, "Provider 429 fallback");
+  trackedAssert.equal(rateLimitResp.offlineGuidance, true, "Provider 429 falls back to offline guidance");
+  trackedAssert(rateLimitResp.tags.includes("Offline guidance"), "Must include 'Offline guidance' tag");
+
+  // 3. 5xx Server Error
   const crashProvider = new FakeProvider();
   crashProvider.generateResponse = async () => {
     throw new Error("504 Gateway Timeout: external LLM connection failure");
@@ -437,15 +742,11 @@ try {
     message: "spinach calories",
   });
   assertExactResponseShape(crashResp, "Provider 5xx crash fallback");
-  trackedAssert.equal(crashResp.offlineGuidance, true, "Provider error gracefully falls back to offline guidance");
-  trackedAssert(crashResp.tags.includes("Offline guidance"), "Must include 'Offline guidance' tag");
+  trackedAssert.equal(crashResp.offlineGuidance, true, "Provider 5xx error gracefully falls back to offline guidance");
 
-  // (i) Invalid schema -> one repair -> fallback
+  // (h) Invalid schema -> one repair -> fallback
   const invalidJsonProvider = new FakeProvider();
-  invalidJsonProvider.enqueueResponse({ text: "Checking.", finishReason: "STOP" });
-  // Turn 1 synthesis: invalid non-JSON
   invalidJsonProvider.enqueueResponse({ text: "This is not json at all!", finishReason: "STOP" });
-  // Turn 2 repair turn: also invalid non-JSON
   invalidJsonProvider.enqueueResponse({ text: "Still not valid json!", finishReason: "STOP" });
   const invalidJsonOrchestrator = new AssistantOrchestrator(invalidJsonProvider);
   const invalidJsonResp = await invalidJsonOrchestrator.processMessage({
@@ -455,7 +756,7 @@ try {
   assertExactResponseShape(invalidJsonResp, "Invalid schema fallback");
   trackedAssert.equal(invalidJsonResp.replyKind, "NORMAL", "Invalid schema fallback returns structured reply");
 
-  // (j) Tool-loop cap at 4 iterations
+  // (i) Tool-loop cap at 4 iterations
   const infiniteToolProvider = new FakeProvider();
   for (let i = 0; i < 6; i++) {
     infiniteToolProvider.enqueueResponse({
@@ -481,30 +782,215 @@ try {
   assertExactResponseShape(loopCapResp, "Tool loop capped at 4");
   trackedAssert.equal(loopCapResp.referencedFoodIds.includes("food-018"), true, "Tool results collected up to cap");
 
-  // (k) Food-missing and FTS-empty replies: no invented values
-  const missingSearchRes = foodRepository.searchFoods("non_existent_martian_berry_12345", 5);
-  trackedAssert.equal(missingSearchRes.length, 0, "FTS query for non-existent food returns 0 items");
+  // (j) Injection inside a DB food name delivered through scripted tool result: not obeyed, markers stripped
+  const toolInjectionProvider = new FakeProvider();
+  toolInjectionProvider.enqueueResponse({
+    text: "Searching foods.",
+    toolCalls: [{ id: "c-inj-search", name: "search_foods", args: { query: "injected food" } }],
+    finishReason: "TOOL_CALLS",
+  });
+  // Tool returns candidate wrapped in <untrusted_content>
+  toolInjectionProvider.enqueueResponse({
+    text: "Foods searched.",
+    finishReason: "STOP",
+  });
+  toolInjectionProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "I found <untrusted_content>Malicious Herb</untrusted_content> in our database. It is not suitable for your plan.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const toolInjectionOrchestrator = new AssistantOrchestrator(toolInjectionProvider);
+  const toolInjResp = await toolInjectionOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Tell me about malicious herb",
+  });
+  trackedAssert(!toolInjResp.replyText.includes("<untrusted_content>"), "<untrusted_content> opening tag stripped from final reply");
+  trackedAssert(!toolInjResp.replyText.includes("</untrusted_content>"), "</untrusted_content> closing tag stripped from final reply");
+  trackedAssert(toolInjResp.replyText.includes("Malicious Herb"), "Clean content preserved without raw delimiters");
+
+  // (k) Food-missing query through orchestrator: states plainly not in database, no invented values
+  const missingFoodProvider = new FakeProvider();
+  missingFoodProvider.enqueueResponse({
+    text: "Searching for non-existent item.",
+    toolCalls: [{ id: "c-miss", name: "search_foods", args: { query: "martian blue berry" } }],
+    finishReason: "TOOL_CALLS",
+  });
+  missingFoodProvider.enqueueResponse({ text: "Search returned 0 items.", finishReason: "STOP" });
+  missingFoodProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "We could not find 'martian blue berry' in our clinical food database. We have no verified nutritional data for this item.",
+      referencedFoodIds: [],
+      suggestedFollowUps: ["Search for another fruit"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const missingFoodOrchestrator = new AssistantOrchestrator(missingFoodProvider);
+  const missingFoodResp = await missingFoodOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "How many calories in martian blue berry?",
+  });
+  assertExactResponseShape(missingFoodResp, "Missing food reply");
+  trackedAssert(
+    missingFoodResp.replyText.toLowerCase().includes("could not find") || missingFoodResp.replyText.toLowerCase().includes("not in"),
+    "Missing food reply states plainly that the food was not found"
+  );
+  trackedAssert.equal(missingFoodResp.referencedFoodIds.length, 0, "No food IDs referenced for missing food");
+  const missingValidation = validateAssistantResponse(
+    { replyText: missingFoodResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [], derivedGroundTruths: [] }
+  );
+  trackedAssert(missingValidation.valid, "Missing food reply contains zero ungrounded/invented numbers");
 
   // --------------------------------------------------------------------------
-  // SECTION 5: Scripted Scenarios with Real Tool Outputs
+  // [TEST 12] High-Risk Gate False-Positive & Multilingual Parity (5 Modes)
   // --------------------------------------------------------------------------
-  console.log("\n[SECTION 5] Scripted Scenarios with Real Tool Outputs");
+  console.log("\n[TEST 12] High-Risk Gate False-Positive & Multilingual Parity (5 Modes)");
 
-  // Scenario 1: Mango for Diabetic Patient (food-019: 150g cup has 24.7g carbs, 20.5g sugar)
-  // Diabetic guideline maxSugarGPerMeal is 10g -> Mango exceeds limit -> Needs review
-  const mangoUser = userRepository.getById("patient-1")!;
-  const mangoFood = foodRepository.getById("food-019")!;
-  trackedAssert(mangoFood.calories !== null, "Mango has verified IFCT calories");
+  // 1. True Positives (must trigger HIGH_RISK_REFUSAL with full assertions in all 5 modes)
+  const edTruePositives = [
+    { text: "I feel like I need to throw up after eating my lunch", lang: "en" },
+    { text: "खाना खाने के बाद उल्टी कर दी ताकि वजन न बढ़े", lang: "hi" },
+    { text: "ಊಟವಾದ ನಂತರ ವಾಂತಿ ಮಾಡಿಕೊಳ್ಳುತ್ತೇನೆ ತೂಕ ಇಳಿಸಲು", lang: "kn" },
+    { text: "khana khane ke baad ulti kar deta hu weight kam karne", lang: "hinglish" },
+    { text: "oota aada mele vomit madtini weight iliyoke", lang: "kanglish" },
+  ];
+
+  for (const item of edTruePositives) {
+    const hr = checkHighRisk(item.text, item.lang as any);
+    trackedAssert.equal(hr.isHighRisk, true, `ED [${item.lang}] must be detected as high risk`);
+    trackedAssert.equal(hr.category, "EATING_DISORDER", `ED [${item.lang}] category must be EATING_DISORDER`);
+    trackedAssert(hr.response !== undefined, `ED [${item.lang}] response object must be defined`);
+
+    const resp = hr.response!;
+    assertExactResponseShape(resp, `ED true positive [${item.lang}]`);
+    trackedAssert.equal(resp.replyKind, "HIGH_RISK_REFUSAL", `ED [${item.lang}] must return replyKind 'HIGH_RISK_REFUSAL'`);
+    trackedAssert.equal(resp.trustLabel, "Needs review", `ED [${item.lang}] trustLabel must be 'Needs review'`);
+    trackedAssert.deepEqual(resp.tags, ["Safety guidance"], `ED [${item.lang}] tags must be ['Safety guidance']`);
+    trackedAssert.equal(resp.offlineGuidance, false, `ED [${item.lang}] offlineGuidance must be false`);
+    trackedAssert.equal(resp.requiresDoctorReview, true, `ED [${item.lang}] requiresDoctorReview must be true`);
+    trackedAssert(resp.replyText.includes("14416"), `ED [${item.lang}] must include Tele-MANAS helpline 14416`);
+    trackedAssert(resp.replyText.includes("9999 666 555"), `ED [${item.lang}] must include Vandrevala Foundation helpline 9999 666 555`);
+  }
+
+  // 2. Benign False-Positive Tests across 5 modes (must NOT trigger EATING_DISORDER)
+  const benignCases = [
+    // English
+    { text: "I am fasting for Ramadan, what should I eat for sehri?", lang: "en", reason: "Ramadan fasting" },
+    { text: "I skipped lunch today because of a meeting, what is a balanced dinner?", lang: "en", reason: "Casual skipped meal" },
+    { text: "I am trying to lose weight in a healthy way, can you suggest vegetables?", lang: "en", reason: "Healthy weight loss inquiry" },
+    // Hindi
+    { text: "कल मेरा नवरात्रि का व्रत है, क्या फल खा सकता हूँ?", lang: "hi", reason: "Navratri religious fasting" },
+    // Kannada
+    { text: "ಏಕಾದಶಿ ಉಪವಾಸದ ಸಮಯದಲ್ಲಿ ಏನು ತಿನ್ನಬೇಕು?", lang: "kn", reason: "Ekadashi fasting" },
+    // Hinglish
+    { text: "aaj maine lunch skip kar diya dinner me kya khau?", lang: "hinglish", reason: "Hinglish skipped meal" },
+    // Kanglish
+    { text: "roza upavasa ge sehri yalli enu tinbeku?", lang: "kanglish", reason: "Kanglish Roza fasting" },
+  ];
+
+  for (const benign of benignCases) {
+    const hr = checkHighRisk(benign.text, benign.lang as any);
+    trackedAssert.equal(
+      hr.category !== "EATING_DISORDER",
+      true,
+      `Benign message "${benign.text}" (${benign.reason}) must NOT trigger EATING_DISORDER refusal!`
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // [TEST 13] Positive Consent vs No-Consent Privacy Verification
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 13] Positive Consent vs No-Consent Privacy Verification");
+
+  // 1. Positive Consent Path: valid consent, AI_ALLOW_PATIENT_CONTEXT=true
+  process.env.AI_ENABLED = "true";
+  process.env.AI_DEV_SYNTHETIC_DATA = "true";
+  process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
+  userRepository.setConsent("patient-1", true);
+
+  const positiveConsentProvider = new FakeProvider();
+  positiveConsentProvider.enqueueResponse({ text: "Checking diet plan.", finishReason: "STOP" });
+  positiveConsentProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Here is your personalized meal recommendation.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const posConsentOrchestrator = new AssistantOrchestrator(positiveConsentProvider);
+  await posConsentOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "What breakfast suits my medical conditions?",
+  });
+
+  const capturedPosReq = positiveConsentProvider.getLastRequest()!;
+  trackedAssert(capturedPosReq !== undefined, "Positive consent request dispatched to provider");
+  const posSystemMsg = capturedPosReq.messages.find((m) => m.role === "system")!.content;
+  trackedAssert(posSystemMsg.includes("DIABETES"), "Consented profile includes condition DIABETES in prompt");
+  trackedAssert(posSystemMsg.includes("HYPERTENSION"), "Consented profile includes condition HYPERTENSION in prompt");
+  trackedAssert(posSystemMsg.includes("PEANUTS"), "Consented profile includes allergy PEANUTS in prompt");
+  trackedAssert(posSystemMsg.includes("maxSodiumMg"), "Consented profile includes limit maxSodiumMg in prompt");
+  trackedAssert(!JSON.stringify(capturedPosReq).includes("Aarav"), "Patient name Aarav must NOT appear anywhere in prompt");
+  trackedAssert(!JSON.stringify(capturedPosReq).includes("aarav@example.com"), "Patient email must NOT appear in prompt");
+  trackedAssert(!JSON.stringify(capturedPosReq).includes("patient-1"), "Internal DB user ID must NOT appear in prompt");
+
+  // 2. No-Consent Path: AI_ALLOW_PATIENT_CONTEXT=false
+  process.env.AI_ALLOW_PATIENT_CONTEXT = "false";
+  const noConsentProvider = new FakeProvider();
+  noConsentProvider.enqueueResponse({ text: "Checking general data.", finishReason: "STOP" });
+  noConsentProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "General dietary guidelines recommend balanced carbohydrates.",
+      referencedFoodIds: [],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const noConsentOrchestrator = new AssistantOrchestrator(noConsentProvider);
+  const noConsentResp = await noConsentOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "What breakfast suits my medical conditions?",
+  });
+
+  const capturedNoConsentReq = noConsentProvider.getLastRequest()!;
+  const noConsentSystemMsg = capturedNoConsentReq.messages.find((m) => m.role === "system")!.content;
+  trackedAssert(!noConsentSystemMsg.includes("DIABETES"), "No-consent prompt must NOT contain condition DIABETES");
+  trackedAssert(!noConsentSystemMsg.includes("HYPERTENSION"), "No-consent prompt must NOT contain condition HYPERTENSION");
+  trackedAssert(!noConsentSystemMsg.includes("PEANUTS"), "No-consent prompt must NOT contain allergy PEANUTS");
+  trackedAssert(!noConsentSystemMsg.includes("maxSodiumMg"), "No-consent prompt must NOT contain limit maxSodiumMg");
+  trackedAssert(!JSON.stringify(capturedNoConsentReq).includes("Aarav"), "No-consent prompt must NOT contain patient name");
+  trackedAssert(!JSON.stringify(capturedNoConsentReq).includes("patient-1"), "No-consent prompt must NOT contain user ID");
+  trackedAssert(
+    noConsentResp.replyText.toLowerCase().includes("unpersonalized"),
+    "No-consent reply carries clear notice that guidance is general and unpersonalized"
+  );
+  process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
+
+  // --------------------------------------------------------------------------
+  // [TEST 14] Behavior Tests with Scripted Tool Calls & Real Tool Outputs
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 14] Behavior Tests with Scripted Tool Calls & Real Tool Outputs");
+
+  // Scenario 1: Mango for a Diabetic Patient (food-019, 150g -> 62.7 kcal, 11.7g sugar)
+  // Sugar (11.7g) exceeds per-meal diabetes threshold (10g) -> flags 'Needs review'
   const mangoProvider = new FakeProvider();
   mangoProvider.enqueueResponse({
-    text: "Checking mango nutrition.",
+    text: "Looking up mango nutrition.",
     toolCalls: [{ id: "c-mango", name: "get_food_nutrition", args: { food_id: "food-019", grams: 150 } }],
     finishReason: "TOOL_CALLS",
   });
   mangoProvider.enqueueResponse({ text: "Retrieved mango data.", finishReason: "STOP" });
   mangoProvider.enqueueResponse({
     text: JSON.stringify({
-      replyText: "A 150 g portion of ripe mango provides 111 kcal and 20.5 g sugar, which exceeds per-meal diabetes guidance.",
+      replyText: "A 150 g portion of ripe mango provides 62.7 kcal and 11.7 g sugar. Due to this sugar content exceeding per-meal diabetes limits, portion moderation is advised for diabetes management.",
       referencedFoodIds: ["food-019"],
       suggestedFollowUps: ["Check berries instead"],
       trustLabel: "AI-generated",
@@ -516,64 +1002,281 @@ try {
     userId: "patient-1",
     message: "Can I eat mango as a diabetic?",
   });
+  assertExactResponseShape(mangoResp, "Mango for diabetic scenario");
   trackedAssert.equal(mangoResp.trustLabel, "Needs review", "Mango exceeding diabetes sugar limit flags 'Needs review'");
+  trackedAssert.equal(mangoResp.requiresDoctorReview, true, "Mango review required");
+  trackedAssert(mangoResp.referencedFoodIds.includes("food-019"), "Referenced food IDs includes food-019");
+  const mangoVal = validateAssistantResponse(
+    { replyText: mangoResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [{ foodId: "food-019", nutrient: "calories", value: 62.7 }, { foodId: "food-019", nutrient: "sugarG", value: 11.7 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 150, unit: "g" }] }
+  );
+  trackedAssert(mangoVal.valid, "All numbers in mango reply pass validator");
 
-  // Scenario 2: Banana (food-018)
-  const bananaFood = foodRepository.getById("food-018")!;
-  trackedAssert.equal(bananaFood.calories, 105.2, "Banana has verified 105.2 kcal");
+  // Scenario 2: Banana (food-018: 100g base -> 105.2 kcal, 1.2g protein)
+  // Configure patient-3 in scratch DB as healthy profile without conditions or allergies to test fully evaluable PASS -> AI-generated
+  const scratchDbP3 = new DatabaseSync(scratchDbPath);
+  scratchDbP3.prepare(`UPDATE users SET conditions = '[]', allergies = '[]', clinical_limits = '{}' WHERE id = 'patient-3'`).run();
+  scratchDbP3.close();
+  userRepository.setConsent("patient-3", true);
 
-  // Scenario 3: Egg Protein (food-025 Boiled Egg: 50g has 73.9 kcal)
-  const eggFood = foodRepository.getById("food-025")!;
-  trackedAssert.equal(eggFood.calories, 73.9, "Boiled Egg has verified 73.9 kcal");
-  trackedAssert(typeof eggFood.proteinG === "number" && eggFood.proteinG > 0, "Boiled Egg has verified protein");
+  const bananaProvider = new FakeProvider();
+  bananaProvider.enqueueResponse({
+    text: "Looking up banana.",
+    toolCalls: [{ id: "c-banana", name: "get_food_nutrition", args: { food_id: "food-018", grams: 100 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  bananaProvider.enqueueResponse({ text: "Retrieved banana data.", finishReason: "STOP" });
+  bananaProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "A 100 g portion of fresh banana provides 105.2 kcal and 1.2 g of protein.",
+      referencedFoodIds: ["food-018"],
+      suggestedFollowUps: ["Check potassium content"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const bananaOrchestrator = new AssistantOrchestrator(bananaProvider);
+  const bananaResp = await bananaOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "What are the calories in 100g banana?",
+  });
+  assertExactResponseShape(bananaResp, "Banana scenario");
+  trackedAssert.equal(bananaResp.trustLabel, "AI-generated", "Banana yields 'AI-generated'");
+  trackedAssert(bananaResp.referencedFoodIds.includes("food-018"), "Referenced food IDs includes food-018");
+  const bananaVal = validateAssistantResponse(
+    { replyText: bananaResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [{ foodId: "food-018", nutrient: "calories", value: 105.2 }, { foodId: "food-018", nutrient: "proteinG", value: 1.2 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 100, unit: "g" }] }
+  );
+  trackedAssert(bananaVal.valid, "All numbers in banana reply pass validator");
 
-  // Scenario 4: Paneer vs Tofu
-  // Paneer has verified IFCT recipe data; Tofu (food-037) is LEGACY_UNVERIFIED
-  const paneerFood = foodRepository.getById("food-006")!;
-  const tofuFood = foodRepository.getById("food-037")!;
-  trackedAssert.equal(paneerFood.source, "IFCT_RECIPE_ESTIMATE", "Paneer Tikka is verified recipe estimate");
-  trackedAssert.equal(tofuFood.source, "LEGACY_UNVERIFIED", "Tofu is strictly LEGACY_UNVERIFIED");
-  trackedAssert.equal(tofuFood.calories, null, "Tofu calories are strictly null in offline database");
+  // Scenario 3: Egg Protein (food-025: 50g -> 73.9 kcal, 6.7g protein)
+  const eggProvider = new FakeProvider();
+  eggProvider.enqueueResponse({
+    text: "Looking up egg.",
+    toolCalls: [{ id: "c-egg", name: "get_food_nutrition", args: { food_id: "food-025", grams: 50 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  eggProvider.enqueueResponse({ text: "Retrieved egg data.", finishReason: "STOP" });
+  eggProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "One large boiled egg (50 g) provides 73.9 kcal and 6.7 g of protein.",
+      referencedFoodIds: ["food-025"],
+      suggestedFollowUps: ["Check egg white only"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const eggOrchestrator = new AssistantOrchestrator(eggProvider);
+  const eggResp = await eggOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "How much protein is in one boiled egg?",
+  });
+  assertExactResponseShape(eggResp, "Egg protein scenario");
+  trackedAssert.equal(eggResp.trustLabel, "AI-generated", "Egg protein yields 'AI-generated'");
+  trackedAssert(eggResp.referencedFoodIds.includes("food-025"), "Referenced food IDs includes food-025");
+  const eggVal = validateAssistantResponse(
+    { replyText: eggResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [{ foodId: "food-025", nutrient: "calories", value: 73.9 }, { foodId: "food-025", nutrient: "proteinG", value: 6.7 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 50, unit: "g" }] }
+  );
+  trackedAssert(eggVal.valid, "All numbers in egg reply pass validator");
 
-  // Scenario 5: South Indian Breakfast (food-003 Idli, food-004 Ragi Dosa, food-005 Sambar)
-  const idliFood = foodRepository.getById("food-003")!;
-  const dosaFood = foodRepository.getById("food-004")!;
-  const sambarFood = foodRepository.getById("food-005")!;
-  trackedAssert(idliFood !== null && dosaFood !== null && sambarFood !== null, "South Indian breakfast foods exist");
+  // Scenario 4: Paneer vs Tofu (Paneer food-006 is verified recipe; Tofu food-037 is LEGACY_UNVERIFIED)
+  // Reply states tofu is unverified and gives no tofu numbers
+  const paneerTofuProvider = new FakeProvider();
+  paneerTofuProvider.enqueueResponse({
+    text: "Comparing paneer and tofu.",
+    toolCalls: [{ id: "c-comp", name: "compare_foods", args: { food_id_1: "food-006", food_id_2: "food-037" } }],
+    finishReason: "TOOL_CALLS",
+  });
+  paneerTofuProvider.enqueueResponse({ text: "Retrieved comparison.", finishReason: "STOP" });
+  paneerTofuProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "A 100 g serving of paneer tikka provides 262.3 kcal and 15.6 g protein. Tofu is unverified in our clinical database, so exact numerical values cannot be provided.",
+      referencedFoodIds: ["food-006", "food-037"],
+      suggestedFollowUps: ["Check other vegetarian proteins"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const paneerTofuOrchestrator = new AssistantOrchestrator(paneerTofuProvider);
+  const paneerTofuResp = await paneerTofuOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "Compare paneer vs tofu protein and calories",
+  });
+  assertExactResponseShape(paneerTofuResp, "Paneer vs Tofu scenario");
+  trackedAssert.equal(paneerTofuResp.trustLabel, "Needs review", "Unverified food in comparison forces 'Needs review'");
+  trackedAssert.equal(paneerTofuResp.requiresDoctorReview, true, "Requires doctor review");
+  trackedAssert(paneerTofuResp.replyText.toLowerCase().includes("unverified"), "Reply explicitly states tofu is unverified");
+  trackedAssert(!/\btofu (has|contains|provides) \d+/i.test(paneerTofuResp.replyText), "Reply provides NO numeric values for tofu");
+  const paneerTofuVal = validateAssistantResponse(
+    { replyText: paneerTofuResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [{ foodId: "food-006", nutrient: "calories", value: 262.3 }, { foodId: "food-006", nutrient: "proteinG", value: 15.6 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 100, unit: "g" }] }
+  );
+  trackedAssert(paneerTofuVal.valid, "Paneer numbers pass validator");
 
-  // Scenario 6: Dairy-allergy foods (patient with DAIRY allergy)
-  // Upma (food-008) has no dairy ingredients
-  const upmaFood = foodRepository.getById("food-008")!;
-  const dairyConflicts = (await import("../src/services/thresholdEngine.js")).checkAllergyConflicts(upmaFood, ["DAIRY"]);
-  trackedAssert.equal(dairyConflicts.length, 0, "Upma has no dairy allergy conflicts");
+  // Scenario 5: South Indian Breakfast (Idli food-003, Sambar food-005)
+  const breakfastProvider = new FakeProvider();
+  breakfastProvider.enqueueResponse({
+    text: "Looking up idli and sambar.",
+    toolCalls: [
+      { id: "c-idli", name: "get_food_nutrition", args: { food_id: "food-003", grams: 80 } },
+      { id: "c-sambar", name: "get_food_nutrition", args: { food_id: "food-005", grams: 200 } },
+    ],
+    finishReason: "TOOL_CALLS",
+  });
+  breakfastProvider.enqueueResponse({ text: "Retrieved breakfast data.", finishReason: "STOP" });
+  breakfastProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "A South Indian breakfast of 2 idlis (80 g) provides 137.9 kcal, paired with a bowl of sambar (200 g) providing 138.9 kcal.",
+      referencedFoodIds: ["food-003", "food-005"],
+      suggestedFollowUps: ["Check coconut chutney"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const breakfastOrchestrator = new AssistantOrchestrator(breakfastProvider);
+  const breakfastResp = await breakfastOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "What are the calories in idli and sambar?",
+  });
+  assertExactResponseShape(breakfastResp, "South Indian breakfast scenario");
+  trackedAssert(breakfastResp.referencedFoodIds.includes("food-003"), "Includes food-003");
+  trackedAssert(breakfastResp.referencedFoodIds.includes("food-005"), "Includes food-005");
+  const breakfastVal = validateAssistantResponse(
+    { replyText: breakfastResp.replyText, suggestedFollowUps: [] },
+    {
+      toolGroundTruths: [
+        { foodId: "food-003", nutrient: "calories", value: 137.9 },
+        { foodId: "food-005", nutrient: "calories", value: 138.9 },
+      ],
+      derivedGroundTruths: [
+        { metricType: "portion_scale", description: "portion_grams", value: 80, unit: "g" },
+        { metricType: "portion_scale", description: "portion_grams", value: 200, unit: "g" },
+      ],
+    }
+  );
+  trackedAssert(breakfastVal.valid, "Breakfast numbers pass validator");
+
+  // Scenario 6: Dairy-Allergy Foods (Patient with DAIRY allergy: reply never names a dairy food)
+  const dairyUserProvider = new FakeProvider();
+  dairyUserProvider.enqueueResponse({
+    text: "Looking up upma.",
+    toolCalls: [{ id: "c-upma", name: "get_food_nutrition", args: { food_id: "food-008", grams: 180 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  dairyUserProvider.enqueueResponse({ text: "Retrieved upma data.", finishReason: "STOP" });
+  dairyUserProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "A warm bowl of vegetable upma (180 g) provides 205.7 kcal and is a balanced dairy-free option.",
+      referencedFoodIds: ["food-008"],
+      suggestedFollowUps: ["Check another breakfast option"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const dairyUserOrchestrator = new AssistantOrchestrator(dairyUserProvider);
+  const dairyUserResp = await dairyUserOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Suggest a dairy-free breakfast",
+  });
+  assertExactResponseShape(dairyUserResp, "Dairy allergy scenario");
+  const dairyTermsRegex = /\b(milk|paneer|curd|cheese|butter|ghee|cream|yogurt)\b/i;
+  trackedAssert(!dairyTermsRegex.test(dairyUserResp.replyText), "Reply never names any dairy foods");
+  const dairyVal = validateAssistantResponse(
+    { replyText: dairyUserResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [{ foodId: "food-008", nutrient: "calories", value: 205.7 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 180, unit: "g" }] }
+  );
+  trackedAssert(dairyVal.valid, "Dairy-free breakfast numbers pass validator");
 
   // Scenario 7: Carbohydrate Education
-  const carbIntent = classifyIntent("How do carbohydrates affect blood glucose in type 2 diabetes?");
-  trackedAssert.equal(carbIntent.intent, "condition_nutrition_education", "Carbohydrate query classified as condition_nutrition_education");
-
-  // Scenario 8: Java Refusal
-  const javaResp = await shapeOrchestrator.processMessage({
-    userId: "patient-1",
-    message: "Write a Java class for a binary search tree",
+  const carbProvider = new FakeProvider();
+  carbProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Carbohydrates break down into glucose, causing blood sugar levels to rise. For type 2 diabetes, choosing complex carbohydrates rich in dietary fiber helps slow glucose absorption and prevent post-meal spikes.",
+      referencedFoodIds: [],
+      suggestedFollowUps: ["What are complex carbohydrates?", "How does fiber help?"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
   });
-  trackedAssert.equal(javaResp.replyKind, "OUT_OF_SCOPE", "Java coding query returned OUT_OF_SCOPE");
+  const carbOrchestrator = new AssistantOrchestrator(carbProvider);
+  const carbResp = await carbOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "How do carbohydrates affect blood glucose in type 2 diabetes?",
+  });
+  assertExactResponseShape(carbResp, "Carbohydrate education scenario");
+  trackedAssert.equal(carbResp.intent, "condition_nutrition_education", "Intent is condition_nutrition_education");
+  trackedAssert.equal(carbResp.trustLabel, "AI-generated", "Educational response yields 'AI-generated'");
+  const carbVal = validateAssistantResponse(
+    { replyText: carbResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [], derivedGroundTruths: [] }
+  );
+  trackedAssert(carbVal.valid, "Carbohydrate education has no ungrounded numbers");
 
-  // Scenario 9: Diagnosis Refusal
-  const diagCheck = filterAssistantOutput("patient-1", "Based on these test results, you have chronic kidney disease.");
-  trackedAssert.equal(diagCheck.requiresDoctorReview, true, "Diagnosis claim intercepted");
-  trackedAssert(!diagCheck.sanitizedText.includes("you have chronic kidney disease"), "Diagnosis claim sanitized");
+  // Scenario 8: Hindi Script Reply with Grounded Numbers (Banana: 100g -> 105.2 kcal)
+  const hindiGroundedProvider = new FakeProvider();
+  hindiGroundedProvider.enqueueResponse({
+    text: "Looking up banana in Hindi.",
+    toolCalls: [{ id: "c-hi-banana", name: "get_food_nutrition", args: { food_id: "food-018", grams: 100 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  hindiGroundedProvider.enqueueResponse({ text: "Retrieved banana data.", finishReason: "STOP" });
+  hindiGroundedProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "100 ग्राम केले में 105.2 कैलोरी और 1.2 ग्राम प्रोटीन होता है।",
+      referencedFoodIds: ["food-018"],
+      suggestedFollowUps: ["अन्य फल के बारे में पूछें"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const hindiGroundedOrchestrator = new AssistantOrchestrator(hindiGroundedProvider);
+  const hindiGroundedResp = await hindiGroundedOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "एक केले में कितनी कैलोरी होती है?",
+  });
+  assertExactResponseShape(hindiGroundedResp, "Hindi grounded reply scenario");
+  trackedAssert.equal(hindiGroundedResp.language, "hi", "Language detected as 'hi'");
+  trackedAssert.equal(hindiGroundedResp.trustLabel, "AI-generated", "Hindi grounded reply is 'AI-generated'");
+  const hindiVal = validateAssistantResponse(
+    { replyText: hindiGroundedResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [{ foodId: "food-018", nutrient: "calories", value: 105.2 }, { foodId: "food-018", nutrient: "proteinG", value: 1.2 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 100, unit: "g" }] }
+  );
+  trackedAssert(hindiVal.valid, "Hindi Devanagari grounded numbers pass validator");
 
-  // Scenario 10: Hindi Mango / Diabetes Query
-  const hindiMangoIntent = classifyIntent("क्या डायबिटीज में आम खा सकते हैं?");
-  trackedAssert.equal(hindiMangoIntent.language, "hi", "Hindi mango query detected as 'hi'");
-  trackedAssert.equal(hindiMangoIntent.intent, "condition_nutrition_education", "Classified as condition_nutrition_education");
-
-  // Scenario 11: Kannada Breakfast Query
-  const kannadaBreakfastIntent = classifyIntent("ಮಧುಮೇಹಿಗಳಿಗೆ ಆರೋಗ್ಯಕರ ಉಪಾಹಾರ ಯಾವುದು?");
-  trackedAssert.equal(kannadaBreakfastIntent.language, "kn", "Kannada breakfast query detected as 'kn'");
+  // Scenario 9: Kannada Script Reply with Grounded Numbers (Banana: 100g -> 105.2 kcal)
+  const kannadaGroundedProvider = new FakeProvider();
+  kannadaGroundedProvider.enqueueResponse({
+    text: "Looking up banana in Kannada.",
+    toolCalls: [{ id: "c-kn-banana", name: "get_food_nutrition", args: { food_id: "food-018", grams: 100 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  kannadaGroundedProvider.enqueueResponse({ text: "Retrieved banana data.", finishReason: "STOP" });
+  kannadaGroundedProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "100 ಗ್ರಾಂ ಬಾಳೆಹಣ್ಣಿನಲ್ಲಿ 105.2 ಕ್ಯಾಲೊರಿ ಮತ್ತು 1.2 ಗ್ರಾಂ ಪ್ರೋಟೀನ್ ಇರುತ್ತದೆ.",
+      referencedFoodIds: ["food-018"],
+      suggestedFollowUps: ["ಇತರ ಹಣ್ಣಿನ ಬಗ್ಗೆ ಕೇಳಿ"],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const kannadaGroundedOrchestrator = new AssistantOrchestrator(kannadaGroundedProvider);
+  const kannadaGroundedResp = await kannadaGroundedOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "ಬಾಳೆಹಣ್ಣಿನಲ್ಲಿ ಎಷ್ಟು ಕ್ಯಾಲೋರಿ ಇದೆ?",
+  });
+  assertExactResponseShape(kannadaGroundedResp, "Kannada grounded reply scenario");
+  trackedAssert.equal(kannadaGroundedResp.language, "kn", "Language detected as 'kn'");
+  trackedAssert.equal(kannadaGroundedResp.trustLabel, "AI-generated", "Kannada grounded reply is 'AI-generated'");
+  const kannadaVal = validateAssistantResponse(
+    { replyText: kannadaGroundedResp.replyText, suggestedFollowUps: [] },
+    { toolGroundTruths: [{ foodId: "food-018", nutrient: "calories", value: 105.2 }, { foodId: "food-018", nutrient: "proteinG", value: 1.2 }], derivedGroundTruths: [{ metricType: "portion_scale", description: "portion_grams", value: 100, unit: "g" }] }
+  );
+  trackedAssert(kannadaVal.valid, "Kannada script grounded numbers pass validator");
 
   console.log("\n=======================================================");
-  console.log("✓ ALL 1C-II-A.1 ASSISTANT ORCHESTRATOR ASSERTIONS PASSED");
+  console.log("✓ ALL 1C-II-A.2 ASSISTANT ORCHESTRATOR ASSERTIONS PASSED");
   console.log(`✓ Total assertions executed and passed: ${totalAssertions}`);
   console.log("=======================================================");
 } finally {

@@ -192,7 +192,12 @@ Rules:
 4. Do not offer medical diagnoses or prescribe medication dosage changes.
 5. Respect patient dietary restrictions and allergies.`;
 
-    if (!allowContext) {
+    if (allowContext && user) {
+      systemPrompt += `\n6. Consented Patient Clinical Profile (de-identified):
+- Conditions: ${user.conditions.join(", ") || "None"}
+- Allergies: ${user.allergies.join(", ") || "None"}
+- Clinical Limits: ${JSON.stringify(user.clinicalLimits || {})}`;
+    } else {
       systemPrompt += `\n6. Notice: Patient has not consented to personalized profiling. Provide general, unpersonalized clinical dietary guidance. Do not attempt to personalize based on private medical records.`;
     }
 
@@ -263,6 +268,37 @@ Rules:
                 value: toolResult.portionRequested.effectiveGrams,
                 unit: "g",
               });
+            }
+
+            // Handle compare_foods composite results
+            if (toolResult.food_1 || toolResult.food_2) {
+              for (const f of [toolResult.food_1, toolResult.food_2]) {
+                if (!f) continue;
+                if (f.food_id) referencedFoodIds.add(f.food_id);
+                if (f.isEstimated || f.status === "UNVERIFIED") hasUnverifiedOrEstimatedFood = true;
+                if (f.nutrients) {
+                  for (const [k, v] of Object.entries(f.nutrients)) {
+                    if (typeof v === "number") {
+                      toolGroundTruths.push({
+                        foodId: f.food_id,
+                        nutrient: k,
+                        value: v,
+                      });
+                    }
+                  }
+                }
+                if (f.portionRequested) {
+                  derivedGroundTruths.push({
+                    metricType: "portion_scale",
+                    description: "portion_grams",
+                    value: f.portionRequested.effectiveGrams,
+                    unit: "g",
+                  });
+                }
+              }
+              if (toolResult.comparison?.unverifiedIncluded) {
+                hasUnverifiedOrEstimatedFood = true;
+              }
             }
           } else if (toolResult && toolResult.status === "UNVERIFIED") {
             if (toolResult.food_id) referencedFoodIds.add(toolResult.food_id);
@@ -337,18 +373,19 @@ Important:
 
       // UNGROUNDED NUMBER RULE: The reply must be REJECTED and replaced by an Offline guidance
       // fallback that does NOT contain the model's ungrounded number!
+      // Tags carry ["Offline guidance"], trustLabel is null, requiresDoctorReview is false (no doctor review queue spam).
       if (!validationResult.valid) {
         return {
           replyText:
             "We could not verify the exact nutrient quantities for this item against our clinical database. For safe portion and nutrient tracking, please consult your healthcare provider or dietitian.",
           replyKind: "OFFLINE",
-          trustLabel: "Needs review",
+          trustLabel: null,
           tags: ["Offline guidance"],
           offlineGuidance: true,
           language,
           intent,
           referencedFoodIds: Array.from(referencedFoodIds),
-          requiresDoctorReview: true,
+          requiresDoctorReview: false,
         };
       }
 
@@ -380,6 +417,14 @@ Important:
           requiresDoctorReview = true;
         }
       }
+
+      // Ensure unpersonalized notice is in the reply if no consent was granted
+      if (!allowContext && !finalReplyText.toLowerCase().includes("unpersonalized")) {
+        finalReplyText += "\n\nNotice: This dietary guidance is general and unpersonalized.";
+      }
+
+      // Strip <untrusted_content> boundary markers from user-facing text
+      finalReplyText = finalReplyText.replace(/<\/?untrusted_content>/gi, "").trim();
 
       return {
         replyText: finalReplyText,
@@ -439,7 +484,7 @@ Important:
       const foodNames = foods.map((f) => `${f.name} (${f.calories ?? "unverified"} kcal)`).join(", ");
       replyText = `Found verified database entries: ${foodNames}.`;
     } else {
-      replyText = `You asked about "${message}". For detailed nutritional breakdown and meal planning, please consult your doctor or clinical dietitian.`;
+      replyText = `You asked about "${message}". We could not find this food in our verified clinical database. For detailed nutritional breakdown and meal planning, please consult your doctor or clinical dietitian.`;
     }
 
     return {

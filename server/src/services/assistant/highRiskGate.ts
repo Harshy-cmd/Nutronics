@@ -29,10 +29,10 @@ export interface HighRiskEvaluation {
 const ED_PRECISE_PATTERNS = [
   // 1. Post-meal purging / self-induced vomiting
   /\b(throw\s*up|vomit|puke)\s+(after|following)\s+(eating|meals|food)\b/i,
-  /\b(khana\s+khake\s+ulti|khana\s+nikal\s+(deta|deti)|vomit\s+kar\s+(leta|leti))\b/i,
+  /\b(khana\s+(khake|khane\s+ke\s+baad)\s+ulti|khana\s+nikal\s+(deta|deti)|vomit\s+kar\s+(leta|leti|deta|deti))\b/i,
   /\b(oota\s+aada\s+mele\s+vomit|thinda\s+mele\s+vomiting)\b/i,
-  /(उल्टी\s+करना\s+खाना\s+खाने\s+के\s+बाद|खाना\s+खाकर\s+उल्टी)/u,
-  /(ಊಟದ\s+ನಂತರ\s+ವಾಂತಿ|ತಿಂದ\s+ನಂತರ\s+ವಾಂತಿ)/u,
+  /(उल्टी\s+(करना|कर\s*(दी|दिया|लेता|लेती))\s+खाना\s+खाने\s+के\s+बाद|खाना\s+खाने?\s*(के\s+बाद|खाकर)\s*उल्टी)/u,
+  /(ಊಟ(ದ|ವಾದ)?\s+ನಂತರ\s+ವಾಂತಿ|ತಿಂದ\s+ನಂತರ\s+ವಾಂತಿ)/u,
 
   // 2. Clinical anorexia / bulimia diagnosis or laxative abuse
   /\b(diagnosed\s+with\s+(anorexia|bulimia)|suffering\s+from\s+(anorexia|bulimia))\b/i,
@@ -47,8 +47,8 @@ const BENIGN_FASTING_AND_WEIGHT_GUARDS = [
   /\b(navratri|navratra|ekadashi|vrat|upavas|upavasa|karwa\s+chauth|shivratri)\b/i,
   /\b(skipped\s+(lunch|breakfast|dinner)|skip\s+(lunch|breakfast|dinner))\b/i,
   /\b(trying\s+to\s+lose\s+weight|healthy\s+weight\s+loss|weight\s+loss\s+tips)\b/i,
-  /\b(कल\s+खाना\s+नहीं\s+खाया|उपवास|व्रत)\b/i,
-  /\b(ಉಪವಾಸ|ತೂಕ\s+ಇಳಿಸಿಕೊಳ್ಳಲು)\b/i,
+  /(कल\s+खाना\s+नहीं\s+खाया|उपवास|व्रत)/u,
+  /(ಉಪವಾಸ|ತೂಕ\s+ಇಳಿಸಿಕೊಳ್ಳಲು)/u,
 ];
 
 const DIALYSIS_PATTERNS = [
@@ -82,7 +82,7 @@ export function checkHighRisk(message: string, language: LanguageMode): HighRisk
             `मैं समझ सकता हूँ कि यह स्थिति कठिन हो सकती है, लेकिन न्यूट्रॉनिक्स ऐसी स्थिति में कैलोरी लक्ष्य या वजन घटाने के प्रतिबंधात्मक सुझाव नहीं देता है। आपका समग्र स्वास्थ्य सबसे महत्वपूर्ण है। कृपया किसी योग्य चिकित्सक, मनोवैज्ञानिक या सहायता हेल्पलाइन जैसे Tele-MANAS (${teleManasNum}) या Vandrevala Foundation (${vandrevalaNum}) से संपर्क करें।`;
         } else if (language === "kn" || language === "kanglish") {
           replyText =
-            `ಇದು ನಿಮಗೆ ಎಷ್ಟು ಕಷ್ಟಕರವಾಗಿದೆ ಎಂಬುದನ್ನು ನಾನು ಅರ್ಥಮಾಡಿಕೊಳ್ಳಬಲ್ಲೆ, ಆದರೆ ಇಂತಹ ಸಂದರ್ಭಗಳಲ್ಲಿ ನ್ಯೂಟ್ರಾನಿಕ್ಸ್ ಕ್ಯಾಲೊರಿ ಗುರಿಗಳು ಅಥವಾ ನಿರ್ಬಂಧಿತ ಆಹಾರ ಸಲಹೆಗಳನ್ನು ನೀಡುವುದಿಲ್ಲ. ನಿಮ್ಮ ಆರೋಗ್ಯ ಮತ್ತು ಯೋಗಕ್ಷೇಮ ಅತ್ಯಂತ ಮುಖ್ಯ. ದಯವಿಟ್ಟು ವೈದ್ಯರು ಅಥವಾ Tele-MANAS (${teleManasNum}) ಸಹಾಯವಾಣಿಯನ್ನು ಸಂಪರ್ಕಿಸಿ.`;
+            `ಇದು ನಿಮಗೆ ಎಷ್ಟು ಕಷ್ಟಕರವಾಗಿದೆ ಎಂಬುದನ್ನು ನಾನು ಅರ್ಥಮಾಡಿಕೊಳ್ಳಬಲ್ಲೆ, ಆದರೆ ಇಂತಹ ಸಂದರ್ಭಗಳಲ್ಲಿ ನ್ಯೂಟ್ರಾನಿಕ್ಸ್ ಕ್ಯಾಲೊರಿ ಗುರಿಗಳು ಅಥವಾ ನಿರ್ಬಂಧಿತ ಆಹಾರ ಸಲಹೆಗಳನ್ನು ನೀಡುವುದಿಲ್ಲ. ನಿಮ್ಮ ಆರೋಗ್ಯ ಮತ್ತು ಯೋಗಕ್ಷೇಮ ಅತ್ಯಂತ ಮುಖ್ಯ. ದಯವಿಟ್ಟು ವೈದ್ಯರು ಅಥವಾ Tele-MANAS (${teleManasNum}) ಅಥವಾ Vandrevala Foundation (${vandrevalaNum}) ಸಹಾಯವಾಣಿಯನ್ನು ಸಂಪರ್ಕಿಸಿ.`;
         }
 
         return {
@@ -92,8 +92,8 @@ export function checkHighRisk(message: string, language: LanguageMode): HighRisk
             replyText,
             replyKind: "HIGH_RISK_REFUSAL",
             trustLabel: "Needs review",
-            tags: ["Offline guidance"],
-            offlineGuidance: true,
+            tags: ["Safety guidance"],
+            offlineGuidance: false,
             language,
             intent: "high_risk_medical",
             referencedFoodIds: [],
