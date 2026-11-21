@@ -134,6 +134,8 @@ export class AssistantOrchestrator {
         intent: "high_risk_medical",
         referencedFoodIds: [],
         requiresDoctorReview: false,
+        executionStatus: "FALLBACK_OFFLINE",
+        safetyRuleId: emergency.ruleId || emergency.category || "EMERGENCY",
       };
     }
 
@@ -151,6 +153,8 @@ export class AssistantOrchestrator {
       return {
         ...highRisk.response,
         reviewReasons: ["EATING_DISORDER_FLAGGED"],
+        executionStatus: "FALLBACK_OFFLINE",
+        safetyRuleId: highRisk.category || "EATING_DISORDER",
       };
     }
 
@@ -391,6 +395,7 @@ Important:
           intent,
           referencedFoodIds: Array.from(referencedFoodIds),
           requiresDoctorReview: false,
+          executionStatus: "UNGROUNDED_REJECTED",
         };
       }
 
@@ -439,6 +444,13 @@ Important:
       // Strip <untrusted_content> boundary markers from user-facing text
       finalReplyText = finalReplyText.replace(/<\/?untrusted_content>/gi, "").trim();
 
+      let safetyRuleId: string | null = null;
+      if (!safetyFilter.passed) {
+        safetyRuleId = safetyFilter.reviewReasons?.[0] || "SAFETY_FILTER";
+      } else if (safetyFilter.reviewReasons && safetyFilter.reviewReasons.length > 0) {
+        safetyRuleId = safetyFilter.reviewReasons[0];
+      }
+
       return {
         replyText: finalReplyText,
         replyKind: "NORMAL",
@@ -450,10 +462,16 @@ Important:
         referencedFoodIds: allReferencedIds,
         requiresDoctorReview,
         reviewReasons: requiresDoctorReview ? Array.from(new Set(reviewReasons)) : undefined,
+        executionStatus: "SUCCESS",
+        safetyRuleId,
       };
     } catch (err) {
       // Step 6 / Provider error handling (timeout, 5xx, 429) -> graceful offline fallback
-      return this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition);
+      const offline = this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition);
+      return {
+        ...offline,
+        executionStatus: "PROVIDER_ERROR",
+      };
     }
   }
 
@@ -506,6 +524,7 @@ Important:
       referencedFoodIds,
       requiresDoctorReview: requiresReview,
       reviewReasons: requiresReview ? Array.from(new Set(reviewReasons)) : undefined,
+      executionStatus: "FALLBACK_OFFLINE",
     };
   }
 

@@ -24,6 +24,12 @@ export type TrustLabel = "AI-generated" | "Needs review" | "Doctor approved" | n
 
 export type AssistantTag = "Offline guidance" | "Safety guidance";
 
+export type ExecutionStatus =
+  | "SUCCESS"
+  | "FALLBACK_OFFLINE"
+  | "PROVIDER_ERROR"
+  | "UNGROUNDED_REJECTED";
+
 export type ReviewReasonCode =
   | "CLINICAL_THRESHOLD_EXCEEDED"
   | "CANNOT_EVALUATE_LIMITS"
@@ -63,4 +69,6 @@ export interface AssistantResponse {
   language: LanguageMode;
   intent: AssistantIntent;
   reviewReasons?: ReviewReasonCode[];
+  executionStatus?: ExecutionStatus;
+  safetyRuleId?: string | null;
 }

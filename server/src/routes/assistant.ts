@@ -8,10 +8,28 @@ import { DISCLAIMER } from "../services/aiEngine.js";
 import type { LLMProvider } from "../services/llm/types.js";
 import type { AssistantMessage, TrustLabel } from "../services/assistant/types.js";
 
-const askSchema = z.object({
-  message: z.string().trim().min(1).max(2000),
-  conversationId: z.string().optional(),
-}).strict();
+const askSchema = z
+  .object({
+    message: z.string().trim().min(1).max(2000).optional(),
+    question: z.string().trim().min(1).max(2000).optional(),
+    conversationId: z.string().max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    const hasMessage = data.message !== undefined && data.message.length > 0;
+    const hasQuestion = data.question !== undefined && data.question.length > 0;
+    if (hasMessage && hasQuestion) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Provide either 'message' or 'question', not both",
+      });
+    } else if (!hasMessage && !hasQuestion) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Must provide either 'message' or 'question'",
+      });
+    }
+  });
 
 export interface AssistantRouterOptions {
   provider?: LLMProvider;
@@ -60,189 +78,218 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
   }
 
   router.post("/ask", async (req: Request, res: Response) => {
-    // 1. Strict schema validation
-    const parsed = askSchema.safeParse(req.body);
-    if (!parsed.success) {
-      return res.status(400).json({ error: "Invalid request body", details: parsed.error.issues });
-    }
+    try {
+      // 1. Strict schema validation
+      const parsed = askSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: "Invalid request body", details: parsed.error.issues });
+      }
 
-    const { message, conversationId: requestedConvId } = parsed.data;
-    const userId = req.user!.id;
+      const message = (parsed.data.message ?? parsed.data.question)!;
+      const requestedConvId = parsed.data.conversationId;
+      const userId = req.user!.id;
 
-    // 2. Deterministic emergency check runs BEFORE rate limiting
-    const emergency = checkEmergency(message);
-    const isEmergency = emergency.isEmergency;
+      // 2. Deterministic emergency check runs BEFORE rate limiting
+      const emergency = checkEmergency(message);
+      const isEmergency = emergency.isEmergency;
 
-    // 3. Rate limiting (emergency has its own generous ceiling to prevent DB flooding)
-    if (isEmergency) {
-      if (isEmergencyRateLimited(userId)) {
-        return res.status(429).json({
-          error: "Emergency request limit exceeded. If you are experiencing a medical emergency, please contact emergency services immediately.",
+      // 3. Rate limiting (emergency has its own generous ceiling; when exceeded, still returns deterministic guidance with NO DB writes)
+      if (isEmergency) {
+        if (isEmergencyRateLimited(userId)) {
+          // Emergency overflow: Deterministic guidance returned with NO DB writes and NO provider call
+          const replyText = emergency.emergencyGuidance || "Please seek immediate medical emergency care.";
+          return res.json({
+            reply: replyText,
+            answer: replyText,
+            verificationStatus: "PENDING",
+            food: null,
+            conversationId: requestedConvId || null,
+            trustLabel: null,
+            tags: ["Safety guidance"],
+            requiresDoctorReview: false,
+            intent: "high_risk_medical",
+            language: emergency.language,
+            replyKind: "EMERGENCY",
+          });
+        }
+      } else {
+        if (isRateLimited(userId)) {
+          return res.status(429).json({ error: "Rate limit exceeded. Please try again later." });
+        }
+      }
+
+      // 4. Conversation verification / creation
+      let conversationId = requestedConvId;
+      if (conversationId) {
+        const conv = chatRepository.getConversation(conversationId, userId);
+        if (!conv) {
+          return res.status(404).json({ error: "Conversation not found" });
+        }
+      } else {
+        conversationId = chatRepository.createConversation(userId);
+      }
+
+      // 5. Load server-side history from messages for this conversation (last 10 turns / 4000 chars)
+      const existingMessages = chatRepository.getConversationMessages(conversationId, userId);
+      const history: AssistantMessage[] = [];
+      let totalChars = 0;
+      const MAX_TURNS = 10;
+      const MAX_CHARS = 4000;
+      const recent = existingMessages.slice(-MAX_TURNS);
+      for (let i = recent.length - 1; i >= 0; i--) {
+        const m = recent[i];
+        if (totalChars + m.content.length > MAX_CHARS) break;
+        history.unshift({
+          role: m.role,
+          content: m.content,
         });
+        totalChars += m.content.length;
       }
-    } else {
-      if (isRateLimited(userId)) {
-        return res.status(429).json({ error: "Rate limit exceeded. Please try again later." });
-      }
-    }
 
-    // 4. Conversation verification / creation
-    let conversationId = requestedConvId;
-    if (conversationId) {
-      const conv = chatRepository.getConversation(conversationId, userId);
-      if (!conv) {
-        return res.status(404).json({ error: "Conversation not found" });
-      }
-    } else {
-      conversationId = chatRepository.createConversation(userId);
-    }
-
-    // 5. Load server-side history from messages for this conversation (last 10 turns / 4000 chars)
-    const existingMessages = chatRepository.getConversationMessages(conversationId, userId);
-    const history: AssistantMessage[] = [];
-    let totalChars = 0;
-    const MAX_TURNS = 10;
-    const MAX_CHARS = 4000;
-    const recent = existingMessages.slice(-MAX_TURNS);
-    for (let i = recent.length - 1; i >= 0; i--) {
-      const m = recent[i];
-      if (totalChars + m.content.length > MAX_CHARS) break;
-      history.unshift({
-        role: m.role,
-        content: m.content,
-      });
-      totalChars += m.content.length;
-    }
-
-    // 6. Persist user message
-    chatRepository.addMessage({
-      conversationId,
-      userId,
-      role: "user",
-      content: message,
-    });
-
-    // 7. Run orchestrator
-    const startTime = Date.now();
-    const response = await orchestrator.processMessage({
-      userId,
-      message,
-      history,
-      provider: options.provider,
-    });
-    const latencyMs = Date.now() - startTime;
-
-    // Invariant: route never returns or writes 'Doctor approved' and never writes status 'VERIFIED'
-    let safeTrustLabel: TrustLabel = response.trustLabel;
-    if ((safeTrustLabel as string | null) === "Doctor approved") {
-      safeTrustLabel = "Needs review";
-    }
-
-    // 8. Persist assistant message
-    const assistantMsgId = chatRepository.addMessage({
-      conversationId,
-      userId,
-      role: "assistant",
-      content: response.replyText,
-      intent: response.intent,
-      trustLabel: safeTrustLabel,
-      isOfflineGuidance: response.offlineGuidance,
-      replyKind: response.replyKind,
-      escalationStatus: "NONE",
-    });
-
-    // 9. Enqueue doctor review if required (deduplicated by partial unique index)
-    if (response.requiresDoctorReview && response.reviewReasons && response.reviewReasons.length > 0) {
-      const assignedDoctorId = chatRepository.getAssignedDoctorId(userId);
-      for (const reason of response.reviewReasons) {
-        chatRepository.enqueueReview({
-          userId,
-          conversationId,
-          itemType: "MESSAGE",
-          itemId: String(assistantMsgId),
-          reasonCode: reason,
-          flaggedReason: reason,
-          assignedDoctorId,
-        });
-      }
-    }
-
-    // 10. Content-free audit and safety logs
-    chatRepository.logAiUsage({
-      userId,
-      model: options.provider ? "fake-provider" : "offline-engine",
-      intent: response.intent,
-      tokensIn: 0,
-      tokensOut: 0,
-      latencyMs,
-      status: "SUCCESS",
-    });
-
-    if (
-      response.replyKind === "EMERGENCY" ||
-      response.intent === "high_risk_medical" ||
-      response.tags.includes("Safety guidance")
-    ) {
-      chatRepository.recordSafetyEvent(
+      // 6. Persist user message
+      chatRepository.addMessage({
+        conversationId,
         userId,
-        response.replyKind || "EMERGENCY",
-        response.language,
-        response.intent
-      );
-    }
+        role: "user",
+        content: message,
+      });
 
-    return res.json({
-      reply: response.replyText,
-      // Client contract compatibility fields for legacy Assistant.tsx
-      answer: response.replyText,
-      verificationStatus: "PENDING",
-      food: null,
-      conversationId,
-      trustLabel: safeTrustLabel,
-      tags: response.tags,
-      requiresDoctorReview: response.requiresDoctorReview,
-      intent: response.intent,
-      language: response.language,
-      replyKind: response.replyKind,
-    });
+      // 7. Run orchestrator
+      const startTime = Date.now();
+      const response = await orchestrator.processMessage({
+        userId,
+        message,
+        history,
+        provider: options.provider,
+      });
+      const latencyMs = Date.now() - startTime;
+
+      // Invariant: route never returns or writes 'Doctor approved' and never writes status 'VERIFIED'
+      let safeTrustLabel: TrustLabel = response.trustLabel;
+      if ((safeTrustLabel as string | null) === "Doctor approved") {
+        safeTrustLabel = "Needs review";
+      }
+
+      // 8. Persist assistant message
+      const assistantMsgId = chatRepository.addMessage({
+        conversationId,
+        userId,
+        role: "assistant",
+        content: response.replyText,
+        intent: response.intent,
+        trustLabel: safeTrustLabel,
+        isOfflineGuidance: response.offlineGuidance,
+        replyKind: response.replyKind,
+        escalationStatus: "NONE",
+      });
+
+      // 9. Enqueue doctor review if required (deduplicated by partial unique index)
+      if (response.requiresDoctorReview && response.reviewReasons && response.reviewReasons.length > 0) {
+        const assignedDoctorId = chatRepository.getAssignedDoctorId(userId);
+        for (const reason of response.reviewReasons) {
+          chatRepository.enqueueReview({
+            userId,
+            conversationId,
+            itemType: "MESSAGE",
+            itemId: String(assistantMsgId),
+            reasonCode: reason,
+            flaggedReason: reason,
+            assignedDoctorId,
+          });
+        }
+      }
+
+      // 10. Content-free audit and safety logs
+      chatRepository.logAiUsage({
+        userId,
+        model: options.provider ? "fake-provider" : "offline-engine",
+        intent: response.intent,
+        tokensIn: 0,
+        tokensOut: 0,
+        latencyMs,
+        status: response.executionStatus || (options.provider ? "SUCCESS" : "FALLBACK_OFFLINE"),
+      });
+
+      if (
+        response.replyKind === "EMERGENCY" ||
+        response.intent === "high_risk_medical" ||
+        response.tags.includes("Safety guidance")
+      ) {
+        const realRuleId =
+          response.safetyRuleId ||
+          (isEmergency ? (emergency.ruleId || emergency.category) : null) ||
+          response.replyKind ||
+          "EMERGENCY";
+
+        chatRepository.recordSafetyEvent(
+          userId,
+          response.replyKind || "EMERGENCY",
+          response.language,
+          realRuleId
+        );
+      }
+
+      return res.json({
+        reply: response.replyText,
+        // Client contract compatibility fields for legacy Assistant.tsx
+        answer: response.replyText,
+        verificationStatus: "PENDING",
+        food: null,
+        conversationId,
+        trustLabel: safeTrustLabel,
+        tags: response.tags,
+        requiresDoctorReview: response.requiresDoctorReview,
+        intent: response.intent,
+        language: response.language,
+        replyKind: response.replyKind,
+      });
+    } catch (err) {
+      console.error("[ASSISTANT_ROUTE_ERROR] Processing failed (content-free status 500)");
+      return res.status(500).json({ error: "Assistant unavailable" });
+    }
   });
 
   // Minimal legacy history adapter (<40 lines): maps legacy chat and new messages
   // Invariant: NEVER emits status 'VERIFIED'
   router.get("/history", (req: Request, res: Response) => {
-    const userId = req.user!.id;
-    const legacyRows = (db.prepare("SELECT id, question, answer, status FROM chat WHERE user_id = ? ORDER BY id ASC").all(userId) as any[])
-      .map(r => ({
-        id: `legacy-${r.id}`,
-        question: r.question,
-        answer: r.answer,
-        status: r.status === "VERIFIED" ? "PENDING" : r.status,
-      }));
+    try {
+      const userId = req.user!.id;
+      const legacyRows = (db.prepare("SELECT id, question, answer, status FROM chat WHERE user_id = ? ORDER BY id ASC").all(userId) as any[])
+        .map(r => ({
+          id: `legacy-${r.id}`,
+          question: r.question,
+          answer: r.answer,
+          status: r.status === "VERIFIED" ? "PENDING" : r.status,
+        }));
 
-    const messages = db.prepare(`
-      SELECT id, role, content, trust_label, is_offline_guidance 
-      FROM messages WHERE user_id = ? ORDER BY id ASC
-    `).all(userId) as any[];
+      const messages = db.prepare(`
+        SELECT id, role, content, trust_label, is_offline_guidance 
+        FROM messages WHERE user_id = ? ORDER BY id ASC
+      `).all(userId) as any[];
 
-    const paired: any[] = [];
-    for (let i = 0; i < messages.length; i++) {
-      if (messages[i].role === "user" && messages[i + 1]?.role === "assistant") {
-        const u = messages[i];
-        const a = messages[i + 1];
-        paired.push({
-          id: `msg-${a.id}`,
-          question: u.content,
-          answer: a.content,
-          status: a.trust_label === "Needs review" ? "NEEDS_REVIEW" : "PENDING",
-        });
-        i++;
+      const paired: any[] = [];
+      for (let i = 0; i < messages.length; i++) {
+        if (messages[i].role === "user" && messages[i + 1]?.role === "assistant") {
+          const u = messages[i];
+          const a = messages[i + 1];
+          paired.push({
+            id: `msg-${a.id}`,
+            question: u.content,
+            answer: a.content,
+            status: a.trust_label === "Needs review" ? "NEEDS_REVIEW" : "PENDING",
+          });
+          i++;
+        }
       }
-    }
 
-    res.json({
-      messages: [...legacyRows, ...paired],
-      disclaimer: DISCLAIMER,
-    });
+      res.json({
+        messages: [...legacyRows, ...paired],
+        disclaimer: DISCLAIMER,
+      });
+    } catch (err) {
+      console.error("[ASSISTANT_ROUTE_ERROR] History failed (content-free status 500)");
+      return res.status(500).json({ error: "Assistant history unavailable" });
+    }
   });
 
   return router;
