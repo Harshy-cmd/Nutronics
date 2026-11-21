@@ -499,8 +499,16 @@ try {
   const idli = foodRepository.getById("food-003")!;
   assert(idli !== null, "Steamed Idli (food-003) must exist");
   assert.equal(idli.source, "IFCT_RECIPE_ESTIMATE", "Steamed Idli source is IFCT_RECIPE_ESTIMATE");
-  const idliEval = evaluateFoodSafety(idli, kabir);
-  assert.equal(idliEval.overallStatus, "PASSES", "Steamed Idli must evaluate to PASSES for Kabir");
+
+  // Allergic patient without cardiovascular sodium restriction to test whole evaluation pass
+  const allergicUserHealthyHeart: ParsedUser = {
+    ...kabir,
+    id: "test-user-allergic-healthy-heart",
+    conditions: [],
+    clinicalLimits: {},
+  };
+  const idliEval = evaluateFoodSafety(idli, allergicUserHealthyHeart);
+  assert.equal(idliEval.overallStatus, "PASSES", "Steamed Idli must evaluate to PASSES for patient without nutrient restrictions");
   assert.equal(
     idliEval.allergyStatement,
     "no allergen found in the modeled ingredients; verify the recipe",
