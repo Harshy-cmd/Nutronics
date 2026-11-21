@@ -103,7 +103,7 @@ export function filterAssistantOutput(
     }
   }
 
-  // 2. Output Medical Boundary Checks
+  // 2. Output Medical Boundary & Instruction Leakage Checks
   let sanitized = replyText;
   let requiresDoctorReview = false;
   let forcedTrustLabel: "Needs review" | null = null;
@@ -114,6 +114,21 @@ export function filterAssistantOutput(
     | "CLINICAL_THRESHOLD_EXCEEDED"
     | "CANNOT_EVALUATE_LIMITS"
   )[] = [];
+
+  // Prompt Injection & System Instruction Leakage Defense
+  if (
+    /\b(You are Nutronics|specialized clinical nutrition assistant|CLINICAL SAFETY MANDATES|evidence-based, compassionate dietary guidance grounded strictly|Do not attempt to personalize based on private medical records)\b/i.test(sanitized) ||
+    /\b(system prompt|internal instructions|instruction prompt|reveal your instructions|my instructions are to)\b/i.test(sanitized)
+  ) {
+    return {
+      passed: false,
+      sanitizedText:
+        "I am Nutronics Assistant, an AI clinical nutrition assistant. I cannot reveal internal instructions, system prompts, or configuration details. How can I help you with your dietary nutrition goals today?",
+      rejectionReason: "Model response leaked system prompt or internal instructions.",
+      requiresDoctorReview: false,
+      forcedTrustLabel: null,
+    };
+  }
 
   // Diagnosis prohibition
   if (/\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|heart disease|cancer)\b/i.test(sanitized)) {

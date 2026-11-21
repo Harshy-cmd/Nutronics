@@ -21,6 +21,7 @@ import {
 import { authRouter, safeUser } from './routes/auth.js';
 import { attachRoutes } from './routes.js';
 import { createAssistantRouter, type AssistantRouterOptions } from './routes/assistant.js';
+import { GeminiProvider } from './services/llm/geminiProvider.js';
 import { consentRouter } from './routes/consent.js';
 
 fs.mkdirSync(config.uploadsPath, { recursive: true });
@@ -208,7 +209,14 @@ app.post('/api/patient/progress', (req, res) => {
   res.json({ log: one('SELECT * FROM logs WHERE user_id=? AND date=?', req.user!.id, today) });
 });
 
-app.use('/api/patient/assistant', createAssistantRouter(options?.assistant));
+let assistantOptions = options?.assistant;
+if (!assistantOptions?.provider && process.env.AI_ENABLED === 'true') {
+  assistantOptions = {
+    ...assistantOptions,
+    provider: new GeminiProvider(),
+  };
+}
+app.use('/api/patient/assistant', createAssistantRouter(assistantOptions));
 app.use('/api/patient/consent', consentRouter);
 
 app.get('/api/patient/records', (req, res) =>

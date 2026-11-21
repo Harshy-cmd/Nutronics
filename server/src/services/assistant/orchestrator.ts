@@ -26,6 +26,14 @@ import {
   type ReviewReasonCode,
 } from "./types.js";
 import { answerFor } from "../aiEngine.js";
+import { buildSystemPrompt, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
+
+export const MAX_PROVIDER_CALLS_PER_MESSAGE = 3;
+
+export interface AssistantOrchestratorOptions {
+  maxToolIterations?: number;
+  maxProviderCalls?: number;
+}
 
 // Tool Declarations for Pass 1
 export const ASSISTANT_TOOL_DECLARATIONS: LLMToolDeclaration[] = [
@@ -109,9 +117,15 @@ export type SynthesisOutput = z.infer<typeof synthesisSchema>;
 
 export class AssistantOrchestrator {
   private defaultProvider?: LLMProvider;
+  private maxToolIterations: number;
+  private maxProviderCalls: number;
 
-  constructor(provider?: LLMProvider) {
+  constructor(provider?: LLMProvider, options?: AssistantOrchestratorOptions) {
     this.defaultProvider = provider;
+    this.maxToolIterations =
+      options?.maxToolIterations ?? (provider?.providerName === "GeminiProvider" ? 1 : 4);
+    this.maxProviderCalls =
+      options?.maxProviderCalls ?? (provider?.providerName === "GeminiProvider" ? 3 : 10);
   }
 
   /**
@@ -192,23 +206,14 @@ export class AssistantOrchestrator {
     const referencedFoodIds: Set<string> = new Set();
     let hasUnverifiedOrEstimatedFood = false;
 
-    let systemPrompt = `You are Nutronics, a specialized clinical nutrition assistant.
-You provide evidence-based, compassionate dietary guidance grounded strictly in verified clinical food data.
-Rules:
-1. Always use search_foods and get_food_nutrition to look up nutritional facts before stating numbers.
-2. Never fabricate calorie, macro, or micro-nutrient numbers.
-3. If a patient asks about multiple foods, compare them accurately.
-4. Do not offer medical diagnoses or prescribe medication dosage changes.
-5. Respect patient dietary restrictions and allergies.`;
-
-    if (allowContext && user) {
-      systemPrompt += `\n6. Consented Patient Clinical Profile (de-identified):
-- Conditions: ${user.conditions.join(", ") || "None"}
-- Allergies: ${user.allergies.join(", ") || "None"}
-- Clinical Limits: ${JSON.stringify(user.clinicalLimits || {})}`;
-    } else {
-      systemPrompt += `\n6. Notice: Patient has not consented to personalized profiling. Provide general, unpersonalized clinical dietary guidance. Do not attempt to personalize based on private medical records.`;
-    }
+    const systemPrompt = buildSystemPrompt({
+      allowContext,
+      user: allowContext && user ? {
+        conditions: user.conditions,
+        allergies: user.allergies,
+        clinicalLimits: user.clinicalLimits,
+      } : null,
+    });
 
     const messages: LLMMessage[] = [
       { role: "system", content: systemPrompt },
@@ -216,11 +221,23 @@ Rules:
       { role: "user", content: redactedUserMsg.redactedText },
     ];
 
+    let providerCallCount = 0;
+    const maxCalls = this.maxProviderCalls;
+    const callProvider = async (msgs: LLMMessage[], opts?: LLMRequestOptions) => {
+      if (providerCallCount >= maxCalls) {
+        throw new Error(
+          `PROVIDER_CALL_LIMIT_EXCEEDED: Exceeded ceiling of ${maxCalls} provider calls per user message.`
+        );
+      }
+      providerCallCount++;
+      return await provider.generateResponse(msgs, opts);
+    };
+
     try {
       let loopCount = 0;
-      while (loopCount < 4) {
+      while (loopCount < this.maxToolIterations && providerCallCount < this.maxProviderCalls - 1) {
         loopCount++;
-        const stepResponse = await provider.generateResponse(messages, {
+        const stepResponse = await callProvider(messages, {
           tools: ASSISTANT_TOOL_DECLARATIONS,
           temperature: 0.2,
         });
@@ -340,19 +357,19 @@ Important:
 
       messages.push({ role: "user", content: synthesisPrompt });
 
-      let synthesisResp = await provider.generateResponse(messages, {
+      let synthesisResp = await callProvider(messages, {
         temperature: 0.1,
       });
 
       let parsedSynthesis: SynthesisOutput | null = this.parseSynthesisJson(synthesisResp.text);
 
-      // If initial JSON parsing failed, attempt ONE repair retry turn
-      if (!parsedSynthesis) {
+      // If initial JSON parsing failed and call budget remains, attempt ONE repair retry turn
+      if (!parsedSynthesis && providerCallCount < this.maxProviderCalls) {
         messages.push({
           role: "user",
           content: "Your previous response was not valid JSON conforming to the schema. Return strictly JSON only, no markdown backticks.",
         });
-        synthesisResp = await provider.generateResponse(messages, {
+        synthesisResp = await callProvider(messages, {
           temperature: 0.0,
         });
         parsedSynthesis = this.parseSynthesisJson(synthesisResp.text);
