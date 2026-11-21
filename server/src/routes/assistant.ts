@@ -1,0 +1,222 @@
+import { Router, type Request, type Response } from "express";
+import { z } from "zod";
+import { AssistantOrchestrator } from "../services/assistant/orchestrator.js";
+import { checkEmergency } from "../services/emergencyDetector.js";
+import { chatRepository, type ChatMessage } from "../db/repositories/chatRepository.js";
+import { db } from "../db/schema.js";
+import { DISCLAIMER } from "../services/aiEngine.js";
+import type { LLMProvider } from "../services/llm/types.js";
+import type { AssistantMessage, TrustLabel } from "../services/assistant/types.js";
+
+const askSchema = z.object({
+  message: z.string().trim().min(1).max(2000),
+  conversationId: z.string().optional(),
+}).strict();
+
+export interface AssistantRouterOptions {
+  provider?: LLMProvider;
+  rateLimitMax?: number;
+  windowMs?: number;
+}
+
+export function createAssistantRouter(options: AssistantRouterOptions = {}): Router {
+  const router = Router();
+  const orchestrator = new AssistantOrchestrator(options.provider);
+  const rateLimitMax = options.rateLimitMax ?? 10;
+  const windowMs = options.windowMs ?? 60 * 1000;
+
+  // In-memory rate limiting per user ID
+  const rateLimitBuckets = new Map<string, number[]>();
+
+  function isRateLimited(userId: string): boolean {
+    const now = Date.now();
+    const windowStart = now - windowMs;
+    let timestamps = rateLimitBuckets.get(userId) || [];
+    timestamps = timestamps.filter(t => t > windowStart);
+    if (timestamps.length >= rateLimitMax) {
+      rateLimitBuckets.set(userId, timestamps);
+      return true;
+    }
+    timestamps.push(now);
+    rateLimitBuckets.set(userId, timestamps);
+    return false;
+  }
+
+  router.post("/ask", async (req: Request, res: Response) => {
+    // 1. Strict schema validation
+    const parsed = askSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: "Invalid request body", details: parsed.error.issues });
+    }
+
+    const { message, conversationId: requestedConvId } = parsed.data;
+    const userId = req.user!.id;
+
+    // 2. Deterministic emergency check runs BEFORE rate limiting
+    const emergency = checkEmergency(message);
+    const isEmergency = emergency.isEmergency;
+
+    // 3. Rate limiting (skipped for emergencies)
+    if (!isEmergency) {
+      if (isRateLimited(userId)) {
+        return res.status(429).json({ error: "Rate limit exceeded. Please try again later." });
+      }
+    }
+
+    // 4. Conversation verification / creation
+    let conversationId = requestedConvId;
+    if (conversationId) {
+      const conv = chatRepository.getConversation(conversationId, userId);
+      if (!conv) {
+        return res.status(404).json({ error: "Conversation not found" });
+      }
+    } else {
+      conversationId = chatRepository.createConversation(userId);
+    }
+
+    // 5. Load server-side history from messages for this conversation (last 10 turns / 4000 chars)
+    const existingMessages = chatRepository.getConversationMessages(conversationId, userId);
+    const history: AssistantMessage[] = [];
+    let totalChars = 0;
+    const MAX_TURNS = 10;
+    const MAX_CHARS = 4000;
+    const recent = existingMessages.slice(-MAX_TURNS);
+    for (let i = recent.length - 1; i >= 0; i--) {
+      const m = recent[i];
+      if (totalChars + m.content.length > MAX_CHARS) break;
+      history.unshift({
+        role: m.role,
+        content: m.content,
+      });
+      totalChars += m.content.length;
+    }
+
+    // 6. Persist user message
+    chatRepository.addMessage({
+      conversationId,
+      userId,
+      role: "user",
+      content: message,
+    });
+
+    // 7. Run orchestrator
+    const startTime = Date.now();
+    const response = await orchestrator.processMessage({
+      userId,
+      message,
+      history,
+      provider: options.provider,
+    });
+    const latencyMs = Date.now() - startTime;
+
+    // Invariant: route never returns or writes 'Doctor approved' and never writes status 'VERIFIED'
+    let safeTrustLabel: TrustLabel = response.trustLabel;
+    if ((safeTrustLabel as string | null) === "Doctor approved") {
+      safeTrustLabel = "Needs review";
+    }
+
+    // 8. Persist assistant message
+    const assistantMsgId = chatRepository.addMessage({
+      conversationId,
+      userId,
+      role: "assistant",
+      content: response.replyText,
+      intent: response.intent,
+      trustLabel: safeTrustLabel,
+      isOfflineGuidance: response.offlineGuidance,
+      replyKind: response.replyKind,
+      escalationStatus: "NONE",
+    });
+
+    // 9. Enqueue doctor review if required (deduplicated by partial unique index)
+    if (response.requiresDoctorReview && response.reviewReasons && response.reviewReasons.length > 0) {
+      const assignedDoctorId = chatRepository.getAssignedDoctorId(userId);
+      for (const reason of response.reviewReasons) {
+        chatRepository.enqueueReview({
+          userId,
+          conversationId,
+          itemType: "MESSAGE",
+          itemId: String(assistantMsgId),
+          reasonCode: reason,
+          flaggedReason: reason,
+          assignedDoctorId,
+        });
+      }
+    }
+
+    // 10. Content-free audit and safety logs
+    chatRepository.logAiUsage({
+      userId,
+      model: options.provider ? "fake-provider" : "offline-engine",
+      intent: response.intent,
+      tokensIn: 0,
+      tokensOut: 0,
+      latencyMs,
+      status: "SUCCESS",
+    });
+
+    if (
+      response.replyKind === "EMERGENCY" ||
+      response.intent === "high_risk_medical" ||
+      response.tags.includes("Safety guidance")
+    ) {
+      chatRepository.recordSafetyEvent(
+        userId,
+        response.replyKind || "EMERGENCY",
+        response.language,
+        response.intent
+      );
+    }
+
+    return res.json({
+      reply: response.replyText,
+      conversationId,
+      trustLabel: safeTrustLabel,
+      tags: response.tags,
+      requiresDoctorReview: response.requiresDoctorReview,
+      intent: response.intent,
+      language: response.language,
+      replyKind: response.replyKind,
+    });
+  });
+
+  // Minimal legacy history adapter (<40 lines): maps legacy chat and new messages
+  // Invariant: NEVER emits status 'VERIFIED'
+  router.get("/history", (req: Request, res: Response) => {
+    const userId = req.user!.id;
+    const legacyRows = (db.prepare("SELECT id, question, answer, status FROM chat WHERE user_id = ? ORDER BY id ASC").all(userId) as any[])
+      .map(r => ({
+        id: `legacy-${r.id}`,
+        question: r.question,
+        answer: r.answer,
+        status: r.status === "VERIFIED" ? "PENDING" : r.status,
+      }));
+
+    const messages = db.prepare(`
+      SELECT id, role, content, trust_label, is_offline_guidance 
+      FROM messages WHERE user_id = ? ORDER BY id ASC
+    `).all(userId) as any[];
+
+    const paired: any[] = [];
+    for (let i = 0; i < messages.length; i++) {
+      if (messages[i].role === "user" && messages[i + 1]?.role === "assistant") {
+        const u = messages[i];
+        const a = messages[i + 1];
+        paired.push({
+          id: `msg-${a.id}`,
+          question: u.content,
+          answer: a.content,
+          status: a.trust_label === "Needs review" ? "NEEDS_REVIEW" : "PENDING",
+        });
+        i++;
+      }
+    }
+
+    res.json({
+      messages: [...legacyRows, ...paired],
+      disclaimer: DISCLAIMER,
+    });
+  });
+
+  return router;
+}

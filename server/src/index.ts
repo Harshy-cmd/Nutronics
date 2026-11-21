@@ -8,7 +8,7 @@ import { config } from './config.js';
 import { db } from './db/schema.js';
 import { auth, roles } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
-import { answerFor, DISCLAIMER } from './services/aiEngine.js';
+import { DISCLAIMER } from './services/aiEngine.js';
 import { foods, medicines } from './services/dataService.js';
 import { ensurePatientStarterData } from './services/starterDataService.js';
 import {
@@ -20,6 +20,8 @@ import {
 } from './services/externalDataService.js';
 import { authRouter, safeUser } from './routes/auth.js';
 import { attachRoutes } from './routes.js';
+import { createAssistantRouter, type AssistantRouterOptions } from './routes/assistant.js';
+import { consentRouter } from './routes/consent.js';
 
 fs.mkdirSync(config.uploadsPath, { recursive: true });
 
@@ -33,24 +35,25 @@ const upload = multer({
 import { isAllowedOrigin } from './corsConfig.js';
 export { isAllowedOrigin };
 
-const app = express();
-if (config.trustProxy) {
-  app.set('trust proxy', config.trustProxy);
-}
+export function createApp(options?: { assistant?: AssistantRouterOptions }) {
+  const app = express();
+  if (config.trustProxy) {
+    app.set('trust proxy', config.trustProxy);
+  }
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (isAllowedOrigin(origin)) {
-        callback(null, true);
-      } else {
-        callback(null, false);
-      }
-    },
-    credentials: true,
-  })
-);
-app.use(express.json({ limit: '1mb' }));
+  app.use(
+    cors({
+      origin: (origin, callback) => {
+        if (isAllowedOrigin(origin)) {
+          callback(null, true);
+        } else {
+          callback(null, false);
+        }
+      },
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '1mb' }));
 
 const rows = (sql: string, ...args: any[]) => db.prepare(sql).all(...args);
 const one = (sql: string, ...args: any[]) => db.prepare(sql).get(...args) as any;
@@ -205,26 +208,8 @@ app.post('/api/patient/progress', (req, res) => {
   res.json({ log: one('SELECT * FROM logs WHERE user_id=? AND date=?', req.user!.id, today) });
 });
 
-app.get('/api/patient/assistant/history', (req, res) =>
-  res.json({
-    messages: rows('SELECT * FROM chat WHERE user_id=? ORDER BY id', req.user!.id),
-    disclaimer: DISCLAIMER,
-  })
-);
-
-app.post('/api/patient/assistant/ask', (req, res) => {
-  const p = z.object({ question: z.string().min(2) }).safeParse(req.body);
-  if (!p.success) return res.status(400).json({ error: 'Ask a question to get started' });
-  const result = answerFor(req.user!.id, p.data.question);
-  const saved = run(
-    'INSERT INTO chat(user_id,question,answer,status) VALUES(?,?,?,?)',
-    req.user!.id,
-    p.data.question,
-    result.answer,
-    result.verificationStatus
-  );
-  res.json({ ...result, id: saved.lastInsertRowid });
-});
+app.use('/api/patient/assistant', createAssistantRouter(options?.assistant));
+app.use('/api/patient/consent', consentRouter);
 
 app.get('/api/patient/records', (req, res) =>
   res.json({
@@ -435,9 +420,15 @@ app.get('/api/shared/guidelines', (_req, res) =>
 );
 
 app.use(errorHandler);
+  return app;
+}
 
-app.listen(config.port, config.host, () =>
-  console.log(`Nutronics API listening on http://${config.host}:${config.port}`)
-);
+export const app = createApp();
+
+if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+  app.listen(config.port, config.host, () =>
+    console.log(`Nutronics API listening on http://${config.host}:${config.port}`)
+  );
+}
 // TODO(email): integrate transactional email provider
 // TODO(sms): integrate Twilio / native SMS gateway

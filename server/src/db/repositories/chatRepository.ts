@@ -12,6 +12,7 @@ export interface ChatMessage {
   intent: string | null;
   trustLabel: TrustLabel | null;
   isOfflineGuidance: boolean;
+  replyKind?: string | null;
   relatedPlanId: string | null;
   escalationStatus: string;
   createdAt: string;
@@ -52,6 +53,23 @@ export const chatRepository = {
     return this.createConversation(userId);
   },
 
+  getConversation(conversationId: string, userId: string): { id: string; userId: string; title: string; createdAt: string; updatedAt: string } | null {
+    const row = db.prepare("SELECT * FROM conversations WHERE id = ? AND user_id = ?").get(conversationId, userId) as any;
+    if (!row) return null;
+    return {
+      id: row.id,
+      userId: row.user_id,
+      title: row.title,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  },
+
+  conversationExists(conversationId: string): boolean {
+    const row = db.prepare("SELECT 1 FROM conversations WHERE id = ?").get(conversationId);
+    return Boolean(row);
+  },
+
   getConversationMessages(conversationId: string, userId: string): ChatMessage[] {
     const rows = db.prepare(`
       SELECT m.* 
@@ -70,6 +88,7 @@ export const chatRepository = {
       intent: r.intent || null,
       trustLabel: r.trust_label as TrustLabel | null,
       isOfflineGuidance: Boolean(r.is_offline_guidance),
+      replyKind: r.reply_kind || null,
       relatedPlanId: r.related_plan_id || null,
       escalationStatus: r.escalation_status,
       createdAt: r.created_at,
@@ -84,15 +103,16 @@ export const chatRepository = {
     intent?: string | null;
     trustLabel?: TrustLabel | null;
     isOfflineGuidance?: boolean;
+    replyKind?: string | null;
     relatedPlanId?: string | null;
     escalationStatus?: string;
   }): number {
     const info = db.prepare(`
       INSERT INTO messages(
         conversation_id, user_id, role, content, 
-        intent, trust_label, is_offline_guidance, 
+        intent, trust_label, is_offline_guidance, reply_kind,
         related_plan_id, escalation_status
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       params.conversationId,
       params.userId,
@@ -101,6 +121,7 @@ export const chatRepository = {
       params.intent ?? null,
       params.trustLabel ?? null,
       params.isOfflineGuidance ? 1 : 0,
+      params.replyKind ?? null,
       params.relatedPlanId ?? null,
       params.escalationStatus ?? "NONE"
     );
@@ -110,6 +131,42 @@ export const chatRepository = {
     `).run(params.conversationId);
 
     return Number(info.lastInsertRowid);
+  },
+
+  getAssignedDoctorId(patientId: string): string | null {
+    const rows = db.prepare(`
+      SELECT doctor_id FROM doctor_patient_assignments WHERE patient_id = ?
+    `).all(patientId) as { doctor_id: string }[];
+    if (rows.length === 1) {
+      return rows[0].doctor_id;
+    }
+    return null;
+  },
+
+  enqueueReview(params: {
+    userId: string;
+    conversationId?: string | null;
+    itemType: "CHAT" | "DIET_PLAN" | "MESSAGE";
+    itemId: string;
+    reasonCode: string;
+    flaggedReason?: string | null;
+    assignedDoctorId?: string | null;
+  }): boolean {
+    const res = db.prepare(`
+      INSERT OR IGNORE INTO review_queue(
+        user_id, conversation_id, item_type, item_id, 
+        status, reason_code, reason, assigned_doctor_id
+      ) VALUES(?, ?, ?, ?, 'PENDING', ?, ?, ?)
+    `).run(
+      params.userId,
+      params.conversationId ?? null,
+      params.itemType,
+      params.itemId,
+      params.reasonCode,
+      params.flaggedReason ?? null,
+      params.assignedDoctorId ?? null
+    );
+    return res.changes > 0;
   },
 
   addToReviewQueue(params: {

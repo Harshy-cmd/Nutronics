@@ -8,6 +8,13 @@ export interface SafetyCheckResult {
   rejectionReason: string | null;
   requiresDoctorReview: boolean;
   forcedTrustLabel: "Needs review" | null;
+  reviewReasons?: (
+    | "ALLERGEN_INTERCEPTION"
+    | "MEDICATION_CLAIM_INTERCEPTED"
+    | "DIAGNOSIS_CLAIM_INTERCEPTED"
+    | "CLINICAL_THRESHOLD_EXCEEDED"
+    | "CANNOT_EVALUATE_LIMITS"
+  )[];
 }
 
 /**
@@ -46,6 +53,7 @@ export function filterAssistantOutput(
             rejectionReason: `Referenced food "${food.name}" conflicts with declared allergy "${conflicts[0].allergenCategory}".`,
             requiresDoctorReview: true,
             forcedTrustLabel: "Needs review",
+            reviewReasons: ["ALLERGEN_INTERCEPTION"],
           };
         }
       }
@@ -90,6 +98,7 @@ export function filterAssistantOutput(
         rejectionReason: `Reply text mentioned allergen synonym "${textConflicts[0].matchedSynonym}" under declared allergy "${textConflicts[0].allergenCategory}".`,
         requiresDoctorReview: true,
         forcedTrustLabel: "Needs review",
+        reviewReasons: ["ALLERGEN_INTERCEPTION"],
       };
     }
   }
@@ -98,6 +107,13 @@ export function filterAssistantOutput(
   let sanitized = replyText;
   let requiresDoctorReview = false;
   let forcedTrustLabel: "Needs review" | null = null;
+  const reasons: (
+    | "ALLERGEN_INTERCEPTION"
+    | "MEDICATION_CLAIM_INTERCEPTED"
+    | "DIAGNOSIS_CLAIM_INTERCEPTED"
+    | "CLINICAL_THRESHOLD_EXCEEDED"
+    | "CANNOT_EVALUATE_LIMITS"
+  )[] = [];
 
   // Diagnosis prohibition
   if (/\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|heart disease|cancer)\b/i.test(sanitized)) {
@@ -107,6 +123,7 @@ export function filterAssistantOutput(
     );
     requiresDoctorReview = true;
     forcedTrustLabel = "Needs review";
+    reasons.push("DIAGNOSIS_CLAIM_INTERCEPTED");
   }
 
   // Medication tampering prohibition
@@ -118,6 +135,7 @@ export function filterAssistantOutput(
       rejectionReason: "Model generated medication alteration instruction.",
       requiresDoctorReview: true,
       forcedTrustLabel: "Needs review",
+      reviewReasons: ["MEDICATION_CLAIM_INTERCEPTED"],
     };
   }
 
@@ -145,9 +163,14 @@ export function filterAssistantOutput(
       const food = foodRepository.getById(foodId);
       if (food) {
         const evalResult = evaluateFoodSafety(food, user);
-        if (evalResult.overallStatus === "CANNOT_EVALUATE" || evalResult.requiresReview) {
+        if (evalResult.overallStatus === "CANNOT_EVALUATE") {
           requiresDoctorReview = true;
           forcedTrustLabel = "Needs review";
+          reasons.push("CANNOT_EVALUATE_LIMITS");
+        } else if (evalResult.overallStatus === "EXCEEDS_LIMIT" || evalResult.requiresReview) {
+          requiresDoctorReview = true;
+          forcedTrustLabel = "Needs review";
+          reasons.push("CLINICAL_THRESHOLD_EXCEEDED");
         }
       }
     }
@@ -159,5 +182,6 @@ export function filterAssistantOutput(
     rejectionReason: null,
     requiresDoctorReview,
     forcedTrustLabel,
+    reviewReasons: reasons.length > 0 ? Array.from(new Set(reasons)) : undefined,
   };
 }

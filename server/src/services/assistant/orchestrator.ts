@@ -23,7 +23,9 @@ import {
   type ReplyKind,
   type TrustLabel,
   type AssistantTag,
+  type ReviewReasonCode,
 } from "./types.js";
+import { answerFor } from "../aiEngine.js";
 
 // Tool Declarations for Pass 1
 export const ASSISTANT_TOOL_DECLARATIONS: LLMToolDeclaration[] = [
@@ -106,10 +108,10 @@ export const synthesisSchema = z.object({
 export type SynthesisOutput = z.infer<typeof synthesisSchema>;
 
 export class AssistantOrchestrator {
-  private defaultProvider: LLMProvider;
+  private defaultProvider?: LLMProvider;
 
   constructor(provider?: LLMProvider) {
-    this.defaultProvider = provider || new FakeProvider();
+    this.defaultProvider = provider;
   }
 
   /**
@@ -146,7 +148,10 @@ export class AssistantOrchestrator {
     // STEP 4: High-Risk Clinical & Behavioral Gate
     const highRisk = checkHighRisk(message, language);
     if (highRisk.isHighRisk && highRisk.category === "EATING_DISORDER" && highRisk.response) {
-      return highRisk.response;
+      return {
+        ...highRisk.response,
+        reviewReasons: ["EATING_DISORDER_FLAGGED"],
+      };
     }
 
     let isHighRiskCondition = false;
@@ -155,12 +160,12 @@ export class AssistantOrchestrator {
     }
 
     // STEP 5: Dual Gate Check (External Provider & Patient Context)
-    const canCall = canCallExternalProvider(userId);
+    const canCall = Boolean(provider) && canCallExternalProvider(userId);
     const allowContext = canSendPatientContext(userId);
 
     // If external call is not permitted:
     // Execute OFFLINE DETERMINISTIC GUIDANCE
-    if (!canCall) {
+    if (!canCall || !provider) {
       return this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition);
     }
 
@@ -391,10 +396,12 @@ Important:
 
       let finalTrustLabel: "AI-generated" | "Needs review" = "AI-generated";
       let requiresDoctorReview = false;
+      const reviewReasons: ReviewReasonCode[] = [];
 
       if (isHighRiskCondition) {
         finalTrustLabel = "Needs review";
         requiresDoctorReview = true;
+        reviewReasons.push("SPECIAL_POPULATION_FLAGGED");
       }
 
       // STEP 10: Deterministic Safety Output Filtering (Allergens & Medical Boundaries)
@@ -408,6 +415,9 @@ Important:
         finalReplyText = safetyFilter.sanitizedText;
         finalTrustLabel = "Needs review";
         requiresDoctorReview = true;
+        if (safetyFilter.reviewReasons) {
+          reviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
+        }
       } else {
         finalReplyText = safetyFilter.sanitizedText;
         if (safetyFilter.forcedTrustLabel) {
@@ -415,6 +425,9 @@ Important:
         }
         if (safetyFilter.requiresDoctorReview) {
           requiresDoctorReview = true;
+          if (safetyFilter.reviewReasons) {
+            reviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
+          }
         }
       }
 
@@ -436,6 +449,7 @@ Important:
         intent,
         referencedFoodIds: allReferencedIds,
         requiresDoctorReview,
+        reviewReasons: requiresDoctorReview ? Array.from(new Set(reviewReasons)) : undefined,
       };
     } catch (err) {
       // Step 6 / Provider error handling (timeout, 5xx, 429) -> graceful offline fallback
@@ -455,10 +469,9 @@ Important:
     isHighRiskCondition = false
   ): AssistantResponse {
     const user = userRepository.getById(userId);
-    let replyText = "";
     let trustLabel: "AI-generated" | "Needs review" | null = null;
     let requiresReview = false;
-    const referencedFoodIds: string[] = [];
+    const reviewReasons: ReviewReasonCode[] = [];
 
     // Check if user is CKD without limits or high risk condition
     if (user && user.conditions.includes("CKD")) {
@@ -467,25 +480,20 @@ Important:
       if (!hasPotassium || !hasPhosphorus) {
         trustLabel = "Needs review";
         requiresReview = true;
+        reviewReasons.push("CANNOT_EVALUATE_LIMITS");
       }
     }
 
     if (isHighRiskCondition) {
       trustLabel = "Needs review";
       requiresReview = true;
+      reviewReasons.push("SPECIAL_POPULATION_FLAGGED");
     }
 
-    // Offline food search
-    const cleanWord = message.replace(/[^\w\s]/gi, "").trim();
-    const foods = foodRepository.searchFoods(cleanWord, 3);
-
-    if (foods.length > 0) {
-      for (const f of foods) referencedFoodIds.push(f.id);
-      const foodNames = foods.map((f) => `${f.name} (${f.calories ?? "unverified"} kcal)`).join(", ");
-      replyText = `Found verified database entries: ${foodNames}.`;
-    } else {
-      replyText = `You asked about "${message}". We could not find this food in our verified clinical database. For detailed nutritional breakdown and meal planning, please consult your doctor or clinical dietitian.`;
-    }
+    // Call deterministic guidance from aiEngine.ts (the ONLY source of offline guidance bodies)
+    const offlineResult = answerFor(userId, message);
+    const replyText = offlineResult.answer;
+    const referencedFoodIds: string[] = offlineResult.food ? [offlineResult.food.id] : [];
 
     return {
       replyText,
@@ -497,6 +505,7 @@ Important:
       intent,
       referencedFoodIds,
       requiresDoctorReview: requiresReview,
+      reviewReasons: requiresReview ? Array.from(new Set(reviewReasons)) : undefined,
     };
   }
 

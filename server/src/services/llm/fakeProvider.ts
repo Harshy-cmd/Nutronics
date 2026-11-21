@@ -29,6 +29,13 @@ export class FakeProvider implements LLMProvider {
   }
 
   /**
+   * Clear any remaining responses in the queue.
+   */
+  public clearQueue(): void {
+    this.responseQueue = [];
+  }
+
+  /**
    * Set fallback response returned when the scripted queue is empty.
    */
   public setDefaultResponse(res: LLMResponse): void {

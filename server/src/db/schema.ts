@@ -381,3 +381,69 @@ CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id
 CREATE INDEX IF NOT EXISTS idx_review_queue_status ON review_queue(status, item_type);
 CREATE INDEX IF NOT EXISTS idx_doctor_approvals_target ON doctor_approvals(target_type, target_id);
 `);
+
+// --------------------------------------------------------------------------
+// Checkpoint 1c-ii-b Additive Migrations: review_queue & messages
+// --------------------------------------------------------------------------
+export function runAdditiveMigrations1c2b(targetDb: typeof db = db) {
+  const tables = (targetDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(t => t.name);
+  
+  if (!tables.includes("review_queue")) {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS review_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        item_type TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        reason TEXT DEFAULT NULL,
+        doctor_notes TEXT DEFAULT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        resolved_at TEXT DEFAULT NULL,
+        FOREIGN KEY(user_id) REFERENCES users(id)
+      );
+    `);
+  }
+
+  if (!tables.includes("messages")) {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        intent TEXT DEFAULT NULL,
+        trust_label TEXT DEFAULT NULL,
+        is_offline_guidance INTEGER NOT NULL DEFAULT 0,
+        related_plan_id TEXT DEFAULT NULL,
+        escalation_status TEXT NOT NULL DEFAULT 'NONE',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+  }
+
+  const reviewQueueCols = (targetDb.prepare("PRAGMA table_info(review_queue)").all() as { name: string }[]).map(c => c.name);
+  if (!reviewQueueCols.includes("conversation_id")) {
+    targetDb.exec("ALTER TABLE review_queue ADD COLUMN conversation_id TEXT DEFAULT NULL;");
+  }
+  if (!reviewQueueCols.includes("reason_code")) {
+    targetDb.exec("ALTER TABLE review_queue ADD COLUMN reason_code TEXT NOT NULL DEFAULT 'LEGACY';");
+  }
+  if (!reviewQueueCols.includes("assigned_doctor_id")) {
+    targetDb.exec("ALTER TABLE review_queue ADD COLUMN assigned_doctor_id TEXT DEFAULT NULL;");
+  }
+
+  targetDb.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_review_queue_pending_dedup
+    ON review_queue(user_id, conversation_id, reason_code)
+    WHERE status = 'PENDING';
+  `);
+
+  const messagesCols = (targetDb.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).map(c => c.name);
+  if (!messagesCols.includes("reply_kind")) {
+    targetDb.exec("ALTER TABLE messages ADD COLUMN reply_kind TEXT DEFAULT NULL;");
+  }
+}
+
+runAdditiveMigrations1c2b(db);

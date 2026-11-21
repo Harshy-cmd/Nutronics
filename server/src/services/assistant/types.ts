@@ -24,6 +24,17 @@ export type TrustLabel = "AI-generated" | "Needs review" | "Doctor approved" | n
 
 export type AssistantTag = "Offline guidance" | "Safety guidance";
 
+export type ReviewReasonCode =
+  | "CLINICAL_THRESHOLD_EXCEEDED"
+  | "CANNOT_EVALUATE_LIMITS"
+  | "ALLERGEN_INTERCEPTION"
+  | "EATING_DISORDER_FLAGGED"
+  | "SPECIAL_POPULATION_FLAGGED"
+  | "DIAGNOSIS_CLAIM_INTERCEPTED"
+  | "MEDICATION_CLAIM_INTERCEPTED"
+  | "MANUAL_REQUEST"
+  | "LEGACY";
+
 export interface AssistantMessage {
   role: "user" | "assistant" | "system";
   content: string;
@@ -51,4 +62,5 @@ export interface AssistantResponse {
   requiresDoctorReview: boolean;
   language: LanguageMode;
   intent: AssistantIntent;
+  reviewReasons?: ReviewReasonCode[];
 }
