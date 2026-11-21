@@ -10,14 +10,17 @@ class TrackedAssertions {
   private count = 0;
   equal<T>(actual: T, expected: T, msg?: string) {
     this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
     assert.equal(actual, expected, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
   }
   deepEqual<T>(actual: T, expected: T, msg?: string) {
     this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
     assert.deepEqual(actual, expected, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
   }
   ok(value: unknown, msg?: string) {
     this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
     assert.ok(value, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
   }
   getCount() {
