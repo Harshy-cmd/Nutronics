@@ -1,0 +1,335 @@
+import { z } from "zod";
+import { foodRepository, FoodItem } from "../../db/repositories/foodRepository.js";
+import { userRepository, ParsedUser } from "../../db/repositories/userRepository.js";
+
+// Helper to wrap database strings in untrusted data delimiters
+export function wrapUntrusted(text: string | null | undefined): string {
+  if (!text) return "";
+  // Sanitize any existing internal boundary tags
+  const sanitized = text.replace(/<\/?untrusted_content>/gi, "");
+  return `<untrusted_content>${sanitized}</untrusted_content>`;
+}
+
+// --------------------------------------------------------------------------
+// 1. Zod Schemas (All strictly disallow extra keys such as patient_id/user_id)
+// --------------------------------------------------------------------------
+
+export const searchFoodsSchema = z.object({
+  query: z.string().min(1).max(100),
+  limit: z.number().int().min(1).max(20).optional().default(10),
+}).strict();
+
+export const getFoodNutritionSchema = z.object({
+  food_id: z.string().min(1).max(50),
+  grams: z.number().min(1).max(2000).optional(),
+  servings: z.number().min(0.25).max(20).optional(),
+}).strict().refine((data) => !(data.grams !== undefined && data.servings !== undefined), {
+  message: "Specify either grams or servings, not both",
+});
+
+export const compareFoodsSchema = z.object({
+  food_id_1: z.string().min(1).max(50),
+  food_id_2: z.string().min(1).max(50),
+}).strict();
+
+export const findFoodAlternativesSchema = z.object({
+  food_id: z.string().min(1).max(50),
+  preferences: z.array(z.string().max(50)).max(5).optional(),
+  restrictions: z.array(z.string().max(50)).max(5).optional(),
+}).strict();
+
+export const getPatientDietaryContextSchema = z.object({}).strict();
+
+export const getApprovedDietPlanSchema = z.object({}).strict();
+
+export type SearchFoodsInput = z.infer<typeof searchFoodsSchema>;
+export type GetFoodNutritionInput = z.infer<typeof getFoodNutritionSchema>;
+export type CompareFoodsInput = z.infer<typeof compareFoodsSchema>;
+export type FindFoodAlternativesInput = z.infer<typeof findFoodAlternativesSchema>;
+export type GetPatientDietaryContextInput = z.infer<typeof getPatientDietaryContextSchema>;
+export type GetApprovedDietPlanInput = z.infer<typeof getApprovedDietPlanSchema>;
+
+export interface NutritionToolContext {
+  userId: string;
+  allowPatientContext: boolean;
+}
+
+// --------------------------------------------------------------------------
+// 2. Closure-bound Tool Implementations
+// --------------------------------------------------------------------------
+
+export function createNutritionTools(context: NutritionToolContext) {
+  const { userId, allowPatientContext } = context;
+
+  return {
+    /**
+     * Tool 1: search_foods
+     */
+    async search_foods(input: SearchFoodsInput) {
+      const parsed = searchFoodsSchema.parse(input);
+      const results = foodRepository.searchFoods(parsed.query, parsed.limit);
+
+      if (results.length === 0) {
+        return {
+          status: "NOT_FOUND",
+          query: parsed.query,
+          items: [],
+          message: "No verified foods found matching query.",
+        };
+      }
+
+      // Check for ambiguity: multiple items where user query is generic or multiple categories match
+      const genericTerms = new Set(["rice", "dal", "bread", "oil", "curry", "milk", "sweet"]);
+      const isGeneric = genericTerms.has(parsed.query.toLowerCase().trim());
+      if (isGeneric && results.length >= 3) {
+        return {
+          status: "AMBIGUOUS",
+          query: parsed.query,
+          message: `Query "${parsed.query}" matches multiple distinct foods. Top options listed below.`,
+          candidates: results.slice(0, 3).map((r) => ({
+            id: r.id,
+            name: wrapUntrusted(r.name),
+            category: wrapUntrusted(r.category),
+            preparationState: r.preparationState,
+            source: r.source,
+          })),
+        };
+      }
+
+      return {
+        status: "FOUND",
+        query: parsed.query,
+        count: results.length,
+        items: results.map((r) => ({
+          id: r.id,
+          name: wrapUntrusted(r.name),
+          category: wrapUntrusted(r.category),
+          servingSize: wrapUntrusted(r.servingSize),
+          source: r.source,
+          isEstimated: r.isEstimated,
+          preparationState: r.preparationState,
+          servingBasis: wrapUntrusted(r.servingBasis),
+          nutrientBasis: r.nutrientBasis,
+          calories: r.calories,
+        })),
+      };
+    },
+
+    /**
+     * Tool 2: get_food_nutrition
+     */
+    async get_food_nutrition(input: GetFoodNutritionInput) {
+      const parsed = getFoodNutritionSchema.parse(input);
+      const food = foodRepository.getById(parsed.food_id);
+
+      if (!food) {
+        return {
+          status: "NOT_FOUND",
+          food_id: parsed.food_id,
+          message: "Food item not found in database.",
+        };
+      }
+
+      // If LEGACY_UNVERIFIED, strictly return null nutrient numbers
+      if (food.source === "LEGACY_UNVERIFIED" || food.isUnverified) {
+        return {
+          status: "UNVERIFIED",
+          food_id: food.id,
+          name: wrapUntrusted(food.name),
+          category: wrapUntrusted(food.category),
+          source: food.source,
+          isEstimated: true,
+          preparationState: food.preparationState,
+          servingBasis: wrapUntrusted(food.servingBasis),
+          nutrientBasis: food.nutrientBasis,
+          nutrients: {
+            calories: null,
+            proteinG: null,
+            carbsG: null,
+            fatG: null,
+            fiberG: null,
+            sodiumMg: null,
+            sugarG: null,
+            potassiumMg: null,
+            phosphorusMg: null,
+          },
+          message: "This food has unverified nutrient values in the clinical database.",
+        };
+      }
+
+      // Deterministic nutrient scaling
+      let ratio = 1.0;
+      let effectiveGrams = food.servingGrams || 100;
+
+      if (parsed.grams !== undefined) {
+        effectiveGrams = parsed.grams;
+        if (food.nutrientBasis === "per_100g") {
+          ratio = parsed.grams / 100;
+        } else {
+          // per_serving: scale relative to reference servingGrams
+          ratio = parsed.grams / (food.servingGrams || 100);
+        }
+      } else if (parsed.servings !== undefined) {
+        effectiveGrams = parsed.servings * (food.servingGrams || 100);
+        if (food.nutrientBasis === "per_serving") {
+          ratio = parsed.servings;
+        } else {
+          // per_100g: scale (servings * servingGrams) / 100
+          ratio = (parsed.servings * (food.servingGrams || 100)) / 100;
+        }
+      }
+
+      const scaleNutrient = (val: number | null | undefined): number | null => {
+        if (val === null || val === undefined) return null;
+        return Math.round(val * ratio * 10) / 10;
+      };
+
+      return {
+        status: "SUCCESS",
+        food_id: food.id,
+        name: wrapUntrusted(food.name),
+        category: wrapUntrusted(food.category),
+        servingSize: wrapUntrusted(food.servingSize),
+        portionRequested: {
+          grams: parsed.grams,
+          servings: parsed.servings,
+          effectiveGrams: Math.round(effectiveGrams * 10) / 10,
+          scaleFactor: Math.round(ratio * 1000) / 1000,
+        },
+        source: food.source,
+        isEstimated: food.isEstimated,
+        preparationState: food.preparationState,
+        servingBasis: wrapUntrusted(food.servingBasis),
+        nutrientBasis: food.nutrientBasis,
+        ingredients: (food.ingredients || []).map((i) => wrapUntrusted(i)),
+        nutrients: {
+          calories: scaleNutrient(food.calories),
+          proteinG: scaleNutrient(food.proteinG),
+          carbsG: scaleNutrient(food.carbsG),
+          fatG: scaleNutrient(food.fatG),
+          fiberG: scaleNutrient(food.fiberG),
+          sodiumMg: scaleNutrient(food.sodiumMg),
+          sugarG: scaleNutrient(food.sugarG),
+          potassiumMg: scaleNutrient(food.potassiumMg),
+          phosphorusMg: scaleNutrient(food.phosphorusMg),
+        },
+      };
+    },
+
+    /**
+     * Tool 3: compare_foods
+     */
+    async compare_foods(input: CompareFoodsInput) {
+      const parsed = compareFoodsSchema.parse(input);
+      const food1 = await this.get_food_nutrition({ food_id: parsed.food_id_1 });
+      const food2 = await this.get_food_nutrition({ food_id: parsed.food_id_2 });
+
+      if (food1.status === "NOT_FOUND" || food2.status === "NOT_FOUND") {
+        return {
+          status: "ERROR",
+          message: "One or both foods could not be found for comparison.",
+          food_1: food1,
+          food_2: food2,
+        };
+      }
+
+      return {
+        status: "SUCCESS",
+        food_1: food1,
+        food_2: food2,
+      };
+    },
+
+    /**
+     * Tool 4: find_food_alternatives
+     */
+    async find_food_alternatives(input: FindFoodAlternativesInput) {
+      const parsed = findFoodAlternativesSchema.parse(input);
+      const target = foodRepository.getById(parsed.food_id);
+
+      if (!target) {
+        return {
+          status: "NOT_FOUND",
+          food_id: parsed.food_id,
+          message: "Target food not found.",
+        };
+      }
+
+      // Find candidates in same category excluding target
+      const categoryResults = foodRepository.searchFoods(target.category, 10);
+      const candidates = categoryResults
+        .filter((c) => c.id !== target.id && c.source !== "LEGACY_UNVERIFIED")
+        .slice(0, 5)
+        .map((c) => ({
+          id: c.id,
+          name: wrapUntrusted(c.name),
+          category: wrapUntrusted(c.category),
+          calories: c.calories,
+          proteinG: c.proteinG,
+          source: c.source,
+          preparationState: c.preparationState,
+        }));
+
+      return {
+        status: "SUCCESS",
+        targetFood: {
+          id: target.id,
+          name: wrapUntrusted(target.name),
+          category: wrapUntrusted(target.category),
+        },
+        alternatives: candidates,
+      };
+    },
+
+    /**
+     * Tool 5: get_patient_dietary_context
+     * Takes NO arguments from model.
+     * Enforces privacy gate from closure context.
+     */
+    async get_patient_dietary_context(input: GetPatientDietaryContextInput = {}) {
+      getPatientDietaryContextSchema.parse(input);
+
+      if (!allowPatientContext) {
+        return {
+          consented: false,
+          conditions: [],
+          allergies: [],
+          clinicalLimits: {},
+          message: "Patient has not consented to external AI personalization.",
+        };
+      }
+
+      const user = userRepository.getById(userId);
+      if (!user) {
+        return {
+          consented: false,
+          conditions: [],
+          allergies: [],
+          clinicalLimits: {},
+          message: "User not found.",
+        };
+      }
+
+      return {
+        consented: true,
+        conditions: user.conditions,
+        allergies: user.allergies,
+        dietaryRestrictions: user.dietaryRestrictions,
+        preferences: user.preferences,
+        clinicalLimits: user.clinicalLimits,
+      };
+    },
+
+    /**
+     * Tool 6: get_approved_diet_plan
+     * Takes NO arguments from model. Returns NONE until Phase B.
+     */
+    async get_approved_diet_plan(input: GetApprovedDietPlanInput = {}) {
+      getApprovedDietPlanSchema.parse(input);
+      return {
+        status: "NONE",
+        message: "No approved diet plan currently exists for this patient.",
+      };
+    },
+  };
+}
