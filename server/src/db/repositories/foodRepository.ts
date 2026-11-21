@@ -54,25 +54,27 @@ export function toFoodItem(row: any): FoodItem | null {
 
   // Derive preparationState
   const lowerName = (row.name || "").toLowerCase();
-  let preparationState: "raw" | "cooked" | "processed" | "dried" | "unspecified" = "unspecified";
-  if (/\b(flakes|puffed|flour|powder|oil|refined|syrup|juice|vermicelli)\b/i.test(lowerName)) {
-    preparationState = "processed";
-  } else if (/\b(dried|dry)\b/i.test(lowerName) && !/\b(raw dry weight)\b/i.test(lowerName)) {
-    preparationState = "dried";
-  } else if (
-    row.source === "IFCT_RECIPE_ESTIMATE" || 
-    /\b(cooked|boiled|steamed|fried|baked|sabji|tadka|khichdi|upma|poha|idli|dosa|tikka)\b/i.test(lowerName) ||
-    (/\b(roti|chapati|paratha|curry|dal)\b/i.test(lowerName) && !/\b(curry leaves|dal,|, dal|raw dal)\b/i.test(lowerName) && row.source !== "IFCT2017")
-  ) {
-    // Note: IFCT2017 rows with ", dal" (e.g. "Bengal gram, dal") are RAW dry split pulses, NOT cooked dal dishes!
-    // "Curry leaves" is a fresh condiment herb, NOT a cooked curry!
-    preparationState = "cooked";
-  } else if (
-    /\b(raw|fresh|whole|grain|seed|milled|parboiled|leaves)\b/i.test(lowerName) ||
-    /,\s*dal\b/i.test(lowerName) ||
-    row.source === "IFCT2017"
-  ) {
-    preparationState = "raw";
+  let preparationState: "raw" | "cooked" | "processed" | "dried" | "unspecified" = (row.preparationState as any) || "unspecified";
+  if (preparationState === "unspecified") {
+    if (/\b(flakes|puffed|flour|powder|oil|refined|syrup|juice|vermicelli)\b/i.test(lowerName)) {
+      preparationState = "processed";
+    } else if (/\b(dried|dry)\b/i.test(lowerName) && !/\b(raw dry weight)\b/i.test(lowerName)) {
+      preparationState = "dried";
+    } else if (
+      row.source === "IFCT_RECIPE_ESTIMATE" || 
+      /\b(cooked|boiled|steamed|fried|baked|sabji|tadka|khichdi|upma|poha|idli|dosa|tikka)\b/i.test(lowerName) ||
+      (/\b(roti|chapati|paratha|curry|dal)\b/i.test(lowerName) && !/\b(curry leaves|dal,|, dal|raw dal)\b/i.test(lowerName) && row.source !== "IFCT2017")
+    ) {
+      // Note: IFCT2017 rows with ", dal" (e.g. "Bengal gram, dal") are RAW dry split pulses, NOT cooked dal dishes!
+      // "Curry leaves" is a fresh condiment herb, NOT a cooked curry!
+      preparationState = "cooked";
+    } else if (
+      /\b(raw|fresh|whole|grain|seed|milled|parboiled|leaves)\b/i.test(lowerName) ||
+      /,\s*dal\b/i.test(lowerName) ||
+      row.source === "IFCT2017"
+    ) {
+      preparationState = "raw";
+    }
   }
 
   // Derive servingGrams and nutrientBasis from DATA

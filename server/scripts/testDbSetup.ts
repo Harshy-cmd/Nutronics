@@ -14,6 +14,40 @@ const devDbPath = path.resolve(serverDir, "data/nutronics.sqlite");
 const tempFreshDbPath = path.join(os.tmpdir(), `nutronics_test_fresh_${Date.now()}.sqlite`);
 const tempScratchDbPath = path.join(os.tmpdir(), `nutronics_test_scratch_${Date.now()}.sqlite`);
 
+function verifyFoodDataCorrections(dbInstance: DatabaseSync, dbLabel: string) {
+  console.log(`Verifying food data corrections and source breakdowns on ${dbLabel}...`);
+  const ifct0 = (dbInstance.prepare("SELECT count(*) as c FROM foods WHERE source = 'IFCT2017' AND isEstimated = 0").get() as any).c;
+  const ifct1 = (dbInstance.prepare("SELECT count(*) as c FROM foods WHERE source = 'IFCT2017' AND isEstimated = 1").get() as any).c;
+  const recipeEst = (dbInstance.prepare("SELECT count(*) as c FROM foods WHERE source = 'IFCT_RECIPE_ESTIMATE'").get() as any).c;
+  const legacy = (dbInstance.prepare("SELECT count(*) as c FROM foods WHERE source = 'LEGACY_UNVERIFIED'").get() as any).c;
+  console.log(`  Source breakdown: IFCT2017(0)=${ifct0}, IFCT2017(1)=${ifct1}, IFCT_RECIPE_ESTIMATE=${recipeEst}, LEGACY_UNVERIFIED=${legacy}`);
+  assert.equal(ifct0, 557, `${dbLabel}: IFCT2017 isEstimated=0 count must be 557`);
+  assert.equal(ifct1, 2, `${dbLabel}: IFCT2017 isEstimated=1 count must be 2 (Chicken Breast & Salmon)`);
+  assert.equal(recipeEst, 14, `${dbLabel}: IFCT_RECIPE_ESTIMATE count must be 14 (excluding Sprouts)`);
+  assert.equal(legacy, 129, `${dbLabel}: LEGACY_UNVERIFIED count must be 129 (including Sprouts)`);
+
+  const spinach = dbInstance.prepare("SELECT * FROM foods WHERE id = 'food-029'").get() as any;
+  assert(spinach, `${dbLabel}: Spinach (food-029) must exist`);
+  assert.equal(spinach.servingSize, "100 g (~3 cups raw leaves)", `${dbLabel}: Spinach servingSize must be '100 g (~3 cups raw leaves)'`);
+  assert.equal(spinach.calories, 24.4, `${dbLabel}: Spinach calories must be 24.4`);
+  assert.equal(spinach.preparationState, "raw", `${dbLabel}: Spinach preparationState must be 'raw'`);
+
+  const quinoa = dbInstance.prepare("SELECT * FROM foods WHERE id = 'food-034'").get() as any;
+  assert(quinoa, `${dbLabel}: Quinoa (food-034) must exist`);
+  assert.equal(quinoa.servingSize, "100 g raw dry", `${dbLabel}: Quinoa servingSize must be '100 g raw dry'`);
+  assert.equal(quinoa.calories, 328.4, `${dbLabel}: Quinoa calories must be 328.4`);
+  assert.equal(quinoa.isEstimated, 0, `${dbLabel}: Quinoa isEstimated must be 0`);
+  assert.equal(quinoa.preparationState, "raw", `${dbLabel}: Quinoa preparationState must be 'raw'`);
+
+  const sprouts = dbInstance.prepare("SELECT * FROM foods WHERE id = 'food-012'").get() as any;
+  assert(sprouts, `${dbLabel}: Sprouts (food-012) must exist`);
+  assert.equal(sprouts.source, "LEGACY_UNVERIFIED", `${dbLabel}: Sprouts source must be LEGACY_UNVERIFIED`);
+  assert.equal(sprouts.calories, null, `${dbLabel}: Sprouts calories must be null`);
+  assert.equal(sprouts.proteinG, null, `${dbLabel}: Sprouts proteinG must be null`);
+  assert.equal(sprouts.isEstimated, 1, `${dbLabel}: Sprouts isEstimated must be 1`);
+  assert.equal(sprouts.preparationState, "raw", `${dbLabel}: Sprouts preparationState must be 'raw'`);
+}
+
 try {
   // [PART A] Fresh db:setup against a nonexistent database
   console.log("\n[PART A] Running npm run db:setup against nonexistent database...");
@@ -34,6 +68,7 @@ try {
   console.log(`Fresh DB counts -> foods: ${freshFoodsCount}, foods_fts: ${freshFtsCount}`);
   assert.equal(freshFoodsCount, 702, "Fresh DB must contain exactly 702 foods from IFCT importer");
   assert.equal(freshFtsCount, 702, "Fresh DB must contain exactly 702 foods_fts records");
+  verifyFoodDataCorrections(freshDb, "Fresh DB");
   freshDb.close();
   console.log("✓ Part A Passed: db:setup against nonexistent DB succeeds cleanly");
 
@@ -83,6 +118,7 @@ try {
 
   console.log("Running SQL: INSERT INTO foods_fts(foods_fts) VALUES('integrity-check');");
   scratchDb.exec("INSERT INTO foods_fts(foods_fts) VALUES('integrity-check');");
+  verifyFoodDataCorrections(scratchDb, "Scratch Dev DB");
   console.log("✓ Part D Passed: Counts match (702/702) and FTS5 integrity-check passed without errors");
 
   // [PART E] Verify rice search ranking via foodRepository.searchFoods
@@ -134,6 +170,33 @@ try {
   // Clean up adversarial test food from scratch DB
   scratchDb.prepare("DELETE FROM foods WHERE id = 'temp-legacy-rice-test'").run();
   console.log("  ✓ Adversarially inserted 'Rice test' (LEGACY_UNVERIFIED) verified completely excluded from search results");
+
+  // Verify foodRepository.getById for corrected foods
+  const repoSpinach = foodRepository.getById("food-029")!;
+  assert(repoSpinach, "foodRepository: Spinach must exist");
+  assert.equal(repoSpinach.servingSize, "100 g (~3 cups raw leaves)");
+  assert.equal(repoSpinach.servingGrams, 100);
+  assert.equal(repoSpinach.nutrientBasis, "per_serving");
+  assert.equal(repoSpinach.calories, 24.4);
+  assert.equal(repoSpinach.preparationState, "raw");
+
+  const repoQuinoa = foodRepository.getById("food-034")!;
+  assert(repoQuinoa, "foodRepository: Quinoa must exist");
+  assert.equal(repoQuinoa.servingSize, "100 g raw dry");
+  assert.equal(repoQuinoa.servingGrams, 100);
+  assert.equal(repoQuinoa.nutrientBasis, "per_serving");
+  assert.equal(repoQuinoa.calories, 328.4);
+  assert.equal(repoQuinoa.isEstimated, false);
+  assert.equal(repoQuinoa.preparationState, "raw");
+
+  const repoSprouts = foodRepository.getById("food-012")!;
+  assert(repoSprouts, "foodRepository: Sprouts must exist");
+  assert.equal(repoSprouts.source, "LEGACY_UNVERIFIED");
+  assert.equal(repoSprouts.isUnverified, true);
+  assert.equal(repoSprouts.calories, null);
+  assert.equal(repoSprouts.preparationState, "raw");
+  console.log("  ✓ foodRepository.getById verified for Spinach, Quinoa, and Sprouts");
+
   console.log("✓ Part E Passed: searchFoods returns exact expected 8 ordered prefix items with zero LEGACY_UNVERIFIED rows across all results");
 
   // [PART F] Insert temporary food row and demonstrate it becomes searchable

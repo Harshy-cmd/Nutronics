@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS guidelines (condition TEXT PRIMARY KEY, data TEXT NOT
 CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS foods (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, servingSize TEXT NOT NULL, calories REAL, proteinG REAL, carbsG REAL, fatG REAL, fiberG REAL, sodiumMg REAL, sugarG REAL NOT NULL DEFAULT 0, potassiumMg REAL DEFAULT NULL, phosphorusMg REAL DEFAULT NULL, glycemicIndex TEXT DEFAULT NULL, safeForConditions TEXT DEFAULT NULL, source TEXT NOT NULL, isEstimated INTEGER NOT NULL DEFAULT 0, ingredients TEXT DEFAULT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS foods (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, servingSize TEXT NOT NULL, calories REAL, proteinG REAL, carbsG REAL, fatG REAL, fiberG REAL, sodiumMg REAL, sugarG REAL NOT NULL DEFAULT 0, potassiumMg REAL DEFAULT NULL, phosphorusMg REAL DEFAULT NULL, glycemicIndex TEXT DEFAULT NULL, safeForConditions TEXT DEFAULT NULL, source TEXT NOT NULL, isEstimated INTEGER NOT NULL DEFAULT 0, ingredients TEXT DEFAULT NULL, preparationState TEXT DEFAULT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS medicines (id TEXT PRIMARY KEY, genericName TEXT NOT NULL, brandNames TEXT NOT NULL DEFAULT '[]', drugClass TEXT DEFAULT NULL, timingInstruction TEXT DEFAULT NULL, foodInteractionNote TEXT DEFAULT NULL, warningSigns TEXT DEFAULT NULL, indications TEXT DEFAULT NULL, warnings TEXT DEFAULT NULL, boxedWarning TEXT DEFAULT NULL, rxNormId TEXT DEFAULT NULL, source TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 
 CREATE TABLE IF NOT EXISTS password_reset_tokens (
@@ -198,7 +198,6 @@ export const RECIPE_INGREDIENT_DEFINITIONS: Record<string, string[]> = {
   "food-009": ["Rice, parboiled, milled", "Green gram, dal", "Ghee"],
   "food-010": ["Rice, flakes", "Ground nut", "Onion, big", "Sunflower oil"],
   "food-011": ["Milk, whole, Cow"],
-  "food-012": ["Green gram, whole"],
   "food-014": ["Spinach", "Paneer", "Sunflower oil"],
   "food-015": ["Rajmah, red", "Tomato, ripe, hybrid", "Onion, big", "Sunflower oil"],
   "food-016": ["Bengal gram, whole", "Tomato, ripe, hybrid", "Onion, big", "Sunflower oil"],

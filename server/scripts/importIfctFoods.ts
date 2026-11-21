@@ -67,16 +67,21 @@ export function importIfct() {
 
   const ifctNutrients = new Map<string, NutrientProfile>();
 
+  const cols = (db.prepare("PRAGMA table_info(foods)").all() as { name: string }[]).map(c => c.name);
+  if (!cols.includes("preparationState")) {
+    db.exec("ALTER TABLE foods ADD COLUMN preparationState TEXT DEFAULT NULL;");
+  }
+
   // schema.ts owns the foods table, FTS, and triggers. Do NOT DROP foods.
   const insertStmt = db.prepare(`
     INSERT OR REPLACE INTO foods (
       id, name, category, servingSize, calories, proteinG, carbsG, fatG,
       fiberG, sodiumMg, sugarG, potassiumMg, phosphorusMg, glycemicIndex,
-      safeForConditions, source, isEstimated
+      safeForConditions, source, isEstimated, preparationState
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
-      ?, ?, ?
+      ?, ?, ?, ?
     )
   `);
 
@@ -128,6 +133,16 @@ export function importIfct() {
 
       ifctNutrients.set(code, profile);
 
+      let ifctPrep: "raw" | "processed" | "dried" = "raw";
+      const lowerName = name.toLowerCase();
+      if (/\b(flakes|puffed|flour|powder|oil|refined|syrup|juice|vermicelli)\b/i.test(lowerName)) {
+        ifctPrep = "processed";
+      } else if (/\b(dried|dry)\b/i.test(lowerName) && !/\b(raw dry weight)\b/i.test(lowerName)) {
+        ifctPrep = "dried";
+      } else {
+        ifctPrep = "raw";
+      }
+
       insertStmt.run(
         `IFCT-${code}`,
         name,
@@ -146,6 +161,7 @@ export function importIfct() {
         null, // safeForConditions null per instruction
         "IFCT2017",
         0, // measured raw food
+        ifctPrep,
       );
       ifctCount++;
     }
@@ -298,12 +314,6 @@ export function importIfct() {
         category: "Milk and Milk Products",
         ing: [{ code: "L002", grams: 150 }],
       },
-      "food-012": {
-        name: "Sprouts",
-        serving: "100 g",
-        category: "Grain Legumes",
-        ing: [{ code: "B011", grams: 100 }],
-      },
       "food-014": {
         name: "Palak Paneer",
         serving: "1 cup (180g)",
@@ -347,6 +357,7 @@ export function importIfct() {
         serving: string;
         category: string;
         isEstimated?: number;
+        preparationState?: "raw" | "cooked" | "processed" | "dried" | "unspecified";
       }
     > = {
       "food-017": {
@@ -420,8 +431,9 @@ export function importIfct() {
       "food-029": {
         code: "C033",
         name: "Spinach",
-        serving: "1 cup (100g)",
+        serving: "100 g (~3 cups raw leaves)",
         category: "Green Leafy Vegetables",
+        preparationState: "raw",
       },
       "food-030": {
         code: "D075",
@@ -450,9 +462,10 @@ export function importIfct() {
       "food-034": {
         code: "A009",
         name: "Quinoa",
-        serving: "1 cup (185g raw; values for raw food, cooked weight unknown)",
+        serving: "100 g raw dry",
         category: "Cereals and Millets",
-        isEstimated: 1,
+        isEstimated: 0,
+        preparationState: "raw",
       },
     };
 
@@ -576,6 +589,7 @@ export function importIfct() {
             null,
             "IFCT_RECIPE_ESTIMATE",
             1, // marked as estimated composite recipe
+            "cooked",
           );
           computedRecipeCount++;
         } else if (directMappings[item.id]) {
@@ -602,6 +616,7 @@ export function importIfct() {
               null,
               "IFCT2017",
               dm.isEstimated ? 1 : 0,
+              dm.preparationState || (dm.code === "M004" ? "cooked" : "raw"),
             );
             computedRecipeCount++;
           }
@@ -625,6 +640,7 @@ export function importIfct() {
             null, // safeForConditions NULL
             "LEGACY_UNVERIFIED",
             1, // unmeasured
+            item.id === "food-012" ? "raw" : "unspecified",
           );
           nullCount++;
         }
