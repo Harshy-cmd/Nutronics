@@ -4,11 +4,20 @@
  * Rules:
  * 1. Normalizes Devanagari numerals (०-९) and Kannada numerals (೦-೯) to ASCII digits.
  * 2. Extracts all stated nutrient amounts (number + unit + nutrient).
- * 3. Compares against ground-truth numeric values produced by Pass 1 tools.
- * 4. Tolerance equals displayed precision only (e.g. 24.4 accepts 24 or 24.4; 26 is rejected).
- * 5. Derived values (e.g. "2 servings = 48.8 kcal", totals, "% of limit") are rejected unless explicitly
+ * 3. Strips <untrusted_content> boundary tags before matching.
+ * 4. Compares against ground-truth numeric values produced by Pass 1 tools.
+ * 5. Tolerance equals displayed precision only:
+ *    - e.g. 24.4 accepts 24 or 24.4
+ *    - 24.9 or 26 is rejected (drift > precision).
+ * 6. Explicitly detects cross-nutrient collisions (e.g. 306 mg claimed as sodium when 306 is potassium).
+ * 7. Non-nutrient numbers ignored:
+ *    - "150 g banana", "2 bananas", "15 minutes", ranges like "20-30 g", "per 100 g".
+ * 8. Hindi/Kannada unit words supported:
+ *    - कैलोरी, ग्राम, मिलीग्राम, ಕ್ಯಾಲೊರಿ, ಕ್ಯಾಲೋರಿ, ಗ್ರಾಂ, ಮಿಲಿಗ್ರಾಂ.
+ * 9. Derived values (e.g. "2 servings = 48.8 kcal", totals, "% of limit") are rejected unless explicitly
  *    present in the tool / threshold-engine output.
- * 6. Returns clear rejection reasons; NEVER silently alters text.
+ * 10. Validates suggestedFollowUps array if provided.
+ * 11. Returns clear rejection reasons; NEVER silently alters text.
  */
 
 export interface NutrientGroundTruth {
@@ -68,32 +77,54 @@ export function normalizeDigits(text: string): string {
 }
 
 // Canonical nutrient names
-function canonicalizeNutrient(term: string): string | null {
+export function canonicalizeNutrient(term: string): string | null {
+  if (!term) return null;
   const lower = term.toLowerCase().trim();
-  if (/\b(calorie|calories|kcal|ऊर्जा|ಕ್ಯಾಲೋರಿ)\b/i.test(lower)) return "calories";
+  if (/\b(calorie|calories|kcal|ऊर्जा|ಕ್ಯಾಲೋರಿ|ಕ್ಯಾಲೊರಿ)\b/i.test(lower)) return "calories";
   if (/\b(protein|proteins|प्रोटीन|ಪ್ರೋಟೀನ್)\b/i.test(lower)) return "protein";
   if (/\b(carb|carbs|carbohydrate|carbohydrates|कार्ब्स|ಕಾರ್ಬೋಹೈಡ್ರೇಟ್)\b/i.test(lower)) return "carbs";
   if (/\b(fat|fats|lipid|वसा|ಕೊಬ್ಬು)\b/i.test(lower)) return "fat";
   if (/\b(fiber|fibre|फाइबर|ನಾರು)\b/i.test(lower)) return "fiber";
   if (/\b(sodium|salt|सोडियम|ಸೋಡಿಯಂ)\b/i.test(lower)) return "sodium";
   if (/\b(sugar|sugars|शर्करा|ಸಕ್ಕರೆ)\b/i.test(lower)) return "sugar";
-  if (/\b(potassium|पोटेशियम|ಪೊಟ್ಯಾಸಿಯಮ್)\b/i.test(lower)) return "potassium";
+  if (/\b(potassium|पोटेशियम|ಪೊಟ್ಯಾಸಿಯಮ್|ಪೊಟ್ಯಾಸಿಯಂ)\b/i.test(lower)) return "potassium";
   if (/\b(phosphorus|फास्फोरस|ರಂಜಕ)\b/i.test(lower)) return "phosphorus";
   return null;
+}
+
+function matchesPrecision(claimed: number, gt: number): boolean {
+  // 1. Exact match within floating point epsilon
+  if (Math.abs(claimed - gt) < 0.05) return true;
+
+  // 2. Integer truncation or standard rounding of ground truth
+  // e.g. gt=24.4 -> floor=24, round=24
+  if (Number.isInteger(claimed)) {
+    if (claimed === Math.floor(gt) || claimed === Math.ceil(gt) || claimed === Math.round(gt)) {
+      return true;
+    }
+  }
+
+  // 3. If ground truth has more than 1 decimal place, allow rounding to 1 decimal place
+  const gtStr = gt.toString();
+  if (gtStr.includes(".") && gtStr.split(".")[1].length > 1) {
+    if (Math.abs(claimed - Math.round(gt * 10) / 10) < 0.05) return true;
+  }
+
+  return false;
 }
 
 export function validateNutrientNumbers(
   text: string,
   context: ValidatorContext
 ): ValidationResult {
-  const normalizedText = normalizeDigits(text);
+  // Strip untrusted tags first so they do not interrupt boundaries or prefixes
+  const cleanText = text.replace(/<\/?untrusted_content>/gi, "");
+  const normalizedText = normalizeDigits(cleanText);
   const issues: ValidationIssue[] = [];
 
   // Patterns to match:
-  // 1. "24.4 kcal", "44 mg sodium", "12 g of protein"
-  // 2. "Protein: 12g", "Calories: 350 kcal"
-  // 3. Derived claims: "2 servings = 48.8 kcal", "30% of your limit"
-  const claimRegex = /(\d+(?:\.\d+)?)\s*(kcal|calories|g|gram|grams|mg|milligrams|%)\s*(?:of\s*)?([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)?/gi;
+  // Units: kcal, calories, g, gram, grams, mg, milligrams, %, कैलोरी, ग्राम, मिलीग्राम, ಕ್ಯಾಲೊರಿ, ಕ್ಯಾಲೋರಿ, ಗ್ರಾಂ, ಮಿಲಿಗ್ರಾಂ
+  const claimRegex = /(\d+(?:\.\d+)?)\s*(kcal|calories|g|gram|grams|mg|milligrams|%|कैलोरी|ग्राम|मिलीग्राम|ಕ್ಯಾಲೊರಿ|ಕ್ಯಾಲೋರಿ|ಗ್ರಾಂ|ಮಿಲಿಗ್ರಾಂ)\s*(?:of\s*)?([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)?/gi;
 
   let match: RegExpExecArray | null;
   while ((match = claimRegex.exec(normalizedText)) !== null) {
@@ -101,27 +132,44 @@ export function validateNutrientNumbers(
     const unit = match[2].toLowerCase();
     const trailingWord = match[3] || "";
     const fullClaim = match[0];
+    const matchIndex = match.index;
+
+    // Check if preceded by "per " (e.g. "per 100 g") -> reference serving basis, not nutrient claim!
+    const immediatePrefix = normalizedText.slice(Math.max(0, matchIndex - 15), matchIndex).toLowerCase();
+    if (/\bper\s*$/i.test(immediatePrefix) || /\bप्रति\s*$/i.test(immediatePrefix) || /\bಪ್ರತಿ\s*$/i.test(immediatePrefix)) {
+      continue;
+    }
+
+    // Check if this is a range like "20-30 g"
+    const rangePrefix = normalizedText.slice(Math.max(0, matchIndex - 6), matchIndex);
+    if (/-\s*$/i.test(rangePrefix)) {
+      // part of range, let's check if trailing word has a nutrient
+      const maybeNutrient = canonicalizeNutrient(trailingWord);
+      if (!maybeNutrient) {
+        // e.g. "20-30 g" without nutrient is a non-nutrient portion range
+        continue;
+      }
+    }
 
     // Determine what nutrient or metric this refers to
     let nutrient = canonicalizeNutrient(trailingWord) || canonicalizeNutrient(unit);
 
-    // If unit is kcal/calories, nutrient is implicitly calories
-    if (!nutrient && (unit === "kcal" || unit === "calories")) {
+    // If unit is kcal/calories or Indian language calorie words, nutrient is implicitly calories
+    if (!nutrient && (unit === "kcal" || unit === "calories" || unit === "कैलोरी" || unit === "ಕ್ಯಾಲೊರಿ" || unit === "ಕ್ಯಾಲೋರಿ")) {
       nutrient = "calories";
     }
 
     if (!nutrient) {
-      // Check if preceded by "Nutrient:" e.g. "Sodium: 44 mg"
-      const prefix = normalizedText.slice(Math.max(0, match.index - 25), match.index);
+      // Check if preceded by "Nutrient:" e.g. "Sodium: 44 mg" or "प्रोटीन: 10 ग्राम"
+      const prefix = normalizedText.slice(Math.max(0, matchIndex - 30), matchIndex);
       const prefixMatch = prefix.match(/([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)\s*[:=-]\s*$/);
       if (prefixMatch) {
         nutrient = canonicalizeNutrient(prefixMatch[1]);
       }
     }
 
-    // If still not a recognized nutrient, check if it is a percentage or serving derived metric
+    // If unit is percentage "%", handle derived percentage
     if (unit === "%") {
-      // Derived percentage metric (e.g. "30% of your limit")
       const matchedDerived = (context.derivedGroundTruths || []).find((d) => {
         return d.metricType === "percentage_of_limit" && Math.abs(d.value - rawNum) <= 1.0;
       });
@@ -136,8 +184,8 @@ export function validateNutrientNumbers(
       continue;
     }
 
+    // If still not a recognized nutrient, it is a non-nutrient number (e.g. "150 g banana", "2 bananas", "15 minutes")
     if (!nutrient) {
-      // General non-nutrient number (e.g. "1 cup", "2 idlis", "3 times a day") -> allowed
       continue;
     }
 
@@ -153,24 +201,31 @@ export function validateNutrientNumbers(
     });
 
     if (matchingGroundTruths.length === 0 && matchingDerived.length === 0) {
-      issues.push({
-        claim: fullClaim,
-        claimedNumber: rawNum,
-        nutrientOrMetric: nutrient,
-        reason: `No ground truth value found for nutrient "${nutrient}" in tool results.`,
-      });
+      // Check for cross-nutrient collision: is this exact number present under a DIFFERENT nutrient in ground truths?
+      const crossCollision = context.toolGroundTruths.find((gt) => matchesPrecision(rawNum, gt.value));
+      if (crossCollision) {
+        issues.push({
+          claim: fullClaim,
+          claimedNumber: rawNum,
+          nutrientOrMetric: nutrient,
+          reason: `Cross-nutrient collision: claimed ${rawNum} for "${nutrient}" matches "${crossCollision.nutrient}" (${crossCollision.value}) in tool ground truth, not "${nutrient}".`,
+        });
+      } else {
+        issues.push({
+          claim: fullClaim,
+          claimedNumber: rawNum,
+          nutrientOrMetric: nutrient,
+          reason: `No ground truth value found for nutrient "${nutrient}" in tool results.`,
+        });
+      }
       continue;
     }
 
-    // Check if the number matches ANY ground truth value within precision tolerance
-    // Precision tolerance rule: Displayed precision only!
-    // If ground truth is 24.4, accepted are 24.4 and integer truncation 24.
-    // An arbitrary 26 or drift > 1.0 is rejected.
+    // Check if the number matches ANY ground truth value within displayed precision
     let matched = false;
 
     for (const gt of matchingGroundTruths) {
-      const precisionTolerance = Number.isInteger(gt.value) ? 0.5 : 0.6; // e.g. 24.4 matches 24 or 24.4
-      if (Math.abs(gt.value - rawNum) <= precisionTolerance) {
+      if (matchesPrecision(rawNum, gt.value)) {
         matched = true;
         break;
       }
@@ -178,8 +233,7 @@ export function validateNutrientNumbers(
 
     if (!matched) {
       for (const d of matchingDerived) {
-        const precisionTolerance = Number.isInteger(d.value) ? 0.5 : 0.6;
-        if (Math.abs(d.value - rawNum) <= precisionTolerance) {
+        if (matchesPrecision(rawNum, d.value)) {
           matched = true;
           break;
         }
@@ -187,12 +241,26 @@ export function validateNutrientNumbers(
     }
 
     if (!matched) {
-      issues.push({
-        claim: fullClaim,
-        claimedNumber: rawNum,
-        nutrientOrMetric: nutrient,
-        reason: `Claimed value ${rawNum} does not match any tool ground truth (expected: ${matchingGroundTruths.map((g) => g.value).join(", ")}).`,
-      });
+      // Check if there is a cross-nutrient collision
+      const crossCollision = context.toolGroundTruths.find(
+        (gt) => !gt.nutrient.toLowerCase().startsWith(nutrient!.slice(0, 4)) && matchesPrecision(rawNum, gt.value)
+      );
+
+      if (crossCollision) {
+        issues.push({
+          claim: fullClaim,
+          claimedNumber: rawNum,
+          nutrientOrMetric: nutrient,
+          reason: `Cross-nutrient collision: claimed ${rawNum} for "${nutrient}" matches "${crossCollision.nutrient}" (${crossCollision.value}) in tool ground truth, not "${nutrient}".`,
+        });
+      } else {
+        issues.push({
+          claim: fullClaim,
+          claimedNumber: rawNum,
+          nutrientOrMetric: nutrient,
+          reason: `Claimed value ${rawNum} does not match any tool ground truth within precision tolerance (expected: ${matchingGroundTruths.map((g) => g.value).join(", ")}).`,
+        });
+      }
     }
   }
 
@@ -200,5 +268,26 @@ export function validateNutrientNumbers(
     valid: issues.length === 0,
     normalizedText,
     issues,
+  };
+}
+
+export function validateAssistantResponse(
+  output: { replyText: string; suggestedFollowUps?: string[] },
+  context: ValidatorContext
+): ValidationResult {
+  const replyResult = validateNutrientNumbers(output.replyText, context);
+  const allIssues = [...replyResult.issues];
+
+  if (output.suggestedFollowUps && Array.isArray(output.suggestedFollowUps)) {
+    for (const followUp of output.suggestedFollowUps) {
+      const followUpResult = validateNutrientNumbers(followUp, context);
+      allIssues.push(...followUpResult.issues);
+    }
+  }
+
+  return {
+    valid: allIssues.length === 0,
+    normalizedText: replyResult.normalizedText,
+    issues: allIssues,
   };
 }

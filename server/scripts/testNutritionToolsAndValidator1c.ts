@@ -47,12 +47,18 @@ trackedAssert.throws = (fn: () => any, name: string) => {
 
 try {
   // Dynamic import of modules after DATABASE_PATH is initialized
-  const { createNutritionTools, searchFoodsSchema, getFoodNutritionSchema } = await import(
-    "../src/services/nutrition/nutritionTools.js"
-  );
-  const { validateNutrientNumbers, normalizeDigits } = await import(
-    "../src/services/nutrition/numberValidator.js"
-  );
+  const {
+    createNutritionTools,
+    searchFoodsSchema,
+    getFoodNutritionSchema,
+    compareFoodsSchema,
+    findFoodAlternativesSchema,
+  } = await import("../src/services/nutrition/nutritionTools.js");
+  const {
+    validateNutrientNumbers,
+    validateAssistantResponse,
+    normalizeDigits,
+  } = await import("../src/services/nutrition/numberValidator.js");
   const { redactPII } = await import("../src/services/llm/redaction.js");
   const { FakeProvider } = await import("../src/services/llm/fakeProvider.js");
 
@@ -89,11 +95,19 @@ try {
     () => getFoodNutritionSchema.parse({ food_id: "food-001", grams: 100, servings: 1 } as any),
     "getFoodNutritionSchema must reject both grams and servings supplied simultaneously"
   );
+  trackedAssert.throws(
+    () => compareFoodsSchema.parse({ food_id_1: "a".repeat(55), food_id_2: "food-002" } as any),
+    "compareFoodsSchema must reject oversized food_id_1 (>50)"
+  );
+  trackedAssert.throws(
+    () => findFoodAlternativesSchema.parse({ food_id: "food-001", restrictions: ["a".repeat(55)] } as any),
+    "findFoodAlternativesSchema must reject oversized restriction (>50)"
+  );
 
   // --------------------------------------------------------------------------
-  // TEST 2: Deterministic Nutrient Scaling (Banana 150g, Raw vs Cooked Rice)
+  // TEST 2: Deterministic Nutrient Scaling & Scaling Edge Cases
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 2] Deterministic Scaling: Banana 150g, Raw vs Cooked Rice, Spinach, Quinoa");
+  console.log("\n[TEST 2] Deterministic Scaling: Banana 150g, Raw vs Cooked Rice, Servings on per_100g, Null ServingGrams");
 
   const tools = createNutritionTools({ userId: "patient-1", allowPatientContext: true });
 
@@ -126,10 +140,121 @@ try {
   trackedAssert.equal(quinoa.isEstimated, false, "Quinoa isEstimated must be false (0 in DB)");
   trackedAssert.equal(quinoa.preparationState, "raw", "Quinoa preparationState must be 'raw'");
 
+  // (e) Servings on per_100g row: 2 servings of Raw Rice (IFCT-A015, 100g per_100g base)
+  const rawRice2Servings = await tools.get_food_nutrition({ food_id: "IFCT-A015", servings: 2 });
+  trackedAssert.equal(rawRice2Servings.portionRequested.effectiveGrams, 200, "2 servings on 100g base must yield 200 effectiveGrams");
+  trackedAssert.equal(rawRice2Servings.nutrients.calories, 712.8, "2 servings on 356.4 kcal must yield 712.8 kcal");
+
+  // (f) Error on grams if food has servingGrams: null (per_serving food without weight)
+  const scratchDb = new DatabaseSync(scratchDbPath);
+  scratchDb.prepare(`
+    INSERT INTO foods(id, name, category, servingSize, calories, source, preparationState)
+    VALUES('mock-no-weight', 'Unmeasured Item', 'Snacks', '1 piece', 100, 'CUSTOM', 'cooked')
+  `).run();
+  scratchDb.close();
+
+  const noWeightLookup = await tools.get_food_nutrition({ food_id: "mock-no-weight", grams: 150 });
+  trackedAssert.equal(noWeightLookup.status, "ERROR", "Grams scaling on null servingGrams must return ERROR");
+  trackedAssert(
+    noWeightLookup.message.includes("Cannot scale by grams"),
+    "Error message must specify cannot scale by grams on null servingGrams"
+  );
+
   // --------------------------------------------------------------------------
-  // TEST 3: LEGACY_UNVERIFIED Behavior (Oats food-013 & Sprouts food-012)
+  // TEST 3: Rice Cooked vs Raw Invariance & Disambiguation
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 3] LEGACY_UNVERIFIED Strict Nullification");
+  console.log("\n[TEST 3] Rice Inventory Invariance & Disambiguation");
+
+  const scratchDbCheck = new DatabaseSync(scratchDbPath, { readOnly: true });
+  const cookedRiceRows = scratchDbCheck.prepare(`
+    SELECT id, name, preparationState FROM foods
+    WHERE name LIKE '%rice%' AND preparationState = 'cooked'
+  `).all() as any[];
+  scratchDbCheck.close();
+
+  trackedAssert.equal(
+    cookedRiceRows.length,
+    1,
+    "Database must have exactly 1 cooked rice dish (Brown Rice recipe food-007), NO cooked white rice!"
+  );
+  trackedAssert.equal(cookedRiceRows[0].id, "food-007", "The single cooked rice dish must be food-007");
+
+  // Search "rice" resolves with explicit preparationState
+  const riceCandidates = await tools.search_foods({ query: "rice" });
+  trackedAssert.equal(riceCandidates.status, "AMBIGUOUS", "Search for 'rice' must return AMBIGUOUS status");
+  const rawCandidate = riceCandidates.candidates!.find((c: any) => c.preparationState === "raw");
+  trackedAssert(rawCandidate !== undefined, "Candidates must include item with preparationState='raw'");
+  trackedAssert(
+    rawCandidate!.name.includes("Rice, raw, milled"),
+    "Raw rice candidate must be explicit raw milled rice"
+  );
+
+  // --------------------------------------------------------------------------
+  // TEST 4: compare_foods Tool (Paneer vs Tofu, Identical IDs, Unknown IDs, Diff)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 4] compare_foods Tool Hardened Logic");
+
+  // (a) Identical food IDs rejected
+  const identicalCompare = await tools.compare_foods({ food_id_1: "food-018", food_id_2: "food-018" });
+  trackedAssert.equal(identicalCompare.status, "ERROR", "Comparing identical food IDs must return ERROR");
+  trackedAssert(identicalCompare.message.includes("Cannot compare a food item to itself"), "Error cites self-comparison");
+
+  // (b) Unknown food ID rejected
+  const unknownCompare = await tools.compare_foods({ food_id_1: "food-018", food_id_2: "unknown-999" });
+  trackedAssert.equal(unknownCompare.status, "ERROR", "Comparing unknown food ID must return ERROR");
+
+  // (c) Paneer (food-006, Paneer Tikka) vs Tofu (food-037, LEGACY_UNVERIFIED)
+  const paneerVsTofu = await tools.compare_foods({ food_id_1: "food-006", food_id_2: "food-037" });
+  trackedAssert.equal(paneerVsTofu.status, "SUCCESS", "Paneer vs Tofu comparison succeeds with safety flags");
+  trackedAssert.equal(paneerVsTofu.food_2.status, "UNVERIFIED", "Tofu must be identified as UNVERIFIED");
+  trackedAssert.equal(paneerVsTofu.food_2.nutrients.calories, null, "Tofu nutrients must be null");
+  trackedAssert.equal(paneerVsTofu.comparison.unverifiedIncluded, true, "unverifiedIncluded must be true");
+
+  // (d) Paneer Tikka (food-006, cooked) vs Raw Spinach (food-029, raw) -> flags differing preparation
+  const paneerVsSpinach = await tools.compare_foods({ food_id_1: "food-006", food_id_2: "food-029" });
+  trackedAssert.equal(paneerVsSpinach.status, "SUCCESS", "Paneer vs Spinach comparison succeeds");
+  trackedAssert.equal(paneerVsSpinach.comparison.differingPreparation, true, "Differing preparation must be flagged");
+  trackedAssert(paneerVsSpinach.comparison.nutrientDiff.calories.diff !== null, "Calories difference must be calculated");
+
+  // --------------------------------------------------------------------------
+  // TEST 5: find_food_alternatives (Server-side Allergen & Dietary Restriction Safety)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 5] find_food_alternatives Server-side Safety Filters");
+
+  // Set patient-3 in scratch DB to explicitly have PEANUTS and DAIRY allergies
+  const scratchDbAllergy = new DatabaseSync(scratchDbPath);
+  scratchDbAllergy.prepare(`UPDATE users SET allergies = '["DAIRY", "PEANUTS"]' WHERE id = 'patient-3'`).run();
+  scratchDbAllergy.close();
+
+  // Kabir (patient-3) now has PEANUTS and DAIRY allergies
+  const kabirTools = createNutritionTools({ userId: "patient-3", allowPatientContext: false });
+
+  // Look for alternatives to a dairy/snack dish: must NOT return any dish with DAIRY or PEANUTS
+  const kabirAlternatives = await kabirTools.find_food_alternatives({ food_id: "food-006" }); // Paneer Tikka
+  trackedAssert.equal(kabirAlternatives.status, "SUCCESS", "Alternatives search succeeds");
+  trackedAssert(kabirAlternatives.alternatives.length <= 5, "Alternatives must be capped at 5");
+
+  for (const alt of kabirAlternatives.alternatives) {
+    trackedAssert(
+      alt.source !== "LEGACY_UNVERIFIED",
+      `Alternative ${alt.name} must not be LEGACY_UNVERIFIED`
+    );
+    const altLower = alt.name.toLowerCase();
+    trackedAssert(
+      !altLower.includes("paneer") &&
+      !altLower.includes("curd") &&
+      !altLower.includes("milk") &&
+      !altLower.includes("ghee") &&
+      !altLower.includes("peanut") &&
+      !altLower.includes("groundnut"),
+      `Alternative ${alt.name} must NOT contain patient allergens (DAIRY, PEANUTS)!`
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // TEST 6: LEGACY_UNVERIFIED Behavior (Oats food-013 & Sprouts food-012)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 6] LEGACY_UNVERIFIED Strict Nullification");
 
   const oats = await tools.get_food_nutrition({ food_id: "food-013" });
   trackedAssert.equal(oats.status, "UNVERIFIED", "Oats must return UNVERIFIED status");
@@ -141,9 +266,9 @@ try {
   trackedAssert.equal(sprouts.nutrients.calories, null, "Sprouts calories must be null");
 
   // --------------------------------------------------------------------------
-  // TEST 4: Ambiguous Match Disambiguation & Untrusted Data Wrapping
+  // TEST 7: Ambiguous Match Disambiguation & Untrusted Data Wrapping
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 4] Ambiguous Search Status & Untrusted Database Wrapping");
+  console.log("\n[TEST 7] Ambiguous Search Status & Untrusted Database Wrapping");
 
   // Search for generic term "rice"
   const riceSearch = await tools.search_foods({ query: "rice", limit: 10 });
@@ -173,9 +298,9 @@ try {
   );
 
   // --------------------------------------------------------------------------
-  // TEST 5: Privacy Gating: get_patient_dietary_context
+  // TEST 8: Privacy Gating: get_patient_dietary_context
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 5] get_patient_dietary_context Privacy Gate");
+  console.log("\n[TEST 8] get_patient_dietary_context Privacy Gate");
 
   const unconsentedTools = createNutritionTools({ userId: "patient-1", allowPatientContext: false });
   const unconsentedContext = await unconsentedTools.get_patient_dietary_context();
@@ -194,9 +319,9 @@ try {
   trackedAssert.equal(plan.status, "NONE", "get_approved_diet_plan must return status NONE in 1c");
 
   // --------------------------------------------------------------------------
-  // TEST 6: Number Validator (Devanagari/Kannada Digits, Tolerance, Grounding)
+  // TEST 9: Number Validator (Devanagari/Kannada, Tolerance, Precision, Collision, FollowUps)
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 6] Number Validator: Digits, Tolerances, and Grounding");
+  console.log("\n[TEST 9] Number Validator: Digits, Precision (24.9 vs 24.4), Cross-Nutrient, Non-Nutrient, FollowUps");
 
   // (a) Devanagari & Kannada digit normalization
   trackedAssert.equal(normalizeDigits("२४.४ kcal"), "24.4 kcal", "Devanagari २४.४ normalizes to 24.4");
@@ -206,9 +331,10 @@ try {
     { nutrient: "calories", value: 24.4 },
     { nutrient: "sodium", value: 44 },
     { nutrient: "protein", value: 12.0 },
+    { nutrient: "potassium", value: 306 },
   ];
 
-  // (b) Displayed precision tolerance: 24.4 accepts 24 or 24.4, rejects 26
+  // (b) Exact match and integer truncation pass
   const validPass = validateNutrientNumbers("This spinach provides 24.4 kcal and 44 mg of sodium.", {
     toolGroundTruths: groundTruths,
   });
@@ -219,16 +345,52 @@ try {
   });
   trackedAssert.equal(validIntegerTruncation.valid, true, "Displayed precision allows 24 for 24.4 kcal");
 
-  const invalidDrift = validateNutrientNumbers("This spinach provides 26 kcal.", {
+  // (c) 24.9 vs 24.4: 24.9 MUST BE REJECTED (drift > precision)
+  const drift249 = validateNutrientNumbers("This spinach provides 24.9 kcal.", {
     toolGroundTruths: groundTruths,
   });
-  trackedAssert.equal(invalidDrift.valid, false, "Drift to 26 kcal must be rejected");
+  trackedAssert.equal(drift249.valid, false, "24.9 kcal must be rejected against 24.4 kcal ground truth");
+
+  const invalidDrift26 = validateNutrientNumbers("This spinach provides 26 kcal.", {
+    toolGroundTruths: groundTruths,
+  });
+  trackedAssert.equal(invalidDrift26.valid, false, "Drift to 26 kcal must be rejected");
+
+  // (d) Cross-nutrient rejection: 306 mg claimed as sodium when 306 is potassium!
+  const crossNutrientCollision = validateNutrientNumbers("This food contains 306 mg of sodium.", {
+    toolGroundTruths: groundTruths,
+  });
+  trackedAssert.equal(crossNutrientCollision.valid, false, "Claiming potassium value (306) as sodium must be rejected");
   trackedAssert(
-    invalidDrift.issues[0].reason.includes("does not match any tool ground truth"),
-    "Rejection reason must cite missing match"
+    crossNutrientCollision.issues[0].reason.includes("Cross-nutrient collision"),
+    "Issue must cite cross-nutrient collision"
   );
 
-  // (c) Derived values ("2 servings = 48.8 kcal"): rejected unless in derived ground truths
+  // (e) Non-nutrient numbers ignored: '150 g banana', '2 bananas', '15 minutes', '20-30 g', 'per 100 g'
+  const nonNutrientSentence = "Eat 150 g banana with 2 bananas in 15 minutes, about 20-30 g portion, per 100 g serving basis.";
+  const nonNutrientRes = validateNutrientNumbers(nonNutrientSentence, {
+    toolGroundTruths: groundTruths,
+  });
+  trackedAssert.equal(nonNutrientRes.valid, true, "Non-nutrient portions/times/ranges must be ignored");
+
+  // (f) Hindi & Kannada unit words
+  const hindiUnitsPass = validateNutrientNumbers("पालक में २४.४ कैलोरी और ४४ मिलीग्राम सोडियम है।", {
+    toolGroundTruths: groundTruths,
+  });
+  trackedAssert.equal(hindiUnitsPass.valid, true, "Hindi unit words (कैलोरी, मिलीग्राम) validate successfully");
+
+  const kannadaUnitsPass = validateNutrientNumbers("ಪಾಲಕ್‌ನಲ್ಲಿ 24.4 ಕ್ಯಾಲೊರಿ ಮತ್ತು 44 ಮಿಲಿಗ್ರಾಂ ಸೋಡಿಯಂ ಇದೆ.", {
+    toolGroundTruths: groundTruths,
+  });
+  trackedAssert.equal(kannadaUnitsPass.valid, true, "Kannada unit words (ಕ್ಯಾಲೊರಿ, ಮಿಲಿಗ್ರಾಂ) validate successfully");
+
+  // (g) Stripping <untrusted_content> boundary tags
+  const untrustedWrappedPass = validateNutrientNumbers("<untrusted_content>Spinach</untrusted_content> provides 24.4 kcal.", {
+    toolGroundTruths: groundTruths,
+  });
+  trackedAssert.equal(untrustedWrappedPass.valid, true, "Text with <untrusted_content> tags validates cleanly");
+
+  // (h) Derived values ("2 servings = 48.8 kcal"): rejected unless in derived ground truths
   const ungroundedDerived = validateNutrientNumbers("2 servings contain 48.8 kcal.", {
     toolGroundTruths: groundTruths,
   });
@@ -242,16 +404,29 @@ try {
   });
   trackedAssert.equal(groundedDerived.valid, true, "Derived 48.8 kcal must pass when provided in derived ground truths");
 
-  // (d) Devanagari numerals in text validated against ground truths
-  const devanagariValid = validateNutrientNumbers("पालक में २४.४ कैलोरी होती है।", {
-    toolGroundTruths: groundTruths,
-  });
-  trackedAssert.equal(devanagariValid.valid, true, "Devanagari २४.४ कैलोरी must validate against 24.4 calories ground truth");
+  // (i) validateAssistantResponse with suggestedFollowUps
+  const followUpResponseInvalid = validateAssistantResponse(
+    {
+      replyText: "This spinach has 24.4 kcal.",
+      suggestedFollowUps: ["Did you know 1 serving provides 500 kcal?"],
+    },
+    { toolGroundTruths: groundTruths }
+  );
+  trackedAssert.equal(followUpResponseInvalid.valid, false, "Invalid number in suggestedFollowUps must be caught");
+
+  const followUpResponseValid = validateAssistantResponse(
+    {
+      replyText: "This spinach has 24.4 kcal.",
+      suggestedFollowUps: ["Would you like to compare this with other green leafy vegetables?"],
+    },
+    { toolGroundTruths: groundTruths }
+  );
+  trackedAssert.equal(followUpResponseValid.valid, true, "Valid response and followups must pass");
 
   // --------------------------------------------------------------------------
-  // TEST 7: PII Redaction & Documentation of Limitations
+  // TEST 10: PII Redaction & Documentation of Limitations
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 7] PII Redaction & No-False-Positive Safety");
+  console.log("\n[TEST 10] PII Redaction & No-False-Positive Safety");
 
   const profileNames = ["Aarav Sharma", "Aarav", "Sharma"];
   const piiMessage = "Hello, my name is Aarav Sharma. You can call me at 9876543210 or email me at aarav@example.com.";
@@ -289,9 +464,9 @@ try {
   trackedAssert.equal(foodResult.redactedText, foodSentence, "Food sentence must remain 100% unaltered");
 
   // --------------------------------------------------------------------------
-  // TEST 8: FakeProvider Request Recording & Scripted Playback
+  // TEST 11: FakeProvider Request Recording & Scripted Playback
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 8] FakeProvider Recording & Scripted Playback");
+  console.log("\n[TEST 11] FakeProvider Recording & Scripted Playback");
 
   const fakeProvider = new FakeProvider();
   trackedAssert.equal(fakeProvider.providerName, "FakeProvider", "Provider name must be FakeProvider");
