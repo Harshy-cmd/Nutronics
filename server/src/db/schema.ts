@@ -229,22 +229,29 @@ populateIngredientsIfMissing(db);
 
 const safetyCols = (db.prepare("PRAGMA table_info(safety_events)").all() as { name: string }[]).map(c => c.name);
 if (safetyCols.includes("trigger_phrase") || safetyCols.includes("trigger_text")) {
-  db.exec(`
-    BEGIN TRANSACTION;
-    CREATE TABLE IF NOT EXISTS safety_events_v2 (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      user_id TEXT NOT NULL,
-      event_type TEXT NOT NULL,
-      language TEXT NOT NULL,
-      rule_id TEXT NOT NULL,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      FOREIGN KEY(user_id) REFERENCES users(id)
-    );
-    INSERT INTO safety_events_v2 SELECT id, user_id, event_type, language, COALESCE(rule_id, 'UNKNOWN'), created_at FROM safety_events;
-    DROP TABLE safety_events;
-    ALTER TABLE safety_events_v2 RENAME TO safety_events;
-    COMMIT;
-  `);
+  try {
+    db.exec(`
+      BEGIN TRANSACTION;
+      CREATE TABLE IF NOT EXISTS safety_events_v2 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        language TEXT NOT NULL,
+        rule_id TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(user_id) REFERENCES users(id)
+      );
+      INSERT INTO safety_events_v2 SELECT id, user_id, event_type, language, COALESCE(rule_id, 'UNKNOWN'), created_at FROM safety_events;
+      DROP TABLE safety_events;
+      ALTER TABLE safety_events_v2 RENAME TO safety_events;
+      COMMIT;
+    `);
+  } catch (migrationErr) {
+    try {
+      db.exec("ROLLBACK;");
+    } catch {}
+    throw migrationErr;
+  }
 }
 
 // Ensure doctor_approvals allows NULL doctor_id and handles target_type migration
