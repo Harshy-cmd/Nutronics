@@ -134,6 +134,7 @@ async function runRouteTests() {
     assistant: {
       provider: fakeProvider,
       rateLimitMax: 3, // Lower cap to test 429
+      emergencyRateLimitMax: 2, // Low cap to test emergency flood protection
       windowMs: 60000,
     },
   });
@@ -242,10 +243,23 @@ async function runRouteTests() {
     // Req 5: EMERGENCY message while rate limited!
     // Deterministic emergency check runs BEFORE rate limiting, so emergency passes!
     const emergencyMsg = "I have sudden severe crushing chest pain, difficulty breathing, and fainting";
-    const emergencyRes = await api("/api/patient/assistant/ask", { method: "POST", token: tokenPatientA, body: { message: emergencyMsg } });
-    tracked.equal(emergencyRes.status, 200, "Emergency message MUST pass even when rate-limited (200)");
-    tracked.equal(emergencyRes.data?.replyKind, "EMERGENCY", "Emergency response replyKind is EMERGENCY");
-    tracked.deepEqual(emergencyRes.data?.tags, ["Safety guidance"], "Emergency response tags contain Safety guidance");
+    const emergencyRes1 = await api("/api/patient/assistant/ask", { method: "POST", token: tokenPatientA, body: { message: emergencyMsg } });
+    tracked.equal(emergencyRes1.status, 200, "Emergency message 1 MUST pass even when rate-limited (200)");
+    tracked.equal(emergencyRes1.data?.replyKind, "EMERGENCY", "Emergency response replyKind is EMERGENCY");
+    tracked.deepEqual(emergencyRes1.data?.tags, ["Safety guidance"], "Emergency response tags contain Safety guidance");
+
+    // Second emergency request within cap (2)
+    const emergencyRes2 = await api("/api/patient/assistant/ask", { method: "POST", token: tokenPatientA, body: { message: emergencyMsg } });
+    tracked.equal(emergencyRes2.status, 200, "Emergency message 2 within emergency cap passes (200)");
+
+    // Third emergency request exceeds emergency ceiling (2) -> 429 prevents DB flooding
+    const emergencyRes3 = await api("/api/patient/assistant/ask", { method: "POST", token: tokenPatientA, body: { message: emergencyMsg } });
+    tracked.equal(emergencyRes3.status, 429, "Emergency message 3 exceeding emergency cap receives 429 (DB flood protection)");
+
+    // Client Contract Compatibility checks on standard ask response
+    tracked.equal(r1.data.answer, r1.data.reply, "Response includes legacy 'answer' field matching 'reply'");
+    tracked.equal(r1.data.verificationStatus, "PENDING", "Response includes legacy 'verificationStatus': 'PENDING' (prevents Badge default to VERIFIED)");
+    tracked.equal(r1.data.food, null, "Response includes legacy 'food': null");
 
     // Req 6: Subsequent non-emergency message is STILL rate-limited (429)
     const r6 = await api("/api/patient/assistant/ask", { method: "POST", token: tokenPatientA, body: { message: "Tell me about grapes" } });
@@ -353,6 +367,21 @@ async function runRouteTests() {
     ).all(patientAId, testConvId) as any[];
     tracked.equal(pendingRows.length, 2, "Exactly two pending review rows exist for testConvId (one per reason_code)");
 
+    // Verify item_type is 'MESSAGE' matching doctor_approvals target_type
+    tracked.equal(pendingRows[0].item_type, "MESSAGE", "Review queue item_type is 'MESSAGE'");
+    tracked.equal(pendingRows[1].item_type, "MESSAGE", "Review queue item_type is 'MESSAGE'");
+
+    // Doctor Assignment Logic tests: exactly one -> doctor_id, zero -> null, multiple -> null
+    tracked.equal(chatRepository.getAssignedDoctorId(patientAId), doctorId, "Patient A with exactly 1 assigned doctor returns doctorId");
+    tracked.equal(chatRepository.getAssignedDoctorId(patientBId), null, "Patient B with 0 assigned doctors returns null");
+
+    // Assign a second doctor to Patient A to test multiple assignments -> null
+    db.prepare("INSERT INTO users(id, role, name, email, password, active) VALUES('user-doctor-2', 'DOCTOR', 'Dr. Jones', 'drjones@example.com', 'hash', 1)").run();
+    db.prepare("INSERT INTO doctor_patient_assignments(doctor_id, patient_id) VALUES('user-doctor-2', ?)").run(patientAId);
+    tracked.equal(chatRepository.getAssignedDoctorId(patientAId), null, "Patient with multiple assigned doctors returns null");
+    db.prepare("DELETE FROM doctor_patient_assignments WHERE doctor_id = 'user-doctor-2' AND patient_id = ?").run(patientAId);
+    tracked.equal(chatRepository.getAssignedDoctorId(patientAId), doctorId, "Restored single doctor returns doctorId");
+
     // Verify assigned_doctor_id was set from doctor assignment
     tracked.equal(pendingRows[0].assigned_doctor_id, doctorId, "assigned_doctor_id matches assigned doctor");
 
@@ -392,6 +421,8 @@ async function runRouteTests() {
       "SELECT * FROM review_queue WHERE user_id = ? AND status = 'PENDING' AND reason_code = 'CANNOT_EVALUATE_LIMITS'"
     ).get(patientCkdId) as any;
     tracked.ok(Boolean(ckdReviewRow), "Pending review row enqueued with reason_code CANNOT_EVALUATE_LIMITS");
+    tracked.equal(ckdReviewRow.item_type, "MESSAGE", "CKD pending review row item_type is 'MESSAGE'");
+    tracked.ok(Number(ckdReviewRow.item_id) > 0, "CKD pending review row item_id matches messages.id");
 
     // ------------------------------------------------------------------------
     // SECTION 10: Ungrounded Number -> Offline Guidance & NO Queue Row

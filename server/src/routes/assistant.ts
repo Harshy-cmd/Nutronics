@@ -16,6 +16,7 @@ const askSchema = z.object({
 export interface AssistantRouterOptions {
   provider?: LLMProvider;
   rateLimitMax?: number;
+  emergencyRateLimitMax?: number;
   windowMs?: number;
 }
 
@@ -23,10 +24,12 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
   const router = Router();
   const orchestrator = new AssistantOrchestrator(options.provider);
   const rateLimitMax = options.rateLimitMax ?? 10;
+  const emergencyRateLimitMax = options.emergencyRateLimitMax ?? 30;
   const windowMs = options.windowMs ?? 60 * 1000;
 
   // In-memory rate limiting per user ID
   const rateLimitBuckets = new Map<string, number[]>();
+  const emergencyRateLimitBuckets = new Map<string, number[]>();
 
   function isRateLimited(userId: string): boolean {
     const now = Date.now();
@@ -39,6 +42,20 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
     }
     timestamps.push(now);
     rateLimitBuckets.set(userId, timestamps);
+    return false;
+  }
+
+  function isEmergencyRateLimited(userId: string): boolean {
+    const now = Date.now();
+    const windowStart = now - windowMs;
+    let timestamps = emergencyRateLimitBuckets.get(userId) || [];
+    timestamps = timestamps.filter(t => t > windowStart);
+    if (timestamps.length >= emergencyRateLimitMax) {
+      emergencyRateLimitBuckets.set(userId, timestamps);
+      return true;
+    }
+    timestamps.push(now);
+    emergencyRateLimitBuckets.set(userId, timestamps);
     return false;
   }
 
@@ -56,8 +73,14 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
     const emergency = checkEmergency(message);
     const isEmergency = emergency.isEmergency;
 
-    // 3. Rate limiting (skipped for emergencies)
-    if (!isEmergency) {
+    // 3. Rate limiting (emergency has its own generous ceiling to prevent DB flooding)
+    if (isEmergency) {
+      if (isEmergencyRateLimited(userId)) {
+        return res.status(429).json({
+          error: "Emergency request limit exceeded. If you are experiencing a medical emergency, please contact emergency services immediately.",
+        });
+      }
+    } else {
       if (isRateLimited(userId)) {
         return res.status(429).json({ error: "Rate limit exceeded. Please try again later." });
       }
@@ -170,6 +193,10 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
 
     return res.json({
       reply: response.replyText,
+      // Client contract compatibility fields for legacy Assistant.tsx
+      answer: response.replyText,
+      verificationStatus: "PENDING",
+      food: null,
       conversationId,
       trustLabel: safeTrustLabel,
       tags: response.tags,
