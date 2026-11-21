@@ -91,7 +91,7 @@ export function toFoodItem(row: any): FoodItem | null {
   const hasServingDescriptor = /\b(medium|small|large|cup|roti|dosa|idli|fillet|breast|oz|slice|piece)\b/i.test(row.servingSize || "");
 
   let nutrientBasis: "per_100g" | "per_serving" = "per_serving";
-  if (isExact100gWithoutModifier && !hasServingDescriptor && (row.source === "IFCT2017" || row.source === "USDA")) {
+  if (isExact100gWithoutModifier && !hasServingDescriptor && (row.source === "IFCT2017" || row.source === "USDA_FDC" || row.source === "USDA")) {
     nutrientBasis = "per_100g";
     servingGrams = 100;
   } else {

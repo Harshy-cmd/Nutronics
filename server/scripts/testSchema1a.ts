@@ -176,6 +176,28 @@ async function runTestSuite() {
     trackedAssert.equal(banana150g.nutrientBasis, "per_serving", "Banana '1 medium (150g)' must have nutrientBasis='per_serving' derived from servingSize data");
     trackedAssert.equal(banana150g.servingGrams, 150, "150g portion banana servingGrams must be 150g");
 
+    // Test USDA_FDC item with exact '100 g' and no portion descriptor receives per_100g basis
+    const usdaItem = toFoodItem({
+      id: "usda-test-1",
+      name: "Broccoli, raw",
+      category: "Vegetables",
+      servingSize: "100 g",
+      calories: 34,
+      proteinG: 2.8,
+      carbsG: 6.6,
+      fatG: 0.4,
+      fiberG: 2.6,
+      sodiumMg: 33,
+      sugarG: 1.7,
+      potassiumMg: 316,
+      phosphorusMg: 66,
+      source: "USDA_FDC",
+      isEstimated: 0,
+      ingredients: '["Broccoli"]',
+    })!;
+    trackedAssert.equal(usdaItem.nutrientBasis, "per_100g", "USDA_FDC item with exact '100 g' must have nutrientBasis='per_100g'");
+    trackedAssert.equal(usdaItem.servingGrams, 100, "USDA_FDC item with '100 g' must have servingGrams=100");
+
     // Verify Upma recipe ingredients in database
     const upma = foodRepository.getById("food-008")!;
     trackedAssert(upma !== null, "Upma must exist");
