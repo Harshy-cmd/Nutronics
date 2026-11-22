@@ -432,6 +432,12 @@ async function main() {
       }
 
       console.log(`  replyPreview:   "${response.replyText.replace(/\r?\n/g, " ").slice(0, 100)}..."`);
+      if (response.validationIssues && response.validationIssues.length > 0) {
+        console.log(`  Orchestrator rejected claims (${response.validationIssues.length}):`);
+        for (const issue of response.validationIssues) {
+          console.log(`    [Rejected Claim]: claim="${issue.claim}" (num: ${issue.claimedNumber}, nutrient: ${issue.nutrientOrMetric}) -> ${issue.reason}`);
+        }
+      }
 
       summaryRows.push({
         id: q.id,

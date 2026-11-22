@@ -1,5 +1,6 @@
 import { type EmergencyCategory, type LanguageMode, type HelplineResource } from "../emergencyPhrases.js";
 import { type LLMProvider } from "../llm/types.js";
+import { type ValidationIssue } from "../nutrition/numberValidator.js";
 
 export type AssistantIntent =
   | "nutrition_question"
@@ -84,4 +85,5 @@ export interface AssistantResponse {
   toolEvidence?: ToolEvidenceItem[];
   errorDetail?: string;
   errorStatus?: number;
+  validationIssues?: ValidationIssue[];
 }

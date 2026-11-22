@@ -1155,8 +1155,37 @@ try {
   trackedAssert.equal(inventedTofuResp.replyKind, "OFFLINE", "Invented tofu number triggers OFFLINE fallback");
   trackedAssert.equal(inventedTofuResp.trustLabel, null, "Invented tofu number fallback has trustLabel null");
   trackedAssert(inventedTofuResp.tags.includes("Offline guidance"), "Invented tofu number fallback has 'Offline guidance' tag");
-  trackedAssert.equal(inventedTofuResp.requiresDoctorReview, false, "Invented tofu number does NOT create review queue row");
+  trackedAssert.equal(inventedTofuResp.requiresDoctorReview, false, "Invented tofu number does NOT create review queue row for healthy query");
   trackedAssert(!inventedTofuResp.replyText.includes("85"), "Hallucinated tofu number 85 is completely absent from reply");
+  trackedAssert(Array.isArray(inventedTofuResp.validationIssues) && inventedTofuResp.validationIssues.length > 0, "Healthy ungrounded rejection captures diagnostic validationIssues");
+
+  // Negative Test B: Dialysis query with ungrounded number MUST require doctor review (Item 1 requirement)
+  const dialysisRejectedProvider = new FakeProvider();
+  dialysisRejectedProvider.enqueueResponse({
+    text: "Looking up banana for dialysis.",
+    toolCalls: [{ id: "c-dialysis", name: "get_food_nutrition", args: { food_id: "food-018", grams: 200 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  dialysisRejectedProvider.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+  dialysisRejectedProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "200g banana has 612 mg potassium, which is 30% of your daily allowance.",
+      referencedFoodIds: ["food-018"],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const dialysisRejectedOrchestrator = new AssistantOrchestrator(dialysisRejectedProvider);
+  const dialysisRejectedResp = await dialysisRejectedOrchestrator.processMessage({
+    userId: "patient-1", // CKD profile
+    message: "Can a dialysis patient have 200g banana daily?",
+  });
+  trackedAssert.equal(dialysisRejectedResp.executionStatus, "UNGROUNDED_REJECTED", "Dialysis ungrounded rejection status is UNGROUNDED_REJECTED");
+  trackedAssert.equal(dialysisRejectedResp.requiresDoctorReview, true, "Dialysis ungrounded rejection requires doctor review");
+  trackedAssert(dialysisRejectedResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Dialysis ungrounded review reason includes SPECIAL_POPULATION_FLAGGED");
+  trackedAssert.equal(dialysisRejectedResp.trustLabel, null, "Dialysis ungrounded rejection trustLabel is null");
+  trackedAssert(Array.isArray(dialysisRejectedResp.validationIssues) && dialysisRejectedResp.validationIssues.length > 0, "Dialysis ungrounded rejection captures diagnostic validationIssues");
 
   // Scenario 5: South Indian Breakfast (Idli food-003, Sambar food-005)
   const breakfastProvider = new FakeProvider();

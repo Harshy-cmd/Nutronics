@@ -602,6 +602,7 @@ async function runRouteTests() {
     tracked.equal(tofuRes.data.requiresDoctorReview, false, "Ungrounded number does NOT require doctor review");
     tracked.equal(tofuRes.data.errorDetail, undefined, "errorDetail MUST be absent from HTTP response body on fallback");
     tracked.equal(tofuRes.data.errorStatus, undefined, "errorStatus MUST be absent from HTTP response body on fallback");
+    tracked.equal(tofuRes.data.validationIssues, undefined, "validationIssues MUST be absent from HTTP response body on fallback");
 
     // Confirm no queue row was added
     const postReviewsB = db.prepare("SELECT COUNT(*) n FROM review_queue WHERE user_id = ?").get(patientBId) as any;

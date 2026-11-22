@@ -603,8 +603,15 @@ Important:
 
       // UNGROUNDED NUMBER RULE: The reply must be REJECTED and replaced by an Offline guidance
       // fallback that does NOT contain the model's ungrounded number!
-      // Tags carry ["Offline guidance"], trustLabel is null, requiresDoctorReview is false (no doctor review queue spam).
+      // Tags carry ["Offline guidance"], trustLabel is null.
+      // Re-routes to doctor review if patient has sensitive condition or query matches high-risk pattern.
       if (!validationResult.valid) {
+        const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
+          userId,
+          message,
+          isHighRiskCondition
+        );
+
         return {
           replyText:
             "We could not verify the exact nutrient quantities for this item against our clinical database. For safe portion and nutrient tracking, please consult your healthcare provider or dietitian.",
@@ -615,9 +622,11 @@ Important:
           language,
           intent,
           referencedFoodIds: Array.from(referencedFoodIds),
-          requiresDoctorReview: false,
+          requiresDoctorReview: requiresReview,
+          reviewReasons: requiresReview ? reviewReasons : undefined,
           executionStatus: "UNGROUNDED_REJECTED",
           toolEvidence: toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value })),
+          validationIssues: validationResult.issues,
         };
       }
 
@@ -774,26 +783,24 @@ Important:
   }
 
   /**
-   * Offline Deterministic Guidance Handler
-   * Dispatched when canCallExternalProvider returns false or on provider errors.
+   * Shared offline review routing evaluation.
+   * Evaluates whether an offline fallback response (either due to provider failure or ungrounded number rejection)
+   * must be enqueued for doctor review.
+   * Enqueues if:
+   * (a) stored conditions include CKD, DIALYSIS, PREGNANCY, or DIABETES, OR
+   * (b) the query matches CKD/dialysis/pregnancy/diabetes-specific patterns (or isHighRiskCondition), OR
+   * (c) user has CKD without prescribed potassium/phosphorus limits.
+   * Healthy and benign queries remain requiresReview: false.
    */
-  private handleOfflineGuidance(
+  private evaluateOfflineReviewRouting(
     userId: string,
     message: string,
-    intent: AssistantIntent,
-    language: LanguageMode,
-    isHighRiskCondition = false,
-    allowContext = false
-  ): AssistantResponse {
+    isHighRiskCondition = false
+  ): { requiresReview: boolean; reviewReasons: ReviewReasonCode[] } {
     const user = userRepository.getById(userId);
-    let trustLabel: "AI-generated" | "Needs review" | null = null;
     let requiresReview = false;
     const reviewReasons: ReviewReasonCode[] = [];
 
-    // Offline review routing:
-    // Enqueue for doctor review only if:
-    // (a) stored conditions include CKD, DIALYSIS, PREGNANCY, or DIABETES, OR
-    // (b) the query matches CKD/dialysis/pregnancy/diabetes-specific patterns (not bare potassium or phosphorus)
     const SENSITIVE_CONDITIONS = ["CKD", "DIALYSIS", "PREGNANCY", "DIABETES"];
     const hasSensitiveCondition = Boolean(
       user?.conditions?.some((c: string) =>
@@ -808,7 +815,6 @@ Important:
       reviewReasons.push("SPECIAL_POPULATION_FLAGGED");
     }
 
-    // Check if user is CKD without limits or high risk condition
     if (user && user.conditions.includes("CKD")) {
       const hasPotassium = user.clinicalLimits?.maxPotassiumMg !== undefined;
       const hasPhosphorus = user.clinicalLimits?.maxPhosphorusMg !== undefined;
@@ -822,6 +828,31 @@ Important:
       requiresReview = true;
       reviewReasons.push("SPECIAL_POPULATION_FLAGGED");
     }
+
+    return {
+      requiresReview,
+      reviewReasons: Array.from(new Set(reviewReasons)),
+    };
+  }
+
+  /**
+   * Offline Deterministic Guidance Handler
+   * Dispatched when canCallExternalProvider returns false or on provider errors.
+   */
+  private handleOfflineGuidance(
+    userId: string,
+    message: string,
+    intent: AssistantIntent,
+    language: LanguageMode,
+    isHighRiskCondition = false,
+    allowContext = false
+  ): AssistantResponse {
+    let trustLabel: "AI-generated" | "Needs review" | null = null;
+    const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
+      userId,
+      message,
+      isHighRiskCondition
+    );
 
     // Call deterministic guidance from aiEngine.ts (the ONLY source of offline guidance bodies)
     const offlineResult = answerFor(userId, message, allowContext);
@@ -838,7 +869,7 @@ Important:
       intent,
       referencedFoodIds,
       requiresDoctorReview: requiresReview,
-      reviewReasons: requiresReview ? Array.from(new Set(reviewReasons)) : undefined,
+      reviewReasons: requiresReview ? reviewReasons : undefined,
       executionStatus: "FALLBACK_OFFLINE",
     };
   }
