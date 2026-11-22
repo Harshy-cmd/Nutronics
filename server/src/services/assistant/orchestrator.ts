@@ -638,7 +638,13 @@ Important:
           requiresDoctorReview: requiresReview,
           reviewReasons: requiresReview ? reviewReasons : undefined,
           executionStatus: "UNGROUNDED_REJECTED",
-          toolEvidence: toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value })),
+          toolEvidence: toolGroundTruths.map((gt) => ({
+            foodId: gt.foodId,
+            nutrient: gt.nutrient,
+            value: gt.value,
+            portionGrams: gt.portionGrams,
+            unit: gt.unit,
+          })),
           validationIssues: validationResult.issues,
         };
       }
@@ -727,7 +733,13 @@ Important:
         reviewReasons: requiresDoctorReview ? Array.from(new Set(reviewReasons)) : undefined,
         executionStatus: "SUCCESS",
         safetyRuleId,
-        toolEvidence: toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value })),
+        toolEvidence: toolGroundTruths.map((gt) => ({
+          foodId: gt.foodId,
+          nutrient: gt.nutrient,
+          value: gt.value,
+          portionGrams: gt.portionGrams,
+          unit: gt.unit,
+        })),
       };
     } catch (err: any) {
       // Step 6 / Provider error handling (timeout, 5xx, 429, budget limit, global limiter) -> graceful offline fallback

@@ -62,6 +62,8 @@ export interface ToolEvidenceItem {
   foodId?: string;
   nutrient: string;
   value: number;
+  portionGrams?: number;
+  unit?: string;
 }
 
 /**

@@ -221,6 +221,20 @@ async function main() {
   // MODE 2: Question Execution Mode (when GEMINI_MODEL is set)
   console.log(`\n--- MODE 2: Executing 4 Scripted Questions using model "${process.env.GEMINI_MODEL}" ---`);
 
+  // Pre-flight check: print model string, timeouts, key existence (WITHOUT printing key value), and verify model
+  console.log("\n--- Pre-Flight Configuration Verification ---");
+  console.log(`  Model string:         ${process.env.GEMINI_MODEL}`);
+  console.log(`  AI_MESSAGE_TIMEOUT:   ${process.env.AI_MESSAGE_TIMEOUT ?? "(default: 30000ms)"}`);
+  console.log(`  AI_REQUEST_TIMEOUT:   ${process.env.AI_REQUEST_TIMEOUT ?? "(default: 15000ms)"}`);
+  const hasKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+  console.log(`  GEMINI_API_KEY is set: ${hasKey}`);
+
+  if (process.env.GEMINI_MODEL !== "gemini-3.5-flash-lite") {
+    console.error(`FATAL: Model is not gemini-3.5-flash-lite (found: "${process.env.GEMINI_MODEL}"). Halting.`);
+    process.exitCode = 1;
+    return;
+  }
+
   // Pre-flight check: print scratch DB profiles, consent status, and doctor assignments
   console.log("\n--- Scratch DB Pre-Flight Profiles & Consent Check ---");
   for (const uid of ["patient-2", "patient-1"]) {
@@ -364,12 +378,14 @@ async function main() {
       }
 
       // Check review queue status in scratch DB
+      const messageReviewRows = db.prepare("SELECT * FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ?").all(String(assistantMsgId)) as any[];
       const userReviewQueue = db.prepare("SELECT * FROM review_queue WHERE user_id = ?").all(currentUserId) as any[];
-      console.log(`  requiresDoctorReview: ${response.requiresDoctorReview}`);
-      console.log(`  reviewReasons:        ${JSON.stringify(response.reviewReasons || [])}`);
-      console.log(`  reviewQueueCount:     ${userReviewQueue.length}`);
-      if (userReviewQueue.length > 0) {
-        for (const item of userReviewQueue) {
+      console.log(`  requiresDoctorReview:     ${response.requiresDoctorReview}`);
+      console.log(`  reviewReasons:            ${JSON.stringify(response.reviewReasons || [])}`);
+      console.log(`  messageReviewQueueCount:  ${messageReviewRows.length} (expect ${response.requiresDoctorReview ? 1 : 0})`);
+      console.log(`  totalUserReviewQueueCount:${userReviewQueue.length}`);
+      if (messageReviewRows.length > 0) {
+        for (const item of messageReviewRows) {
           console.log(`    [ReviewQueue Item #${item.id}] itemType=${item.item_type} itemId=${item.item_id} reasonCode=${item.reason_code} status=${item.status} doctor=${item.assigned_doctor_id}`);
         }
       }
@@ -410,11 +426,25 @@ async function main() {
         console.log(`  Extracted numbers in reply: [${extractedDisplays.join(", ")}]`);
       }
 
+      // Check whether each extracted number matches tool output
+      for (const claim of extractedClaims) {
+        const matchingGt = (response.toolEvidence || []).find(
+          (te) => Math.abs(te.value - claim.rawNum) < 0.05 || (Number.isInteger(claim.rawNum) && (claim.rawNum === Math.floor(te.value) || claim.rawNum === Math.round(te.value)))
+        );
+        if (matchingGt) {
+          console.log(`    Claim "${claim.fullClaim}": MATCHES tool output (${matchingGt.nutrient}: ${matchingGt.value}${matchingGt.portionGrams ? ` for ${matchingGt.portionGrams}g` : ""})`);
+        } else {
+          console.log(`    Claim "${claim.fullClaim}": NO MATCH in tool output`);
+        }
+      }
+
       // Run validator directly against toolEvidence collected by the orchestrator (content-free)
       const toolGroundTruths = (response.toolEvidence || []).map((te) => ({
         foodId: te.foodId,
         nutrient: te.nutrient,
         value: te.value,
+        portionGrams: te.portionGrams,
+        unit: te.unit,
       }));
 
       const valResult = validateNutrientNumbers(response.replyText, {
@@ -429,9 +459,20 @@ async function main() {
 
       console.log(`  replyPreview:   "${response.replyText.replace(/\r?\n/g, " ").slice(0, 100)}..."`);
       if (response.validationIssues && response.validationIssues.length > 0) {
-        console.log(`  Orchestrator rejected claims (${response.validationIssues.length}):`);
+        console.log(`  validationIssues (${response.validationIssues.length}):`);
         for (const issue of response.validationIssues) {
-          console.log(`    [Rejected Claim]: claim="${issue.claim}" (num: ${issue.claimedNumber}, nutrient: ${issue.nutrientOrMetric}) -> ${issue.reason}`);
+          let nearestGt = "none";
+          if (response.toolEvidence && response.toolEvidence.length > 0) {
+            let minDiff = Infinity;
+            for (const te of response.toolEvidence) {
+              const diff = Math.abs(te.value - issue.claimedNumber);
+              if (diff < minDiff) {
+                minDiff = diff;
+                nearestGt = `${te.nutrient}=${te.value}${te.portionGrams ? ` for ${te.portionGrams}g` : ""}`;
+              }
+            }
+          }
+          console.log(`    [Validation Issue]: number=${issue.claimedNumber}, unit=${issue.claim.replace(/^[0-9.]+\s*/, '')}, metric="${issue.nutrientOrMetric}", nearestGroundTruth="${nearestGt}", reason="${issue.reason}"`);
         }
       }
 
