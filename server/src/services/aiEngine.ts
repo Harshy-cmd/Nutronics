@@ -15,39 +15,12 @@ export function matchesFoodToken(text: string, foodName: string): boolean {
   return regex.test(text);
 }
 
-// Clinical Topic Patterns (English, Hindi, Kannada) for offline detection
-export const CLINICAL_FALLBACK_PATTERNS = [
-  // CKD / Kidney / Renal
-  /\b(ckd|chronic\s+kidney\s+disease|kidney|renal|nephrology|nephrologist|creatinine|gfr|egfr)\b/i,
-  /(किडनी|गुर्दे|गुर्दा|वृक्क)/u,
-  /\b(kidney|gurde|gurda)\b/i,
-  /(ಕಿಡ್ನಿ|ಮೂತ್ರಪಿಂಡ)/u,
-  /\b(mootrapinda|muthrapinda)\b/i,
+import {
+  CLINICAL_FALLBACK_PATTERNS,
+  isClinicalTopicQuestion,
+} from "./assistant/highRiskGate.js";
 
-  // Dialysis
-  /\b(dialysis|hemodialysis|peritoneal\s+dialysis)\b/i,
-  /(डायलिसिस)/u,
-  /(ಡಯಾಲಿಸಿಸ್)/u,
-
-  // Potassium & Phosphorus
-  /\b(potassium|phosphorus|phosphate)\b/i,
-  /(पोटैशियम|फास्फोरस|फॉस्फेट)/u,
-  /(ಪೊಟ್ಯಾಸಿಯಮ್|ರಂಜಕ|ಫಾಸ್ಫೇಟ್)/u,
-
-  // Diabetes / Blood Sugar
-  /\b(diabetes|diabetic|blood\s*sugar|glycemic|insulin|hba1c)\b/i,
-  /(डायबिटीज|मधुमेह|शुगर|इंसुलिन)/u,
-  /(ಮಧುಮೇಹ|ಸಕ್ಕರೆ\s*ಕಾಯಿಲೆ|ಇನ್ಸುಲಿನ್)/u,
-
-  // Pregnancy / Lactation
-  /\b(pregnant|pregnancy|trimester|gestational|breastfeeding|lactating)\b/i,
-  /(गर्भावस्था|गर्भवती|स्तनपान)/u,
-  /(ಗರ್ಭಿಣಿ|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)/u,
-];
-
-export function isClinicalTopicQuestion(text: string): boolean {
-  return CLINICAL_FALLBACK_PATTERNS.some((p) => p.test(text));
-}
+export { CLINICAL_FALLBACK_PATTERNS, isClinicalTopicQuestion };
 
 export function answerFor(userId: string, question: string, allowContext: boolean = false) {
   let conditions: string[] = [];

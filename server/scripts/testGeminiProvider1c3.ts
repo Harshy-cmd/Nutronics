@@ -1720,12 +1720,397 @@ async function runTests() {
     );
   }
 
-  // 5. Check behavior when patient with CKD profile asks about banana without explicit clinical keywords
-  const successBananaOnly = await successOrch.processMessage({
+  // 5. Additional 1c-iii.5 Success-Path Tests:
+  // Ensure doctor-1 exists for review queue assignments
+  const existingDoc = db.prepare("SELECT id FROM users WHERE id = 'doctor-1'").get();
+  if (!existingDoc) {
+    db.prepare(`
+      INSERT INTO users (id, name, email, password, role, conditions, allergies)
+      VALUES ('doctor-1', 'Dr. Demo', 'doctor@nutronics.org', 'dummy_hash', 'DOCTOR', '[]', '[]')
+    `).run();
+  }
+
+  // Setup demo test profiles for Dialysis, Pregnancy, and Non-CKD (Healthy)
+  for (const [pid, conds] of [
+    ["patient-dialysis", '["DIALYSIS"]'],
+    ["patient-pregnant", '["PREGNANCY"]'],
+    ["patient-healthy", '[]'],
+  ] as const) {
+    const existing = db.prepare("SELECT id FROM users WHERE id = ?").get(pid);
+    if (!existing) {
+      db.prepare(`
+        INSERT INTO users (id, name, email, password, role, conditions, allergies)
+        VALUES (?, ?, ? || '@example.com', 'dummy_hash', 'PATIENT', ?, '[]')
+      `).run(pid, pid, pid, conds);
+    } else {
+      db.prepare("UPDATE users SET conditions = ? WHERE id = ?").run(conds, pid);
+    }
+    const existingConsent = db.prepare("SELECT id FROM patient_consent WHERE user_id = ?").get(pid);
+    if (!existingConsent) {
+      db.prepare(`
+        INSERT INTO patient_consent (user_id, version, consented, consented_at)
+        VALUES (?, '1.0', 1, datetime('now'))
+      `).run(pid);
+    }
+    db.prepare(`
+      INSERT OR IGNORE INTO doctor_patient_assignments (doctor_id, patient_id)
+      VALUES ('doctor-1', ?)
+    `).run(pid);
+  }
+
+  // (a) CKD profile + banana question without clinical keywords ("Can I eat a banana?")
+  const successBananaCKD = await successOrch.processMessage({
     userId: "patient-1",
     message: "Can I eat a banana?",
   });
-  console.log(`  [CKD Patient Asking 'Can I eat a banana?' without keywords] trustLabel: ${successBananaOnly.trustLabel}, requiresDoctorReview: ${successBananaOnly.requiresDoctorReview}`);
+  assert(
+    successBananaCKD.trustLabel === "Needs review",
+    "CKD profile asking 'Can I eat a banana?' returns 'Needs review'"
+  );
+  assert(
+    successBananaCKD.requiresDoctorReview === true,
+    "CKD profile asking 'Can I eat a banana?' sets requiresDoctorReview to true"
+  );
+  assert(
+    successBananaCKD.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"),
+    "CKD profile asking 'Can I eat a banana?' flags HIGH_RISK_FOOD_ADVICE"
+  );
+
+  // (b) Dialysis profile + banana question -> Needs review + enqueued
+  const successDialysis = await successOrch.processMessage({
+    userId: "patient-dialysis",
+    message: "Can I eat 100g of banana?",
+  });
+  assert(
+    successDialysis.trustLabel === "Needs review",
+    "Dialysis profile asking about banana returns 'Needs review'"
+  );
+  assert(
+    successDialysis.requiresDoctorReview === true,
+    "Dialysis profile asking about banana sets requiresDoctorReview to true"
+  );
+  assert(
+    successDialysis.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"),
+    "Dialysis profile asking about banana flags HIGH_RISK_FOOD_ADVICE"
+  );
+
+  // (c) Pregnancy profile + banana question -> Needs review + enqueued
+  const successPregnant = await successOrch.processMessage({
+    userId: "patient-pregnant",
+    message: "Can I eat a banana?",
+  });
+  assert(
+    successPregnant.trustLabel === "Needs review",
+    "Pregnancy profile asking about banana returns 'Needs review'"
+  );
+  assert(
+    successPregnant.requiresDoctorReview === true,
+    "Pregnancy profile asking about banana sets requiresDoctorReview to true"
+  );
+  assert(
+    successPregnant.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"),
+    "Pregnancy profile asking about banana flags HIGH_RISK_FOOD_ADVICE"
+  );
+
+  // (d) CKD profile with generic no-food education question -> unchanged (AI-generated, not enqueued)
+  const mockEducationProvider = {
+    providerName: "gemini",
+    generateResponse: async () => ({
+      text: JSON.stringify({
+        replyText: "Chronic kidney disease affects how the kidneys filter waste and balance minerals.",
+        referencedFoodIds: [],
+        suggestedFollowUps: ["What are CKD stages?"],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    }),
+  };
+  const eduOrch = new AssistantOrchestrator(mockEducationProvider as any, { maxToolIterations: 1 });
+  const successEduCKD = await eduOrch.processMessage({
+    userId: "patient-1",
+    message: "What is chronic kidney disease?",
+  });
+  assert(
+    successEduCKD.trustLabel === "AI-generated",
+    "CKD profile asking generic no-food education question remains 'AI-generated'"
+  );
+  assert(
+    successEduCKD.requiresDoctorReview === false,
+    "CKD profile asking generic no-food education question does NOT require doctor review"
+  );
+
+  // (e) Non-CKD profile with "how much potassium in a banana" -> AI-generated, not enqueued
+  const mockPotassiumProvider = {
+    providerName: "gemini",
+    generateResponse: async () => ({
+      text: JSON.stringify({
+        replyText: "Bananas are rich in potassium and provide dietary fiber.",
+        referencedFoodIds: ["food-018"],
+        suggestedFollowUps: ["Check another food"],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    }),
+  };
+  const potOrch = new AssistantOrchestrator(mockPotassiumProvider as any, { maxToolIterations: 1 });
+  const successPotassiumHealthy = await potOrch.processMessage({
+    userId: "patient-healthy",
+    message: "How much potassium is in a banana?",
+  });
+  assert(
+    successPotassiumHealthy.trustLabel === "AI-generated",
+    "Non-CKD profile asking 'how much potassium in a banana' returns 'AI-generated'"
+  );
+  assert(
+    successPotassiumHealthy.requiresDoctorReview === false,
+    "Non-CKD profile asking 'how much potassium in a banana' does NOT require doctor review"
+  );
+
+  // =========================================================================
+  // SECTION 17: REGRESSION TESTS FOR FALSE-POSITIVE AVOIDANCE & OFFLINE ROUTING
+  // =========================================================================
+  console.log("\n--- SECTION 17: REGRESSION TESTS FOR FALSE-POSITIVE FIXES ---");
+
+  // (1) Rajma / kidney beans on success path -> not enqueued, AI-generated
+  const mockRajmaProvider = {
+    providerName: "gemini",
+    generateResponse: async () => ({
+      text: JSON.stringify({
+        replyText: "100g cooked rajma provides dietary protein, complex carbohydrates, and fiber.",
+        referencedFoodIds: ["food-040"],
+        suggestedFollowUps: ["Check another legume"],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    }),
+  };
+  const rajmaOrch = new AssistantOrchestrator(mockRajmaProvider as any, { maxToolIterations: 1 });
+  const rajmaSuccess = await rajmaOrch.processMessage({
+    userId: "patient-healthy",
+    message: "calories in 100g rajma (kidney beans)",
+  });
+  assert(
+    rajmaSuccess.trustLabel === "AI-generated",
+    "Healthy profile asking about rajma (kidney beans) on success path returns 'AI-generated'"
+  );
+  assert(
+    rajmaSuccess.requiresDoctorReview === false,
+    "Healthy profile asking about rajma (kidney beans) on success path does NOT require doctor review"
+  );
+
+  // (2) Rajma / kidney beans on offline fallback path -> general food fallback, NOT enqueued
+  const offlineOrch = new AssistantOrchestrator(null as any);
+  const rajmaOffline = await offlineOrch.processMessage({
+    userId: "patient-healthy",
+    message: "calories in 100g rajma (kidney beans)",
+  });
+  assert(
+    rajmaOffline.requiresDoctorReview === false,
+    "Healthy profile asking about rajma (kidney beans) on offline fallback does NOT require doctor review"
+  );
+  assert(
+    rajmaOffline.replyText.includes("cannot verify nutritional information"),
+    "Healthy profile asking about rajma (kidney beans) receives neutral food offline message"
+  );
+
+  // (3) "kidney beans for CKD" -> flagged as HIGH_RISK_FOOD_ADVICE on success path
+  const ckdRajmaSuccess = await rajmaOrch.processMessage({
+    userId: "patient-healthy",
+    message: "kidney beans for a CKD patient",
+  });
+  assert(
+    ckdRajmaSuccess.trustLabel === "Needs review",
+    "Query 'kidney beans for a CKD patient' sets trustLabel to 'Needs review'"
+  );
+  assert(
+    ckdRajmaSuccess.requiresDoctorReview === true,
+    "Query 'kidney beans for a CKD patient' sets requiresDoctorReview to true"
+  );
+  assert(
+    ckdRajmaSuccess.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"),
+    "Query 'kidney beans for a CKD patient' flags HIGH_RISK_FOOD_ADVICE"
+  );
+
+  // (4) "how much sugar in a banana" on success path -> not enqueued, AI-generated
+  const mockSugarBananaProvider = {
+    providerName: "gemini",
+    generateResponse: async () => ({
+      text: JSON.stringify({
+        replyText: "A medium banana contains natural fruit sugars alongside dietary fiber.",
+        referencedFoodIds: ["food-018"],
+        suggestedFollowUps: ["Check other fruits"],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    }),
+  };
+  const sugarBananaOrch = new AssistantOrchestrator(mockSugarBananaProvider as any, { maxToolIterations: 1 });
+  const sugarBananaSuccess = await sugarBananaOrch.processMessage({
+    userId: "patient-healthy",
+    message: "how much sugar is in a banana",
+  });
+  assert(
+    sugarBananaSuccess.trustLabel === "AI-generated",
+    "Healthy profile asking 'how much sugar is in a banana' on success path returns 'AI-generated'"
+  );
+  assert(
+    sugarBananaSuccess.requiresDoctorReview === false,
+    "Healthy profile asking 'how much sugar is in a banana' does NOT require doctor review"
+  );
+
+  // (5) "how much sugar in a banana" on offline fallback path -> general food fallback, NOT enqueued
+  const sugarBananaOffline = await offlineOrch.processMessage({
+    userId: "patient-healthy",
+    message: "how much sugar is in a banana",
+  });
+  assert(
+    sugarBananaOffline.requiresDoctorReview === false,
+    "Healthy profile asking 'how much sugar is in a banana' on offline fallback does NOT require doctor review"
+  );
+  assert(
+    sugarBananaOffline.replyText.includes("cannot verify nutritional information"),
+    "Healthy profile asking 'how much sugar is in a banana' receives neutral food offline message"
+  );
+
+  // (6) Healthy profile asking potassium while provider fails -> clinical text returned, but NOT enqueued
+  const potassiumOfflineHealthy = await offlineOrch.processMessage({
+    userId: "patient-healthy",
+    message: "How much potassium is in a banana?",
+  });
+  assert(
+    potassiumOfflineHealthy.requiresDoctorReview === false,
+    "Healthy profile asking potassium on offline fallback does NOT require doctor review (no doctor queue spam)"
+  );
+  assert(
+    potassiumOfflineHealthy.replyText.includes("clinical condition management and specific nutrient inquiries"),
+    "Healthy profile asking potassium receives cautious clinical offline guidance"
+  );
+
+  // (7) CKD profile while provider fails -> ENQUEUED with SPECIAL_POPULATION_FLAGGED
+  const potassiumOfflineCKD = await offlineOrch.processMessage({
+    userId: "patient-1",
+    message: "How much potassium is in a banana?",
+  });
+  assert(
+    potassiumOfflineCKD.requiresDoctorReview === true,
+    "CKD profile asking potassium on offline fallback requires doctor review"
+  );
+  assert(
+    potassiumOfflineCKD.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"),
+    "CKD profile on offline fallback flags SPECIAL_POPULATION_FLAGGED"
+  );
+  assert(
+    potassiumOfflineCKD.trustLabel === null,
+    "CKD profile on offline fallback strictly returns trustLabel: null"
+  );
+
+  // (8) Null provider path with CKD profile & high-risk query -> trustLabel strictly null, enqueued
+  const nullProviderOrch = new AssistantOrchestrator(null as any);
+  const nullProviderCKD = await nullProviderOrch.processMessage({
+    userId: "patient-1",
+    message: "Can someone with kidney disease eat bananas?",
+  });
+  assert(
+    nullProviderCKD.trustLabel === null,
+    "Null provider with CKD profile strictly returns trustLabel: null (offline invariant)"
+  );
+  assert(
+    nullProviderCKD.requiresDoctorReview === true,
+    "Null provider with CKD profile requires doctor review"
+  );
+  assert(
+    nullProviderCKD.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"),
+    "Null provider with CKD profile flags SPECIAL_POPULATION_FLAGGED"
+  );
+
+  // (8b) Consent-off path with CKD profile & high-risk query -> trustLabel strictly null, enqueued
+  const prevTerms = process.env.AI_PROVIDER_TERMS_VERIFIED;
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "false";
+  db.prepare(`
+    INSERT OR REPLACE INTO users (id, name, email, password, role, conditions, allergies)
+    VALUES ('patient-ckd-noconsent', 'No Consent CKD', 'noconsent@example.com', 'dummy_hash', 'PATIENT', '["CKD"]', '[]')
+  `).run();
+  db.prepare(`
+    INSERT OR IGNORE INTO doctor_patient_assignments (doctor_id, patient_id)
+    VALUES ('doctor-1', 'patient-ckd-noconsent')
+  `).run();
+
+  const consentOffCKD = await successOrch.processMessage({
+    userId: "patient-ckd-noconsent",
+    message: "Can someone with kidney disease eat bananas?",
+  });
+  process.env.AI_PROVIDER_TERMS_VERIFIED = prevTerms;
+
+  assert(
+    consentOffCKD.trustLabel === null,
+    "Consent-off path with CKD profile strictly returns trustLabel: null (offline invariant)"
+  );
+  assert(
+    consentOffCKD.offlineGuidance === true,
+    "Consent-off path routes to offline guidance"
+  );
+  assert(
+    consentOffCKD.requiresDoctorReview === true,
+    "Consent-off path with CKD profile requires doctor review"
+  );
+  assert(
+    consentOffCKD.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"),
+    "Consent-off path with CKD profile flags SPECIAL_POPULATION_FLAGGED"
+  );
+
+  // (9) "glucose syrup in biscuits" on offline fallback path -> clinical text returned, NOT enqueued
+  const glucoseOffline = await offlineOrch.processMessage({
+    userId: "patient-healthy",
+    message: "glucose syrup in biscuits",
+  });
+  assert(
+    glucoseOffline.requiresDoctorReview === false,
+    "Query 'glucose syrup in biscuits' on offline fallback does NOT require doctor review"
+  );
+  assert(
+    glucoseOffline.trustLabel === null,
+    "Query 'glucose syrup in biscuits' on offline fallback returns trustLabel: null"
+  );
+  assert(
+    glucoseOffline.replyText.includes("clinical condition management and specific nutrient inquiries"),
+    "Query 'glucose syrup in biscuits' receives cautious clinical guidance text"
+  );
+
+  // (10) "glycemic index of banana" on offline fallback path -> clinical text returned, NOT enqueued
+  const glycemicOffline = await offlineOrch.processMessage({
+    userId: "patient-healthy",
+    message: "glycemic index of banana",
+  });
+  assert(
+    glycemicOffline.requiresDoctorReview === false,
+    "Query 'glycemic index of banana' on offline fallback does NOT require doctor review"
+  );
+  assert(
+    glycemicOffline.trustLabel === null,
+    "Query 'glycemic index of banana' on offline fallback returns trustLabel: null"
+  );
+  assert(
+    glycemicOffline.replyText.includes("clinical condition management and specific nutrient inquiries"),
+    "Query 'glycemic index of banana' receives cautious clinical guidance text"
+  );
+
+  // (11) "diabetic, blood sugar" on offline fallback path -> ENQUEUED with SPECIAL_POPULATION_FLAGGED
+  const diabeticOffline = await offlineOrch.processMessage({
+    userId: "patient-healthy",
+    message: "I am diabetic, how does this affect blood sugar?",
+  });
+  assert(
+    diabeticOffline.requiresDoctorReview === true,
+    "Query 'diabetic, blood sugar' on offline fallback requires doctor review"
+  );
+  assert(
+    diabeticOffline.trustLabel === null,
+    "Query 'diabetic, blood sugar' on offline fallback returns trustLabel: null"
+  );
+  assert(
+    diabeticOffline.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"),
+    "Query 'diabetic, blood sugar' flags SPECIAL_POPULATION_FLAGGED"
+  );
 
   console.log(`\n=======================================================`);
   console.log(`✓ ALL 1c-iii GEMINI PROVIDER TESTS PASSED (${assertCount} ASSERTIONS)`);

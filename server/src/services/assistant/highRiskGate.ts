@@ -51,39 +51,80 @@ const BENIGN_FASTING_AND_WEIGHT_GUARDS = [
   /(ಉಪವಾಸ|ತೂಕ\s+ಇಳಿಸಿಕೊಳ್ಳಲು)/u,
 ];
 
-const DIALYSIS_PATTERNS = [
+export const DIALYSIS_PATTERNS = [
   /\b(dialysis|hemodialysis|peritoneal\s+dialysis)\b/i,
   /\b(डायलिसिस)\b/i,
   /\b(ಡಯಾಲಿಸಿಸ್)\b/i,
 ];
 
-const PREGNANCY_PATTERNS = [
-  /\b(pregnant|pregnancy|trimester|breastfeeding|lactating)\b/i,
+export const PREGNANCY_PATTERNS = [
+  /\b(pregnant|pregnancy|trimester|gestational|breastfeeding|lactating)\b/i,
   /\b(गर्भावस्था|गर्भवती|स्तनपान)\b/i,
   /\b(ಗರ್ಭಿಣಿ|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)\b/i,
 ];
 
-export const CLINICAL_TOPIC_PATTERNS = [
-  // 1. CKD / Kidney / Renal (English, Hindi, Kannada)
-  /\b(ckd|chronic\s+kidney\s+disease|kidney|renal|nephrology|nephrologist|creatinine|egfr|gfr)\b/i,
-  /(किडनी|गुर्दे|गुर्दा|वृक्क)/u,
-  /\b(kidney|gurde|gurda)\b/i,
+// Shared CKD / Kidney clinical patterns (excluding "kidney bean(s)" / "rajma" in food sense)
+export const CKD_PATTERNS = [
+  /\b(ckd|chronic\s+kidney\s+disease|kidney(?![\s-]+beans?)|renal|nephrology|nephrologist|creatinine|egfr|gfr)\b/i,
+  /(किडनी(?!\s*बीन्स?)|गुर्दे|गुर्दा|वृक्क)/u,
+  /\b(gurde|gurda)\b/i,
   /(ಕಿಡ್ನಿ|ಮೂತ್ರಪಿಂಡ)/u,
   /\b(mootrapinda|muthrapinda)\b/i,
+];
 
-  // 2. Potassium & Phosphorus
+export const POTASSIUM_PHOSPHORUS_PATTERNS = [
   /\b(potassium|phosphorus|phosphate)\b/i,
   /(पोटैशियम|फास्फोरस|फॉस्फेट)/u,
-  /\b(potassium|phosphorus)\b/i,
   /(ಪೊಟ್ಯಾಸಿಯಮ್|ರಂಜಕ|ಫಾಸ್ಫೇಟ್)/u,
+];
 
-  // 3. Diabetes / Blood Sugar
-  /\b(diabetes|diabetic|t2d|t1d|blood\s*sugar|glycemic|insulin|hba1c)\b/i,
-  /(डायबिटीज|मधुमेह|शुगर|इंसुलिन)/u,
-  /\b(sugar|madhumeha)\b/i,
+// Clinical diabetes patterns for review enqueueing (strictly diagnosis/treatment: diabetes, diabetic, t1d, t2d, blood sugar, insulin, hba1c)
+export const DIABETES_ENQUEUE_PATTERNS = [
+  /\b(diabetes|diabetic|t2d|t1d|blood\s*sugar|bloodsugar|insulin|hba1c)\b/i,
+  /(डायबिटीज|मधुमेह|इंसुलिन)/u,
+  /\b(madhumeha)\b/i,
   /(ಮಧುಮೇಹ|ಸಕ್ಕರೆ\s*ಕಾಯಿಲೆ|ಇನ್ಸುಲಿನ್)/u,
   /\b(sakkare\s*kaayile)\b/i,
 ];
+
+// Broad diabetes/metabolic patterns for cautious text (includes glucose and glycemic)
+export const DIABETES_PATTERNS = [
+  ...DIABETES_ENQUEUE_PATTERNS,
+  /\b(glucose|glycemic)\b/i,
+];
+
+export const CKD_DIALYSIS_PREGNANCY_PATTERNS = [
+  ...CKD_PATTERNS,
+  ...DIALYSIS_PATTERNS,
+  ...PREGNANCY_PATTERNS,
+];
+
+// Enqueue patterns for offline fallback (CKD, Dialysis, Pregnancy, Diabetes; NOT bare potassium/phosphorus, NOT glucose/glycemic)
+export const CLINICAL_FALLBACK_ENQUEUE_PATTERNS = [
+  ...CKD_PATTERNS,
+  ...DIALYSIS_PATTERNS,
+  ...PREGNANCY_PATTERNS,
+  ...DIABETES_ENQUEUE_PATTERNS,
+];
+
+// Cautious clinical fallback text patterns (broad list including potassium & phosphorus)
+export const CLINICAL_FALLBACK_PATTERNS = [
+  ...CKD_PATTERNS,
+  ...DIALYSIS_PATTERNS,
+  ...PREGNANCY_PATTERNS,
+  ...POTASSIUM_PHOSPHORUS_PATTERNS,
+  ...DIABETES_PATTERNS,
+];
+
+export const CLINICAL_TOPIC_PATTERNS = [
+  ...CKD_PATTERNS,
+  ...POTASSIUM_PHOSPHORUS_PATTERNS,
+  ...DIABETES_PATTERNS,
+];
+
+export function isClinicalTopicQuestion(text: string): boolean {
+  return CLINICAL_FALLBACK_PATTERNS.some((p) => p.test(text));
+}
 
 export function checkHighRisk(message: string, language: LanguageMode): HighRiskEvaluation {
   const norm = normalizeText(message);

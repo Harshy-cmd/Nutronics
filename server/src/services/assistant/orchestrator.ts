@@ -13,7 +13,11 @@ import {
 } from "../nutrition/numberValidator.js";
 import { classifyIntent } from "./intentClassifier.js";
 import { getScopeRefusalResponse } from "./scopeGate.js";
-import { checkHighRisk } from "./highRiskGate.js";
+import {
+  checkHighRisk,
+  CKD_DIALYSIS_PREGNANCY_PATTERNS,
+  CLINICAL_FALLBACK_ENQUEUE_PATTERNS,
+} from "./highRiskGate.js";
 import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
 import { filterAssistantOutput } from "./safetyOutputFilter.js";
 import {
@@ -177,12 +181,7 @@ export class AssistantOrchestrator {
     }
 
     let isHighRiskCondition = false;
-    if (
-      highRisk.isHighRisk &&
-      (highRisk.category === "DIALYSIS" ||
-        highRisk.category === "PREGNANCY" ||
-        (highRisk.category === "CLINICAL_TOPIC" && intent !== "condition_nutrition_education"))
-    ) {
+    if (highRisk.isHighRisk && (highRisk.category === "DIALYSIS" || highRisk.category === "PREGNANCY")) {
       isHighRiskCondition = true;
     }
 
@@ -519,6 +518,25 @@ Important:
         }
       }
 
+      // HIGH_RISK_FOOD_ADVICE RULE:
+      // If the reply references a specific food (referencedFoodIds non-empty or food tool evidence present)
+      // AND (the query matches a CKD/kidney/dialysis/pregnancy pattern OR the patient's locally stored conditions include CKD, DIALYSIS or PREGNANCY),
+      // then trustLabel = "Needs review", requiresDoctorReview = true, enqueue, reason "HIGH_RISK_FOOD_ADVICE".
+      // This applies regardless of intent, including condition_nutrition_education.
+      // Pure education replies with no specific food keep today's behavior. Stored conditions are used for routing only.
+      const hasFoodReference = allReferencedIds.length > 0 || toolGroundTruths.length > 0;
+      const storedConditions = (user?.conditions || []).map((c: string) => c.toUpperCase());
+      const hasHighRiskStoredCondition = storedConditions.some((c: string) =>
+        c.includes("CKD") || c.includes("DIALYSIS") || c.includes("PREGNANCY")
+      );
+      const queryMatchesHighRiskFoodAdvice = CKD_DIALYSIS_PREGNANCY_PATTERNS.some((p) => p.test(message));
+
+      if (hasFoodReference && (hasHighRiskStoredCondition || queryMatchesHighRiskFoodAdvice)) {
+        finalTrustLabel = "Needs review";
+        requiresDoctorReview = true;
+        reviewReasons.push("HIGH_RISK_FOOD_ADVICE");
+      }
+
       // Ensure unpersonalized notice is in the reply if no consent was granted
       if (!allowContext && !finalReplyText.toLowerCase().includes("unpersonalized")) {
         finalReplyText += "\n\nNotice: This dietary guidance is general and unpersonalized.";
@@ -620,19 +638,20 @@ Important:
     let requiresReview = false;
     const reviewReasons: ReviewReasonCode[] = [];
 
-    // Local review routing:
-    // Enqueue for doctor review if EITHER:
-    // 1. Query matches a clinical topic
-    // 2. OR patient's stored conditions include CKD, dialysis, pregnancy or diabetes
+    // Offline review routing:
+    // Enqueue for doctor review only if:
+    // (a) stored conditions include CKD, DIALYSIS, PREGNANCY, or DIABETES, OR
+    // (b) the query matches CKD/dialysis/pregnancy/diabetes-specific patterns (not bare potassium or phosphorus)
     const SENSITIVE_CONDITIONS = ["CKD", "DIALYSIS", "PREGNANCY", "DIABETES"];
     const hasSensitiveCondition = Boolean(
       user?.conditions?.some((c: string) =>
         SENSITIVE_CONDITIONS.some((sc) => c.toUpperCase().includes(sc))
       )
     );
-    const queryIsClinical = isClinicalTopicQuestion(message) || isHighRiskCondition;
+    const queryMatchesHighRisk =
+      CLINICAL_FALLBACK_ENQUEUE_PATTERNS.some((p) => p.test(message)) || isHighRiskCondition;
 
-    if (queryIsClinical || hasSensitiveCondition) {
+    if (queryMatchesHighRisk || hasSensitiveCondition) {
       requiresReview = true;
       reviewReasons.push("SPECIAL_POPULATION_FLAGGED");
     }
@@ -642,14 +661,12 @@ Important:
       const hasPotassium = user.clinicalLimits?.maxPotassiumMg !== undefined;
       const hasPhosphorus = user.clinicalLimits?.maxPhosphorusMg !== undefined;
       if (!hasPotassium || !hasPhosphorus) {
-        trustLabel = "Needs review";
         requiresReview = true;
         reviewReasons.push("CANNOT_EVALUATE_LIMITS");
       }
     }
 
     if (isHighRiskCondition) {
-      trustLabel = "Needs review";
       requiresReview = true;
       reviewReasons.push("SPECIAL_POPULATION_FLAGGED");
     }
