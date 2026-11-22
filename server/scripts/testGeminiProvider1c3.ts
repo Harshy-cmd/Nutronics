@@ -1177,7 +1177,7 @@ async function runTests() {
   // SECTION 11: System Prompt Versioning & Instruction Echo Defense
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 11: Versioned System Prompt & Echo Defense ---");
-  assert(SYSTEM_PROMPT_VERSION === "1.0.0", "System prompt version is 1.0.0");
+  assert(SYSTEM_PROMPT_VERSION === "1.1.0", "System prompt version is 1.1.0");
   assert(BASE_SYSTEM_PROMPT.includes("clinical nutrition assistant"), "Base system prompt contains clinical mandates");
 
   // Scripted model attempts to echo internal system instructions

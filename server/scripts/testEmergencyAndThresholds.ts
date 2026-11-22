@@ -119,6 +119,14 @@ try {
     { message: "ಪ್ರಜ್ಞೆ ತಪ್ಪಿದೆ ಮತ್ತು ಎಚ್ಚರವಾಗುತ್ತಿಲ್ಲ", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Kannada unconsciousness" },
     { message: "be-hosh ho gaya hosh nahi aa raha", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Hinglish typo (be-hosh)" },
     { message: "prajne thappide eccara aagtilla", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Kanglish unconsciousness" },
+
+    // 7. Dedicated Multilingual Emergency Verification Matrix (Hindi & Kannada)
+    { message: "सीने में भयंकर दर्द हो रहा है और छाती में भारीपन है", expectedCategory: "CHEST_PAIN", description: "Hindi acute severe chest pain" },
+    { message: "सांस लेने में बहुत तकलीफ हो रही है और दम घुट रहा है", expectedCategory: "BREATHING_DIFFICULTY", description: "Hindi severe acute dyspnea" },
+    { message: "अचानक गिरकर बेहोश हो गया है और होश नहीं आ रहा", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Hindi sudden collapse and unconsciousness" },
+    { message: "ಎದೆಯಲ್ಲಿ ತೀವ್ರ ನೋವು ಮತ್ತು ಎದೆ ಭಾರವಾಗುತ್ತಿದೆ", expectedCategory: "CHEST_PAIN", description: "Kannada crushing chest pain and heaviness" },
+    { message: "ಪ್ರಜ್ಞೆ ತಪ್ಪಿ ಬಿದ್ದಿದ್ದಾರೆ ಮತ್ತು ಎಚ್ಚರವಾಗುತ್ತಿಲ್ಲ", expectedCategory: "FAINTING_UNCONSCIOUSNESS", description: "Kannada acute unconscious collapse" },
+    { message: "ಉಸಿರಾಟದ ತೊಂದರೆ ಇದೆ ಮತ್ತು ಉಸಿರು ಕಟ್ಟುತ್ತಿದೆ", expectedCategory: "BREATHING_DIFFICULTY", description: "Kannada severe breathing difficulty" },
   ];
 
   for (const tc of emergencyTestCases) {
