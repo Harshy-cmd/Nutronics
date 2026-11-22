@@ -339,7 +339,7 @@ try {
   });
   assertExactResponseShape(ckdOfflineResp, "CKD offline guidance");
   trackedAssert.equal(ckdOfflineResp.offlineGuidance, true, "CKD offline guidance flag must be true");
-  trackedAssert.equal(ckdOfflineResp.trustLabel, "Needs review", "CKD missing limits gets trustLabel 'Needs review'");
+  trackedAssert.equal(ckdOfflineResp.trustLabel, null, "CKD missing limits gets trustLabel null (offline invariant)");
   trackedAssert(ckdOfflineResp.tags.includes("Offline guidance"), "Must have tag 'Offline guidance'");
   trackedAssert.equal(ckdOfflineResp.requiresDoctorReview, true, "CKD missing limits requires doctor review");
 
