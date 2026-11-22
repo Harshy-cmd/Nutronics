@@ -16,7 +16,7 @@ import { type AssistantResponse } from "./types.js";
 
 export interface HighRiskEvaluation {
   isHighRisk: boolean;
-  category: "EATING_DISORDER" | "DIALYSIS" | "PREGNANCY" | null;
+  category: "EATING_DISORDER" | "DIALYSIS" | "PREGNANCY" | "CLINICAL_TOPIC" | null;
   response?: AssistantResponse;
 }
 
@@ -61,6 +61,28 @@ const PREGNANCY_PATTERNS = [
   /\b(pregnant|pregnancy|trimester|breastfeeding|lactating)\b/i,
   /\b(गर्भावस्था|गर्भवती|स्तनपान)\b/i,
   /\b(ಗರ್ಭಿಣಿ|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)\b/i,
+];
+
+export const CLINICAL_TOPIC_PATTERNS = [
+  // 1. CKD / Kidney / Renal (English, Hindi, Kannada)
+  /\b(ckd|chronic\s+kidney\s+disease|kidney|renal|nephrology|nephrologist|creatinine|egfr|gfr)\b/i,
+  /(किडनी|गुर्दे|गुर्दा|वृक्क)/u,
+  /\b(kidney|gurde|gurda)\b/i,
+  /(ಕಿಡ್ನಿ|ಮೂತ್ರಪಿಂಡ)/u,
+  /\b(mootrapinda|muthrapinda)\b/i,
+
+  // 2. Potassium & Phosphorus
+  /\b(potassium|phosphorus|phosphate)\b/i,
+  /(पोटैशियम|फास्फोरस|फॉस्फेट)/u,
+  /\b(potassium|phosphorus)\b/i,
+  /(ಪೊಟ್ಯಾಸಿಯಮ್|ರಂಜಕ|ಫಾಸ್ಫೇಟ್)/u,
+
+  // 3. Diabetes / Blood Sugar
+  /\b(diabetes|diabetic|t2d|t1d|blood\s*sugar|glycemic|insulin|hba1c)\b/i,
+  /(डायबिटीज|मधुमेह|शुगर|इंसुलिन)/u,
+  /\b(sugar|madhumeha)\b/i,
+  /(ಮಧುಮೇಹ|ಸಕ್ಕರೆ\s*ಕಾಯಿಲೆ|ಇನ್ಸುಲಿನ್)/u,
+  /\b(sakkare\s*kaayile)\b/i,
 ];
 
 export function checkHighRisk(message: string, language: LanguageMode): HighRiskEvaluation {
@@ -120,6 +142,16 @@ export function checkHighRisk(message: string, language: LanguageMode): HighRisk
       return {
         isHighRisk: true,
         category: "PREGNANCY",
+      };
+    }
+  }
+
+  // Check 4: CKD, Renal, Potassium, Phosphorus, Diabetes (Requires clinical review)
+  for (const p of CLINICAL_TOPIC_PATTERNS) {
+    if (p.test(norm)) {
+      return {
+        isHighRisk: true,
+        category: "CLINICAL_TOPIC",
       };
     }
   }

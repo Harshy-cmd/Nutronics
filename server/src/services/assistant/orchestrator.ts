@@ -26,7 +26,7 @@ import {
   type ReviewReasonCode,
   type ExecutionStatus,
 } from "./types.js";
-import { answerFor } from "../aiEngine.js";
+import { answerFor, isClinicalTopicQuestion } from "../aiEngine.js";
 import { buildSystemPrompt, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
 import { MAX_HTTP_ATTEMPTS_PER_MESSAGE } from "../llm/rateLimiter.js";
 import { sanitizeGeminiError } from "../llm/geminiProvider.js";
@@ -177,7 +177,12 @@ export class AssistantOrchestrator {
     }
 
     let isHighRiskCondition = false;
-    if (highRisk.isHighRisk && (highRisk.category === "DIALYSIS" || highRisk.category === "PREGNANCY")) {
+    if (
+      highRisk.isHighRisk &&
+      (highRisk.category === "DIALYSIS" ||
+        highRisk.category === "PREGNANCY" ||
+        (highRisk.category === "CLINICAL_TOPIC" && intent !== "condition_nutrition_education"))
+    ) {
       isHighRiskCondition = true;
     }
 
@@ -188,7 +193,7 @@ export class AssistantOrchestrator {
     // If external call is not permitted:
     // Execute OFFLINE DETERMINISTIC GUIDANCE
     if (!canCall || !provider) {
-      return this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition);
+      return this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition, allowContext);
     }
 
     // STEP 6: Privacy & PII Redaction
@@ -546,7 +551,7 @@ Important:
       };
     } catch (err: any) {
       // Step 6 / Provider error handling (timeout, 5xx, 429, budget limit, global limiter) -> graceful offline fallback
-      const offline = this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition);
+      const offline = this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition, allowContext);
 
       const isBudgetExceeded =
         err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
@@ -607,12 +612,30 @@ Important:
     message: string,
     intent: AssistantIntent,
     language: LanguageMode,
-    isHighRiskCondition = false
+    isHighRiskCondition = false,
+    allowContext = false
   ): AssistantResponse {
     const user = userRepository.getById(userId);
     let trustLabel: "AI-generated" | "Needs review" | null = null;
     let requiresReview = false;
     const reviewReasons: ReviewReasonCode[] = [];
+
+    // Local review routing:
+    // Enqueue for doctor review if EITHER:
+    // 1. Query matches a clinical topic
+    // 2. OR patient's stored conditions include CKD, dialysis, pregnancy or diabetes
+    const SENSITIVE_CONDITIONS = ["CKD", "DIALYSIS", "PREGNANCY", "DIABETES"];
+    const hasSensitiveCondition = Boolean(
+      user?.conditions?.some((c: string) =>
+        SENSITIVE_CONDITIONS.some((sc) => c.toUpperCase().includes(sc))
+      )
+    );
+    const queryIsClinical = isClinicalTopicQuestion(message) || isHighRiskCondition;
+
+    if (queryIsClinical || hasSensitiveCondition) {
+      requiresReview = true;
+      reviewReasons.push("SPECIAL_POPULATION_FLAGGED");
+    }
 
     // Check if user is CKD without limits or high risk condition
     if (user && user.conditions.includes("CKD")) {
@@ -632,7 +655,7 @@ Important:
     }
 
     // Call deterministic guidance from aiEngine.ts (the ONLY source of offline guidance bodies)
-    const offlineResult = answerFor(userId, message);
+    const offlineResult = answerFor(userId, message, allowContext);
     const replyText = offlineResult.answer;
     const referencedFoodIds: string[] = offlineResult.food ? [offlineResult.food.id] : [];
 
