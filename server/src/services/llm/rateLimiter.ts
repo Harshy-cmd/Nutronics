@@ -8,6 +8,7 @@
 
 export const MAX_HTTP_ATTEMPTS_PER_MESSAGE = 4;
 export const MAX_RETRY_AFTER_MS = 5000;
+export const MIN_SERVER_DEADLINE_MS = 10000;
 
 export class GlobalRateLimitExceededError extends Error {
   public readonly code = "GLOBAL_RPM_LIMIT_EXCEEDED";

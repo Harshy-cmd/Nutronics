@@ -143,7 +143,7 @@ Six tools exported via `ASSISTANT_TOOL_DECLARATIONS` and executed through `creat
   - Kannada: `ಕ್ಯಾಲೊರಿ`, `ಗ್ರಾಂ`, `ಮಿಲಿಗ್ರಾಂ`, `ಪೊಟ್ಯಾಸಿಯಮ್`
 
 ### 3.4. Dual Consent & Privacy Gates (`gates.ts`)
-- **Consent Gate (`canCallExternalProvider`)**: Checks whether the patient has granted valid, unrevoked consent to the current consent terms version (`CURRENT_CONSENT_VERSION = "2026-Q1-v1"`).
+- **Consent Gate (`canCallExternalProvider`)**: Checks whether the patient has granted valid, unrevoked consent to the current consent terms version (`CURRENT_CONSENT_VERSION = "1.0"`).
 - **Context Gate (`canSendPatientContext`)**: Enforces patient consent and environment flags (`AI_ALLOW_PATIENT_CONTEXT`) before passing condition history or clinical limits into the prompt.
 - **PII Redaction Engine (`privacy.ts`)**: Strips full names, phone numbers, emails, Aadhaar formats, and addresses from prompts and conversation history.
 

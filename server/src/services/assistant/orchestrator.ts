@@ -32,7 +32,7 @@ import {
 } from "./types.js";
 import { answerFor, isClinicalTopicQuestion } from "../aiEngine.js";
 import { buildSystemPrompt, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
-import { MAX_HTTP_ATTEMPTS_PER_MESSAGE } from "../llm/rateLimiter.js";
+import { MAX_HTTP_ATTEMPTS_PER_MESSAGE, MIN_SERVER_DEADLINE_MS } from "../llm/rateLimiter.js";
 import { sanitizeGeminiError } from "../llm/geminiProvider.js";
 import { getAiMessageTimeout } from "../../envConfig.js";
 
@@ -242,8 +242,8 @@ export class AssistantOrchestrator {
         );
       }
       const remaining = messageDeadline - Date.now();
-      if (remaining <= 0) {
-        const timeoutErr = new Error("Message deadline exceeded before provider call");
+      if (remaining < MIN_SERVER_DEADLINE_MS) {
+        const timeoutErr = new Error(`Message deadline remaining (${remaining}ms) is less than minimum server deadline (${MIN_SERVER_DEADLINE_MS}ms)`);
         timeoutErr.name = "TimeoutError";
         (timeoutErr as any).code = "PROVIDER_TIMEOUT";
         (timeoutErr as any).status = 408;
@@ -392,7 +392,7 @@ export class AssistantOrchestrator {
 
       // STEP 8: Pass 2 - Synthesis Turn (Tool-free, Structured JSON Output)
       const remainingBeforePass2 = messageDeadline - Date.now();
-      if (remainingBeforePass2 <= 0) {
+      if (remainingBeforePass2 < MIN_SERVER_DEADLINE_MS) {
         const timeoutErr = new Error("Message deadline exhausted between Pass 1 and Pass 2");
         timeoutErr.name = "TimeoutError";
         (timeoutErr as any).code = "PROVIDER_TIMEOUT";
@@ -422,7 +422,7 @@ Important:
       // If initial JSON parsing failed and call budget remains, attempt ONE repair retry turn
       if (!parsedSynthesis && providerCallCount < this.maxProviderCalls) {
         const remainingBeforeRepair = messageDeadline - Date.now();
-        if (remainingBeforeRepair <= 0) {
+        if (remainingBeforeRepair < MIN_SERVER_DEADLINE_MS) {
           const timeoutErr = new Error("Message deadline exhausted before synthesis repair");
           timeoutErr.name = "TimeoutError";
           (timeoutErr as any).code = "PROVIDER_TIMEOUT";
@@ -590,22 +590,33 @@ Important:
         ? "PROVIDER_TIMEOUT"
         : "PROVIDER_ERROR";
 
-      // Sanitize errorDetail via sanitizeGeminiError, truncated to 200 chars
-      const sanitized = sanitizeGeminiError(err);
-      let errorDetail = sanitized.message ? sanitized.message.slice(0, 200) : undefined;
+      // If budget or RPM limit ended the message after earlier upstream failures:
+      // errorStatus and errorDetail must carry LAST upstream error (status + sanitized message, up to 300 chars) + attemptsMade
+      let errorStatus: number | undefined;
+      let errorDetail: string | undefined;
+
+      const lastUpstream = err?.lastUpstreamError || (attemptBudget as any)?.lastUpstreamError;
+      const attemptsMade = err?.attemptsMade ?? attemptBudget?.totalAttempts ?? 0;
+
+      if ((isBudgetExceeded || isGlobalRateLimited) && lastUpstream) {
+        errorStatus = typeof lastUpstream.status === "number" ? lastUpstream.status : 500;
+        const upstreamMsg = sanitizeGeminiError(new Error(lastUpstream.message || "")).message.slice(0, 300);
+        errorDetail = `[Upstream ${errorStatus}] ${upstreamMsg} (attemptsMade: ${attemptsMade})`;
+      } else {
+        const sanitized = sanitizeGeminiError(err);
+        errorDetail = sanitized.message ? sanitized.message.slice(0, 300) : undefined;
+        if (typeof err?.status === "number") {
+          errorStatus = err.status;
+        } else if (typeof err?.code === "number") {
+          errorStatus = err.code;
+        } else if (typeof (sanitized as any).status === "number" && (sanitized as any).status !== 500) {
+          errorStatus = (sanitized as any).status;
+        }
+      }
+
       // Invariant: errorDetail must NEVER contain the user's message text
       if (errorDetail && message && errorDetail.includes(message)) {
         errorDetail = errorDetail.replaceAll(message, "[USER_TEXT_REDACTED]");
-      }
-
-      // Extract numeric HTTP status if present
-      let errorStatus: number | undefined;
-      if (typeof err?.status === "number") {
-        errorStatus = err.status;
-      } else if (typeof err?.code === "number") {
-        errorStatus = err.code;
-      } else if (typeof (sanitized as any).status === "number" && (sanitized as any).status !== 500) {
-        errorStatus = (sanitized as any).status;
       }
 
       return {

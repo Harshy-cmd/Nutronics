@@ -40,6 +40,17 @@ export interface LLMToolDeclaration {
 export interface AttemptBudget {
   totalAttempts: number;
   maxAttempts: number;
+  lastUpstreamError?: { status?: number; message?: string };
+  attemptsMade?: number;
+}
+
+export interface AttemptTrace {
+  attempt: number;
+  httpStatus?: number;
+  elapsedMs: number;
+  errorDetail?: string;
+  retryAfterMs?: number;
+  backoffSleepMs?: number;
 }
 
 export interface LLMRequestOptions {
@@ -53,6 +64,7 @@ export interface LLMRequestOptions {
   deadline?: number;
   attemptBudget?: AttemptBudget;
   sleepFn?: (ms: number) => Promise<void>;
+  onAttempt?: (trace: AttemptTrace) => void;
 }
 
 export interface LLMProvider {

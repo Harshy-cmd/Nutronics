@@ -73,6 +73,7 @@ async function runTests() {
     sanitizeGeminiError,
     getGeminiToolDeclarations,
     parseTimeout,
+    MIN_SERVER_DEADLINE_MS,
   } = await import("../src/services/llm/geminiProvider.js");
   const { AssistantOrchestrator, MAX_PROVIDER_CALLS_PER_MESSAGE } = await import(
     "../src/services/assistant/orchestrator.js"
@@ -84,7 +85,7 @@ async function runTests() {
     "../src/services/assistant/safetyOutputFilter.js"
   );
   const { importIfct } = await import("./importIfctFoods.js");
-  const { globalProviderRateLimiter } = await import("../src/services/llm/rateLimiter.js");
+  const { globalProviderRateLimiter, GlobalProviderRateLimiter } = await import("../src/services/llm/rateLimiter.js");
 
   runAdditiveMigrations1c2b(db);
   importIfct();
@@ -467,7 +468,7 @@ async function runTests() {
     sleepFn: trackingSleep,
     client: slow503Client,
   });
-  const tightDeadline = Date.now() + 400; // only 400ms remaining in budget
+  const tightDeadline = Date.now() + 10400; // 10.4s total budget -> remaining before sleep is ~10.4s; sleep of 8000ms is capped by remaining - 10s floor
   try {
     await slow503Provider.generateResponse([{ role: "user", content: "Cap sleep test" }], { deadline: tightDeadline });
   } catch {}
@@ -2111,6 +2112,364 @@ async function runTests() {
     diabeticOffline.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"),
     "Query 'diabetic, blood sugar' flags SPECIAL_POPULATION_FLAGGED"
   );
+
+  // --------------------------------------------------------------------------
+  // SECTION 18: Hardened Reliability: 10s Server Deadline Floor, Quota 429s & Preserved Upstream Errors
+  // --------------------------------------------------------------------------
+  console.log("\n--- SECTION 18: Hardened Reliability (10s Deadline Floor, 400 Non-retry, 429 Quota, Upstream Errors) ---");
+
+  // 1. MIN_SERVER_DEADLINE_MS constant is 10000ms
+  assert(MIN_SERVER_DEADLINE_MS === 10000, "MIN_SERVER_DEADLINE_MS constant is strictly 10000ms");
+
+  // 2. config.httpOptions.timeout is never under 10000ms
+  let recordedTimeout: number | undefined;
+  let clientCallCount = 0;
+  const timeoutRecordingClient = {
+    models: {
+      generateContent: async (args: any) => {
+        clientCallCount++;
+        recordedTimeout = args?.config?.httpOptions?.timeout;
+        return {
+          candidates: [{ content: { parts: [{ text: "Timeout floor ok" }] } }],
+        };
+      },
+    },
+  };
+
+  const deadlineFloorProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    client: timeoutRecordingClient,
+  });
+
+  // Test A: timeoutMs: 4000 requested -> enforced to >= 10000ms
+  await deadlineFloorProvider.generateResponse([{ role: "user", content: "Hi" }], { timeoutMs: 4000 });
+  assert(recordedTimeout !== undefined && recordedTimeout >= 10000, `config.httpOptions.timeout (${recordedTimeout}ms) is strictly >= 10000ms when 4000ms requested`);
+
+  // Test B: deadline with remaining < 10s -> throws PROVIDER_TIMEOUT and makes 0 calls
+  clientCallCount = 0;
+  let deadlineTooShortThrown = false;
+  try {
+    await deadlineFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
+      deadline: Date.now() + 5000, // 5s remaining < 10s floor
+    });
+  } catch (err: any) {
+    deadlineTooShortThrown = true;
+    assert(err.code === "PROVIDER_TIMEOUT", "Throws PROVIDER_TIMEOUT when remaining budget is under 10s");
+  }
+  assert(deadlineTooShortThrown, "Rejected call when remaining deadline is under 10s");
+  assert(clientCallCount === 0, "No client HTTP call made when remaining deadline is under 10s");
+
+  // Test C: deadline with remaining >= 10s -> executes and records timeout >= 10000
+  await deadlineFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
+    deadline: Date.now() + 15000, // 15s remaining >= 10s floor
+  });
+  assert(recordedTimeout !== undefined && recordedTimeout >= 10000, `config.httpOptions.timeout (${recordedTimeout}ms) is >= 10000ms with 15s deadline`);
+
+  // Test D: Backoff sleep cannot leave under 10s
+  let backoffSleepCutoffThrown = false;
+  let backoffAttemptCount = 0;
+  const failingClient = {
+    models: {
+      generateContent: async () => {
+        backoffAttemptCount++;
+        const err: any = new Error("Service Unavailable (503)");
+        err.status = 503;
+        throw err;
+      },
+    },
+  };
+  const backoffFloorProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    retryBaseDelayMs: 2000,
+    client: failingClient,
+  });
+  try {
+    await backoffFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
+      deadline: Date.now() + 11000, // 11s total: after attempt 1 (failed), remaining is ~11s; sleep 2s would leave 9s (< 10s)
+    });
+  } catch (err: any) {
+    backoffSleepCutoffThrown = true;
+    assert(err.code === "PROVIDER_TIMEOUT", "Backoff sleep throws PROVIDER_TIMEOUT when sleep would leave under 10s");
+  }
+  assert(backoffSleepCutoffThrown, "Backoff sleep aborted when insufficient time for 10s deadline");
+
+  // 3. Confirm HTTP 400 INVALID_ARGUMENT is NOT retried
+  let attempts400 = 0;
+  const client400 = {
+    models: {
+      generateContent: async () => {
+        attempts400++;
+        const err: any = new Error("INVALID_ARGUMENT: Manually set deadline 4s is too short. Minimum allowed deadline is 10s.");
+        err.status = 400;
+        throw err;
+      },
+    },
+  };
+  const provider400 = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    client: client400,
+  });
+  let thrown400 = false;
+  try {
+    await provider400.generateResponse([{ role: "user", content: "Hi" }]);
+  } catch (err: any) {
+    thrown400 = true;
+    assert(err.status === 400, "Preserves HTTP 400 status");
+  }
+  assert(thrown400, "Throws on HTTP 400");
+  assert(attempts400 === 1, "HTTP 400 INVALID_ARGUMENT makes exactly 1 attempt and is never retried");
+
+  // 4. Preserved Upstream Error on Budget & RPM Limit
+  // Test 4A: When attempt budget ends a message after earlier upstream failures, errorStatus and errorDetail carry last upstream error
+  globalProviderRateLimiter.reset();
+  let attemptsUpstream503 = 0;
+  const clientUpstream503 = {
+    models: {
+      generateContent: async () => {
+        attemptsUpstream503++;
+        const err: any = new Error("Backend server error 503 from Google");
+        err.status = 503;
+        throw err;
+      },
+    },
+  };
+  const providerUpstream503 = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    retryBaseDelayMs: 1,
+    client: clientUpstream503,
+  });
+  const orchUpstreamBudget = new AssistantOrchestrator(providerUpstream503, {
+    maxToolIterations: 2,
+    maxProviderCalls: 3,
+  });
+  const respUpstreamBudget = await orchUpstreamBudget.processMessage({
+    userId: "patient-1",
+    message: "Calories in banana?",
+  });
+  assert(respUpstreamBudget.executionStatus === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED", "Status is TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED");
+  assert(respUpstreamBudget.errorStatus === 503, `errorStatus accurately carries last upstream error status 503 (was ${respUpstreamBudget.errorStatus})`);
+  assert(respUpstreamBudget.errorDetail?.includes("[Upstream 503]"), "errorDetail includes '[Upstream 503]'");
+  assert(respUpstreamBudget.errorDetail?.includes("attemptsMade: 4"), "errorDetail includes attemptsMade: 4");
+  assert(!respUpstreamBudget.errorDetail?.includes("banana"), "errorDetail NEVER contains user query text");
+
+  // Test 4B: When RPM limit ends a message after earlier upstream failure
+  const rateLimiterMock = new GlobalProviderRateLimiter(1);
+  let attemptsRpmTest = 0;
+  const clientRpmTest = {
+    models: {
+      generateContent: async () => {
+        attemptsRpmTest++;
+        const err: any = new Error("Upstream 503 Service Unavailable");
+        err.status = 503;
+        throw err;
+      },
+    },
+  };
+  const providerRpmTest = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    retryBaseDelayMs: 1,
+    rateLimiter: rateLimiterMock,
+    client: clientRpmTest,
+  });
+  const orchRpmTest = new AssistantOrchestrator(providerRpmTest);
+  const respRpmTest = await orchRpmTest.processMessage({
+    userId: "patient-1",
+    message: "Calories in apple?",
+  });
+  assert(respRpmTest.executionStatus === "GLOBAL_RPM_LIMIT_EXCEEDED", "Status is GLOBAL_RPM_LIMIT_EXCEEDED");
+  assert(respRpmTest.errorStatus === 503, `RPM errorStatus carries last upstream error status 503 (was ${respRpmTest.errorStatus})`);
+  assert(respRpmTest.errorDetail?.includes("[Upstream 503]"), "RPM errorDetail includes '[Upstream 503]'");
+  assert(respRpmTest.errorDetail?.includes("attemptsMade: 1"), "RPM errorDetail includes attemptsMade: 1");
+
+  // 5. 429 Quota Exhaustion & Retry-After Policy
+  globalProviderRateLimiter.reset();
+  // 5A: RESOURCE_EXHAUSTED body is terminal (1 attempt)
+  let attemptsResExhausted = 0;
+  const clientResExhausted = {
+    models: {
+      generateContent: async () => {
+        attemptsResExhausted++;
+        const err: any = new Error("429 RESOURCE_EXHAUSTED: quota exceeded");
+        err.status = 429;
+        throw err;
+      },
+    },
+  };
+  const providerResExhausted = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    client: clientResExhausted,
+  });
+  let thrownResExhausted = false;
+  try {
+    await providerResExhausted.generateResponse([{ role: "user", content: "Hi" }]);
+  } catch (err: any) {
+    thrownResExhausted = true;
+    assert(err.status === 429, "Throws 429");
+  }
+  assert(thrownResExhausted, "RESOURCE_EXHAUSTED throws");
+  assert(attemptsResExhausted === 1, "429 with RESOURCE_EXHAUSTED makes exactly 1 attempt and is terminal (not retried)");
+
+  // 5B: QuotaFailure body is terminal (1 attempt)
+  let attemptsQuotaFailure = 0;
+  const clientQuotaFailure = {
+    models: {
+      generateContent: async () => {
+        attemptsQuotaFailure++;
+        const err: any = new Error("Rate limit 429 with google.rpc.QuotaFailure violation");
+        err.status = 429;
+        throw err;
+      },
+    },
+  };
+  const providerQuotaFailure = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    client: clientQuotaFailure,
+  });
+  let thrownQuotaFailure = false;
+  try {
+    await providerQuotaFailure.generateResponse([{ role: "user", content: "Hi" }]);
+  } catch (err: any) {
+    thrownQuotaFailure = true;
+  }
+  assert(thrownQuotaFailure, "QuotaFailure throws");
+  assert(attemptsQuotaFailure === 1, "429 with QuotaFailure makes exactly 1 attempt and is terminal (not retried)");
+
+  // 5C: 'limit: 0' body is terminal (1 attempt)
+  let attemptsLimitZero = 0;
+  const clientLimitZero = {
+    models: {
+      generateContent: async () => {
+        attemptsLimitZero++;
+        const err: any = new Error("Rate limit 429 with quota limit: 0 for project");
+        err.status = 429;
+        throw err;
+      },
+    },
+  };
+  const providerLimitZero = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    client: clientLimitZero,
+  });
+  let thrownLimitZero = false;
+  try {
+    await providerLimitZero.generateResponse([{ role: "user", content: "Hi" }]);
+  } catch (err: any) {
+    thrownLimitZero = true;
+  }
+  assert(thrownLimitZero, "Limit 0 throws");
+  assert(attemptsLimitZero === 1, "429 with limit: 0 makes exactly 1 attempt and is terminal (not retried)");
+
+  // 5D: 'daily quota' body is terminal (1 attempt)
+  let attemptsDailyQuota = 0;
+  const clientDailyQuota = {
+    models: {
+      generateContent: async () => {
+        attemptsDailyQuota++;
+        const err: any = new Error("Rate limit 429: daily quota exceeded for metric GenerateContent");
+        err.status = 429;
+        throw err;
+      },
+    },
+  };
+  const providerDailyQuota = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    client: clientDailyQuota,
+  });
+  let thrownDailyQuota = false;
+  try {
+    await providerDailyQuota.generateResponse([{ role: "user", content: "Hi" }]);
+  } catch (err: any) {
+    thrownDailyQuota = true;
+  }
+  assert(thrownDailyQuota, "Daily quota throws");
+  assert(attemptsDailyQuota === 1, "429 with daily quota makes exactly 1 attempt and is terminal (not retried)");
+
+  // 5E: Retry-After exceeds (remaining budget - 10s) -> terminal (1 attempt)
+  let attemptsOversizedRetry = 0;
+  const clientOversizedRetry = {
+    models: {
+      generateContent: async () => {
+        attemptsOversizedRetry++;
+        const err: any = new Error("Rate limit 429");
+        err.status = 429;
+        err.response = { headers: { "retry-after": "25" } }; // 25s > 30s - 10s = 20s
+        throw err;
+      },
+    },
+  };
+  const providerOversizedRetry = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    maxRetries: 2,
+    client: clientOversizedRetry,
+  });
+  let thrownOversizedRetry = false;
+  try {
+    await providerOversizedRetry.generateResponse([{ role: "user", content: "Hi" }], {
+      deadline: Date.now() + 30000,
+    });
+  } catch (err: any) {
+    thrownOversizedRetry = true;
+    assert(err.status === 429, "Throws 429 on terminal Retry-After");
+  }
+  assert(thrownOversizedRetry, "Oversized Retry-After throws");
+  assert(attemptsOversizedRetry === 1, "429 with Retry-After exceeding remaining budget - 10s is terminal (1 attempt, not retried)");
+
+  // 6. Per-attempt trace callback verification
+  globalProviderRateLimiter.reset();
+  const capturedTraces: any[] = [];
+  let attemptsTraceTest = 0;
+  const clientTraceTest = {
+    models: {
+      generateContent: async () => {
+        attemptsTraceTest++;
+        if (attemptsTraceTest === 1) {
+          const err: any = new Error("Service Unavailable (503)");
+          err.status = 503;
+          throw err;
+        }
+        return {
+          candidates: [{ content: { parts: [{ text: "Success on attempt 2" }] } }],
+        };
+      },
+    },
+  };
+  const providerTraceTest = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-3.8-flash",
+    retryBaseDelayMs: 1,
+    client: clientTraceTest,
+    onAttempt: (trace) => {
+      capturedTraces.push(trace);
+    },
+  });
+  const traceResp = await providerTraceTest.generateResponse([{ role: "user", content: "Hello" }]);
+  assert(traceResp.text === "Success on attempt 2", "Trace test succeeds on retry");
+  assert(capturedTraces.length === 2, `Recorded exactly 2 attempt traces (recorded ${capturedTraces.length})`);
+  assert(capturedTraces[0].attempt === 0, "First trace attempt index is 0");
+  assert(capturedTraces[0].httpStatus === 503, "First trace captures HTTP 503");
+  assert(capturedTraces[0].elapsedMs >= 0, "First trace captures elapsedMs");
+  assert(capturedTraces[0].errorDetail?.includes("503"), "First trace captures errorDetail");
+  assert(capturedTraces[0].backoffSleepMs !== undefined, "First trace captures backoffSleepMs");
+  assert(capturedTraces[1].attempt === 1, "Second trace attempt index is 1");
+  assert(capturedTraces[1].httpStatus === 200, "Second trace captures HTTP 200");
+  assert(capturedTraces[1].elapsedMs >= 0, "Second trace captures elapsedMs");
 
   console.log(`\n=======================================================`);
   console.log(`✓ ALL 1c-iii GEMINI PROVIDER TESTS PASSED (${assertCount} ASSERTIONS)`);
