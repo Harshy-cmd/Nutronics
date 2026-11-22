@@ -257,7 +257,7 @@ async function main() {
   };
 
   const orchestrator = new AssistantOrchestrator(provider, {
-    maxToolIterations: 1,
+    maxToolIterations: 2,
     maxProviderCalls: 3,
   });
 
@@ -395,7 +395,7 @@ async function main() {
           status: response.executionStatus || "429",
           trustLabel: "null",
           offlineGuidance: response.offlineGuidance,
-          validatorOutcome,
+          validatorOutcome: "REJECT",
         });
         break;
       }

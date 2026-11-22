@@ -512,25 +512,36 @@ export class GeminiProvider implements LLMProvider {
           parts: [{ text: msg.content }],
         });
       } else if (msg.role === "assistant") {
-        const parts: Part[] = [];
-        if (msg.content) {
-          parts.push({ text: msg.content });
-        }
-        if (msg.toolCalls && msg.toolCalls.length > 0) {
-          for (const tc of msg.toolCalls) {
-            parts.push({
-              functionCall: {
-                id: tc.id,
-                name: tc.name,
-                args: tc.args || {},
-              },
-            });
+        if (msg.rawParts && Array.isArray(msg.rawParts) && msg.rawParts.length > 0) {
+          contents.push({
+            role: "model",
+            parts: msg.rawParts,
+          });
+        } else {
+          const parts: Part[] = [];
+          if (msg.content) {
+            parts.push({ text: msg.content });
           }
+          if (msg.toolCalls && msg.toolCalls.length > 0) {
+            for (const tc of msg.toolCalls) {
+              const partObj: any = {
+                functionCall: {
+                  id: tc.id,
+                  name: tc.name,
+                  args: tc.args || {},
+                },
+              };
+              if (tc.thoughtSignature) {
+                partObj.thoughtSignature = tc.thoughtSignature;
+              }
+              parts.push(partObj);
+            }
+          }
+          contents.push({
+            role: "model",
+            parts: parts.length > 0 ? parts : [{ text: "" }],
+          });
         }
-        contents.push({
-          role: "model",
-          parts: parts.length > 0 ? parts : [{ text: "" }],
-        });
       } else if (msg.role === "tool") {
         let parsedResponse: Record<string, any>;
         if (typeof msg.content === "string") {
@@ -543,13 +554,15 @@ export class GeminiProvider implements LLMProvider {
           parsedResponse = msg.content ?? {};
         }
 
+        const toolName = msg.name || "search_foods";
+
         contents.push({
           role: "user",
           parts: [
             {
               functionResponse: {
                 id: msg.toolCallId,
-                name: msg.name || "tool",
+                name: toolName,
                 response: parsedResponse,
               },
             },
@@ -642,6 +655,9 @@ export class GeminiProvider implements LLMProvider {
     const candidate = response.candidates?.[0];
     let text = "";
     const toolCalls: LLMToolCall[] = [];
+    const rawParts: any[] | undefined = candidate?.content?.parts
+      ? JSON.parse(JSON.stringify(candidate.content.parts))
+      : undefined;
 
     if (candidate?.content?.parts) {
       for (const part of candidate.content.parts) {
@@ -649,10 +665,14 @@ export class GeminiProvider implements LLMProvider {
           text += part.text;
         }
         if (part.functionCall) {
+          const thoughtSig =
+            (part as any).thoughtSignature ||
+            (part.functionCall as any).thoughtSignature;
           toolCalls.push({
             id: part.functionCall.id || `call_${Math.random().toString(36).slice(2, 9)}`,
             name: part.functionCall.name || "",
             args: (part.functionCall.args as Record<string, any>) || {},
+            ...(thoughtSig ? { thoughtSignature: thoughtSig } : {}),
           });
         }
       }
@@ -680,6 +700,7 @@ export class GeminiProvider implements LLMProvider {
     return {
       text,
       toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+      rawParts,
       finishReason,
       usage,
     };

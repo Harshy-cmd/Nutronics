@@ -131,9 +131,106 @@ export class AssistantOrchestrator {
   constructor(provider?: LLMProvider, options?: AssistantOrchestratorOptions) {
     this.defaultProvider = provider;
     this.maxToolIterations =
-      options?.maxToolIterations ?? (provider?.providerName === "GeminiProvider" ? 1 : 4);
+      options?.maxToolIterations ?? (provider?.providerName === "GeminiProvider" ? 2 : 4);
     this.maxProviderCalls =
       options?.maxProviderCalls ?? (provider?.providerName === "GeminiProvider" ? 3 : 10);
+  }
+
+  /**
+   * Formats deterministic tool execution results into structured plain-text evidence for Pass 2.
+   * Strictly avoids model-generated text and includes verified numbers, portions, and sources.
+   */
+  private formatVerifiedToolEvidence(
+    executed: { toolName: string; args: any; result: any }[]
+  ): string {
+    if (!executed || executed.length === 0) {
+      return "No tool results available.";
+    }
+
+    const sections: string[] = [];
+
+    for (const { toolName, args, result } of executed) {
+      if (!result) continue;
+
+      if (toolName === "get_food_nutrition" && result.status === "SUCCESS") {
+        const grams = result.grams ?? result.portionRequested?.effectiveGrams ?? 100;
+        const lines: string[] = [
+          `Tool: get_food_nutrition`,
+          `  Food ID: ${result.food_id}`,
+          `  Name: ${result.name}`,
+          `  Portion: ${grams} g`,
+          `  Source: ${result.source}`,
+        ];
+        if (result.nutrients) {
+          const nutStrs = Object.entries(result.nutrients)
+            .filter(([_, v]) => typeof v === "number")
+            .map(([k, v]) => `${k}: ${v}`);
+          lines.push(`  Scaled Nutrients (${grams}g): ${nutStrs.join(", ")}`);
+        }
+        if (result.per_100g) {
+          const per100Strs = Object.entries(result.per_100g)
+            .filter(([_, v]) => typeof v === "number")
+            .map(([k, v]) => `${k}: ${v}`);
+          lines.push(`  Per-100g Nutrients: ${per100Strs.join(", ")}`);
+        }
+        sections.push(lines.join("\n"));
+      } else if (
+        toolName === "search_foods" &&
+        (result.status === "FOUND" || result.status === "SUCCESS") &&
+        result.items
+      ) {
+        const lines: string[] = [
+          `Tool: search_foods (query: "${args?.query || result.query}")`,
+        ];
+        for (const item of result.items) {
+          const nutStrs: string[] = [];
+          if (typeof item.calories === "number") nutStrs.push(`calories: ${item.calories} kcal`);
+          if (typeof item.potassiumMg === "number") nutStrs.push(`potassium: ${item.potassiumMg} mg`);
+          if (typeof item.phosphorusMg === "number") nutStrs.push(`phosphorus: ${item.phosphorusMg} mg`);
+          if (typeof item.sodiumMg === "number") nutStrs.push(`sodium: ${item.sodiumMg} mg`);
+          if (typeof item.proteinG === "number") nutStrs.push(`protein: ${item.proteinG} g`);
+          if (typeof item.carbsG === "number") nutStrs.push(`carbs: ${item.carbsG} g`);
+          const nutDisplay = nutStrs.length > 0 ? ` [${nutStrs.join(", ")}]` : "";
+          lines.push(
+            `  Food ID: ${item.id}, Name: ${item.name}, Serving: ${item.servingSize || "100g"}, Source: ${item.source}${nutDisplay}`
+          );
+        }
+        sections.push(lines.join("\n"));
+      } else if (toolName === "compare_foods" && result.status === "SUCCESS") {
+        const lines: string[] = [`Tool: compare_foods`];
+        for (const f of [result.food_1, result.food_2]) {
+          if (!f) continue;
+          lines.push(`  Food ID: ${f.food_id}, Name: ${f.name}, Source: ${f.source}`);
+          if (f.nutrients) {
+            const nutStrs = Object.entries(f.nutrients)
+              .filter(([_, v]) => typeof v === "number")
+              .map(([k, v]) => `${k}: ${v}`);
+            lines.push(`    Nutrients: ${nutStrs.join(", ")}`);
+          }
+        }
+        sections.push(lines.join("\n"));
+      } else if (
+        toolName === "find_food_alternatives" &&
+        result.status === "SUCCESS" &&
+        result.alternatives
+      ) {
+        const lines: string[] = [`Tool: find_food_alternatives`];
+        for (const alt of result.alternatives) {
+          lines.push(
+            `  Alternative Food ID: ${alt.food_id || alt.id}, Name: ${alt.name}, Source: ${alt.source}, Calories: ${alt.calories} kcal`
+          );
+        }
+        sections.push(lines.join("\n"));
+      } else if (result.status === "UNVERIFIED") {
+        sections.push(
+          `Food ID: ${result.food_id}, Name: ${result.name} (Source: ${result.source}) - UNVERIFIED: No numeric nutrient values permitted.`
+        );
+      } else if (result.status === "NOT_FOUND") {
+        sections.push(`Search result: Food not found in clinical database.`);
+      }
+    }
+
+    return sections.length > 0 ? sections.join("\n\n") : "No verified tool evidence found.";
   }
 
   /**
@@ -259,6 +356,7 @@ export class AssistantOrchestrator {
 
     try {
       let loopCount = 0;
+      const executedToolResults: { toolName: string; args: any; result: any }[] = [];
       while (loopCount < this.maxToolIterations && providerCallCount < this.maxProviderCalls - 1) {
         loopCount++;
         let stepResponse;
@@ -298,6 +396,7 @@ export class AssistantOrchestrator {
           role: "assistant",
           content: stepResponse.text || "",
           toolCalls: stepResponse.toolCalls,
+          rawParts: stepResponse.rawParts,
         });
 
         for (const call of stepResponse.toolCalls) {
@@ -314,6 +413,9 @@ export class AssistantOrchestrator {
           } catch (err: any) {
             toolResult = { status: "ERROR", message: err.message || "Tool execution failed." };
           }
+
+          // Track deterministic tool execution for plain-text Pass 2 evidence
+          executedToolResults.push({ toolName, args: toolArgs, result: toolResult });
 
           // Collect ground truths from tool results
           if (toolResult && toolResult.status === "SUCCESS") {
@@ -373,6 +475,26 @@ export class AssistantOrchestrator {
                 hasUnverifiedOrEstimatedFood = true;
               }
             }
+          } else if (toolResult && toolResult.status === "FOUND" && toolResult.items) {
+            for (const item of toolResult.items) {
+              if (item.id) referencedFoodIds.add(item.id);
+              if (item.isEstimated) hasUnverifiedOrEstimatedFood = true;
+              if (typeof item.calories === "number") {
+                toolGroundTruths.push({ foodId: item.id, nutrient: "calories", value: item.calories });
+              }
+              if (typeof item.potassiumMg === "number") {
+                toolGroundTruths.push({ foodId: item.id, nutrient: "potassium", value: item.potassiumMg });
+              }
+              if (typeof item.sodiumMg === "number") {
+                toolGroundTruths.push({ foodId: item.id, nutrient: "sodium", value: item.sodiumMg });
+              }
+              if (typeof item.proteinG === "number") {
+                toolGroundTruths.push({ foodId: item.id, nutrient: "protein", value: item.proteinG });
+              }
+              if (typeof item.carbsG === "number") {
+                toolGroundTruths.push({ foodId: item.id, nutrient: "carbs", value: item.carbsG });
+              }
+            }
           } else if (toolResult && toolResult.status === "UNVERIFIED") {
             if (toolResult.food_id) referencedFoodIds.add(toolResult.food_id);
             hasUnverifiedOrEstimatedFood = true;
@@ -384,13 +506,14 @@ export class AssistantOrchestrator {
 
           messages.push({
             role: "tool",
+            name: toolName,
             toolCallId: call.id,
             content: JSON.stringify(toolResult),
           });
         }
       }
 
-      // STEP 8: Pass 2 - Synthesis Turn (Tool-free, Structured JSON Output)
+      // STEP 8: Pass 2 - Plain-Text Synthesis Turn (Tool-free, Structured JSON Output)
       const remainingBeforePass2 = messageDeadline - Date.now();
       if (remainingBeforePass2 < MIN_SERVER_DEADLINE_MS) {
         const timeoutErr = new Error("Message deadline exhausted between Pass 1 and Pass 2");
@@ -400,7 +523,19 @@ export class AssistantOrchestrator {
         throw timeoutErr;
       }
 
-      const synthesisPrompt = `Synthesize your final response for the user in strictly valid JSON format matching this schema:
+      const toolEvidenceText = this.formatVerifiedToolEvidence(executedToolResults);
+
+      const synthesisPrompt = `USER QUESTION:
+${redactedUserMsg.redactedText}
+
+VERIFIED TOOL EVIDENCE:
+${toolEvidenceText}
+
+SAFETY AND FORMAT INSTRUCTIONS:
+- Base your final response strictly and solely on the VERIFIED TOOL EVIDENCE provided above.
+- Never invent, estimate, or extrapolate any nutrient numbers not explicitly present in the verified tool evidence.
+- If the requested food was not found or has unverified data, state clearly that nutritional information is not available.
+- Synthesize your final response for the user in strictly valid JSON format matching this schema:
 {
   "replyText": "your friendly, clinical dietary response",
   "referencedFoodIds": ["list", "of", "food_ids"],
@@ -408,12 +543,16 @@ export class AssistantOrchestrator {
   "trustLabel": "AI-generated" | "Needs review"
 }
 Important:
-- Use only verified numbers from tool execution.
-- If no foods were found, explain clearly.`;
+- Return strictly valid JSON only. Do not use markdown backticks or commentary outside JSON.`;
 
-      messages.push({ role: "user", content: synthesisPrompt });
+      // Pass 2 messages: system messages + conversation history + single plain-text user turn (zero function parts)
+      const pass2Messages: LLMMessage[] = [
+        ...messages.filter((m) => m.role === "system"),
+        ...redactedHistory,
+        { role: "user", content: synthesisPrompt },
+      ];
 
-      let synthesisResp = await callProvider(messages, {
+      let synthesisResp = await callProvider(pass2Messages, {
         temperature: 0.1,
       });
 
@@ -429,11 +568,12 @@ Important:
           (timeoutErr as any).status = 408;
           throw timeoutErr;
         }
-        messages.push({
+        pass2Messages.push({ role: "assistant", content: synthesisResp.text });
+        pass2Messages.push({
           role: "user",
           content: "Your previous response was not valid JSON conforming to the schema. Return strictly JSON only, no markdown backticks.",
         });
-        synthesisResp = await callProvider(messages, {
+        synthesisResp = await callProvider(pass2Messages, {
           temperature: 0.0,
         });
         parsedSynthesis = this.parseSynthesisJson(synthesisResp.text);

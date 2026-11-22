@@ -226,6 +226,10 @@ async function runTests() {
     "Function response ID preserved"
   );
   assert(
+    capturedGenerateParams.contents[2].parts[0].functionResponse.name === "search_foods",
+    "Function response name is declared tool name 'search_foods', never 'tool'"
+  );
+  assert(
     capturedGenerateParams.contents[2].parts[0].functionResponse.response.food_id === "food-001",
     "Function response payload parsed to object"
   );
@@ -891,11 +895,27 @@ async function runTests() {
   let orchestratorTurn = 0;
   let turn1ToolsPassed: any = null;
   let turn2ToolResponsePassed: any = null;
+  let turn2ConfigPassed: any = null;
 
   const toolRoundTripMockClient = {
     models: {
       generateContent: async (params: any) => {
         orchestratorTurn++;
+
+        // Requirement 4: Mock client simulates Google HTTP 400 error:
+        // Rejects any request containing function parts when no tools are declared
+        const hasFunctionParts = params.contents?.some((c: any) =>
+          c.parts?.some((p: any) => p.functionCall || p.functionResponse)
+        );
+        const hasTools = Boolean(params.config?.tools && params.config.tools.length > 0);
+        if (hasFunctionParts && !hasTools) {
+          const err: any = new Error(
+            "INVALID_ARGUMENT: [GoogleGenerativeAI Error]: Request contains function parts but no tools were declared. (Simulated HTTP 400)"
+          );
+          err.status = 400;
+          throw err;
+        }
+
         if (orchestratorTurn === 1) {
           // Pass 1: Model inspects tools and calls get_food_nutrition for banana (food-018)
           turn1ToolsPassed = params.config?.tools;
@@ -920,6 +940,7 @@ async function runTests() {
         } else {
           // Pass 2: Synthesis Turn (Structured JSON Output with real food-018 grounded calories)
           turn2ToolResponsePassed = params.contents;
+          turn2ConfigPassed = params.config;
           return {
             candidates: [
               {
@@ -961,21 +982,104 @@ async function runTests() {
     message: "Tell me about banana nutrition",
   });
 
-  assert(orchestratorResponse.executionStatus === "SUCCESS", "Orchestrator execution status is SUCCESS");
+  assert(orchestratorResponse.executionStatus === "SUCCESS", "Orchestrator execution status is SUCCESS (Pass 2 succeeds without 400)");
   assert(orchestratorResponse.referencedFoodIds.includes("food-018"), "Referenced food IDs contains real banana row food-018");
   assert(orchestratorResponse.replyText.includes("105.2"), "Reply text asserts exact grounded calories (105.2 kcal)");
   assert(orchestratorResponse.trustLabel === "AI-generated", "Trust label is AI-generated");
 
-  // Strengthened assertion 55: Verify exact turns, tool execution payload and synthesis request
+  // Strengthened assertions for Pass 2 plain-text evidence:
   assert(orchestratorTurn === 2, "Took exactly 2 provider calls (Pass 1 tool call + Pass 2 synthesis)");
   assert(Array.isArray(turn1ToolsPassed) && turn1ToolsPassed[0].functionDeclarations.length === 6, "Turn 1 provided all 6 tools to model");
-  const toolResponsePart = turn2ToolResponsePassed?.flatMap((c: any) => c.parts).find((p: any) => p.functionResponse);
-  assert(toolResponsePart !== undefined, "Turn 2 passed executed tool result functionResponse back to model");
-  assert(
-    toolResponsePart.functionResponse.response.food_id === "food-018" &&
-    toolResponsePart.functionResponse.response.nutrients?.calories === 105.2,
-    "Tool execution against real scratch DB returned food-018 (Banana, ripe, 105.2 kcal)"
+
+  // Requirement 4.a: Pass 2 succeeded with mock client enforcing no function parts when no tools declared
+  assert(!turn2ConfigPassed?.tools || turn2ConfigPassed.tools.length === 0, "Pass 2 declares NO tools");
+
+  // Requirement 4.b: Evidence text contains exact tool values and NO function parts
+  const hasPass2FunctionParts = turn2ToolResponsePassed?.some((c: any) =>
+    c.parts?.some((p: any) => p.functionCall || p.functionResponse)
   );
+  assert(!hasPass2FunctionParts, "Pass 2 contains NO functionCall or functionResponse parts");
+
+  const pass2UserTurn = turn2ToolResponsePassed?.find((c: any) => c.role === "user");
+  assert(pass2UserTurn !== undefined, "Pass 2 has user turn");
+  const pass2Text = pass2UserTurn.parts.map((p: any) => p.text).join("\n");
+  assert(pass2Text.includes("VERIFIED TOOL EVIDENCE:"), "Pass 2 contains VERIFIED TOOL EVIDENCE section");
+  assert(pass2Text.includes("food-018"), "Evidence text contains exact food id food-018");
+  assert(pass2Text.includes("105.2"), "Evidence text contains exact calories 105.2");
+  assert(pass2Text.includes("100"), "Evidence text contains exact portion grams 100");
+
+  // Requirement 4.c: No user_id or patient identifiers appear in Pass 2 prompt or contents
+  assert(!pass2Text.includes("patient-1"), "No patient-1 identifier in Pass 2 prompt/contents");
+  assert(!pass2Text.includes("user_id"), "No user_id parameter in Pass 2 prompt/contents");
+  assert(!pass2Text.includes("Aarav"), "No patient name in Pass 2 prompt/contents");
+
+  // Requirement 4.d: Validator accepts grounded numbers and rejects changed numbers
+  globalProviderRateLimiter.reset();
+  let changedTurn = 0;
+  const changedMockClient = {
+    models: {
+      generateContent: async (params: any) => {
+        changedTurn++;
+        if (changedTurn === 1) {
+          return {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      functionCall: {
+                        id: "call_nutrition_banana_changed",
+                        name: "get_food_nutrition",
+                        args: { food_id: "food-018", grams: 100 },
+                      },
+                    },
+                  ],
+                },
+                finishReason: "STOP",
+              },
+            ],
+          };
+        } else {
+          return {
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    {
+                      text: JSON.stringify({
+                        replyText: "A 100g serving of fresh banana provides 999.0 kcal and altered numbers.",
+                        referencedFoodIds: ["food-018"],
+                        suggestedFollowUps: [],
+                        trustLabel: "AI-generated",
+                      }),
+                    },
+                  ],
+                },
+                finishReason: "STOP",
+              },
+            ],
+          };
+        }
+      },
+    },
+  };
+  const changedProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-2.5-flash",
+    client: changedMockClient,
+  });
+  const changedOrchestrator = new AssistantOrchestrator(changedProvider, {
+    maxToolIterations: 1,
+    maxProviderCalls: 3,
+  });
+  const changedResponse = await changedOrchestrator.processMessage({
+    userId: "patient-1",
+    conversationId: "conv_changed_num_test",
+    message: "Tell me about banana nutrition",
+  });
+  assert(changedResponse.executionStatus === "UNGROUNDED_REJECTED", "Changed/tampered number is rejected by validator");
+  assert(changedResponse.trustLabel === null, "Rejected response falls back to trustLabel null");
+  assert(changedResponse.offlineGuidance === true, "Rejected response falls back to offline guidance");
 
   // --------------------------------------------------------------------------
   // SECTION 10: Synthesis JSON Parsing with 1-Turn Repair Retry

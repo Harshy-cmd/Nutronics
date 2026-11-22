@@ -4,12 +4,14 @@ export interface LLMMessage {
   name?: string;
   toolCalls?: LLMToolCall[];
   toolCallId?: string;
+  rawParts?: any[];
 }
 
 export interface LLMToolCall {
   id: string;
   name: string;
   args: Record<string, any>;
+  thoughtSignature?: string;
 }
 
 export interface LLMToolResult {
@@ -27,6 +29,7 @@ export interface LLMUsage {
 export interface LLMResponse {
   text: string;
   toolCalls?: LLMToolCall[];
+  rawParts?: any[];
   finishReason: "STOP" | "TOOL_CALLS" | "MAX_TOKENS" | "SAFETY" | "ERROR";
   usage?: LLMUsage;
 }
