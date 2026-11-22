@@ -24,6 +24,7 @@ export interface NutrientGroundTruth {
   foodId?: string;
   nutrient: string; // e.g. 'calories', 'protein', 'sodium', 'carbs', 'fat', 'fiber', 'sugar', 'potassium', 'phosphorus'
   value: number; // ground truth value
+  unit?: string; // e.g. 'kcal', 'g', 'mg'
 }
 
 export interface DerivedMetricGroundTruth {
@@ -90,6 +91,34 @@ export function canonicalizeNutrient(term: string): string | null {
   if (/\b(potassium|पोटेशियम|ಪೊಟ್ಯಾಸಿಯಮ್|ಪೊಟ್ಯಾಸಿಯಂ)\b/i.test(lower)) return "potassium";
   if (/\b(phosphorus|फास्फोरस|ರಂಜಕ)\b/i.test(lower)) return "phosphorus";
   return null;
+}
+
+export function getStandardNutrientUnit(nutrient: string): "kcal" | "g" | "mg" | null {
+  const norm = canonicalizeNutrient(nutrient);
+  if (!norm) return null;
+  if (norm === "calories") return "kcal";
+  if (norm === "sodium" || norm === "potassium" || norm === "phosphorus") return "mg";
+  if (norm === "protein" || norm === "carbs" || norm === "fat" || norm === "fiber" || norm === "sugar") return "g";
+  return null;
+}
+
+export function canonicalizeClaimUnit(unit: string): "kcal" | "g" | "mg" | "%" | null {
+  if (!unit) return null;
+  const lower = unit.toLowerCase().trim();
+  if (lower === "kcal" || lower === "calories" || lower === "कैलोरी" || lower === "ಕ್ಯಾಲೊರಿ" || lower === "ಕ್ಯಾಲೋರಿ") return "kcal";
+  if (lower === "g" || lower === "gram" || lower === "grams" || lower === "ग्राम" || lower === "ಗ್ರಾಂ") return "g";
+  if (lower === "mg" || lower === "milligrams" || lower === "मिलीग्राम" || lower === "ಮಿಲಿಗ್ರಾಂ") return "mg";
+  if (lower === "%") return "%";
+  return null;
+}
+
+export function isUnitCompatibleWithGroundTruth(claimUnitStr: string, gt: NutrientGroundTruth): boolean {
+  const claimUnit = canonicalizeClaimUnit(claimUnitStr);
+  const gtUnit = gt.unit ? canonicalizeClaimUnit(gt.unit) : getStandardNutrientUnit(gt.nutrient);
+  if (!claimUnit || !gtUnit) {
+    return true;
+  }
+  return claimUnit === gtUnit;
 }
 
 function matchesPrecision(claimed: number, gt: number): boolean {
@@ -238,7 +267,12 @@ export function validateNutrientNumbers(
 
     if (matchingGroundTruths.length === 0 && matchingDerived.length === 0) {
       // Check for cross-nutrient collision: is this exact number present under a DIFFERENT nutrient in ground truths?
-      const crossCollision = context.toolGroundTruths.find((gt) => matchesPrecision(rawNum, gt.value));
+      const crossCollision = context.toolGroundTruths.find(
+        (gt) =>
+          !gt.nutrient.toLowerCase().startsWith(nutrient!.slice(0, 4)) &&
+          matchesPrecision(rawNum, gt.value) &&
+          isUnitCompatibleWithGroundTruth(unit, gt)
+      );
       if (crossCollision) {
         issues.push({
           claim: fullClaim,
@@ -279,7 +313,10 @@ export function validateNutrientNumbers(
     if (!matched) {
       // Check if there is a cross-nutrient collision
       const crossCollision = context.toolGroundTruths.find(
-        (gt) => !gt.nutrient.toLowerCase().startsWith(nutrient!.slice(0, 4)) && matchesPrecision(rawNum, gt.value)
+        (gt) =>
+          !gt.nutrient.toLowerCase().startsWith(nutrient!.slice(0, 4)) &&
+          matchesPrecision(rawNum, gt.value) &&
+          isUnitCompatibleWithGroundTruth(unit, gt)
       );
 
       if (crossCollision) {

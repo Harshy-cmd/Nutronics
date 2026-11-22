@@ -366,6 +366,34 @@ try {
     "Issue must cite cross-nutrient collision"
   );
 
+  // (d2) Collision rule unit check: '2 g potassium' vs '2 mg sodium' despite different units must NOT falsely flag cross-nutrient collision
+  const unitMismatchCollision = validateNutrientNumbers("This food contains 2 g of potassium.", {
+    toolGroundTruths: [{ nutrient: "sodium", value: 2, unit: "mg" }],
+  });
+  trackedAssert.equal(unitMismatchCollision.valid, false, "Ungrounded potassium must still be rejected");
+  trackedAssert.equal(
+    unitMismatchCollision.issues[0].reason.includes("Cross-nutrient collision"),
+    false,
+    "2 g potassium must NOT falsely collide with 2 mg sodium due to incompatible units"
+  );
+  trackedAssert(
+    unitMismatchCollision.issues[0].reason.includes("No ground truth value found for nutrient \"potassium\""),
+    "Issue correctly cites no ground truth for potassium instead of false sodium collision"
+  );
+
+  // (d3) search_foods nutrient values & serving basis: whether a per-serving value could be accepted as per-100g
+  // Brown rice cooked dish (food-007) has per_serving calories = 176.9 kcal (serving size 150g).
+  // A claim stating "100g of brown rice dish has 176.9 kcal" matches the ground truth number 176.9 kcal
+  // because numberValidator validates claimed numbers against tool ground truths regardless of serving basis wording.
+  const perServingAs100g = validateNutrientNumbers("100g of cooked brown rice provides 176.9 kcal.", {
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal" }],
+  });
+  trackedAssert.equal(
+    perServingAs100g.valid,
+    true,
+    "Validator matches numeric value 176.9 against ground truth; serving basis semantic binding is handled by Pass 1 get_food_nutrition"
+  );
+
   // (e) Non-nutrient numbers ignored: '150 g banana', '2 bananas', '15 minutes', '20-30 g', 'per 100 g'
   const nonNutrientSentence = "Eat 150 g banana with 2 bananas in 15 minutes, about 20-30 g portion, per 100 g serving basis.";
   const nonNutrientRes = validateNutrientNumbers(nonNutrientSentence, {

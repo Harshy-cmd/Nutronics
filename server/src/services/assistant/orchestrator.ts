@@ -8,6 +8,7 @@ import { foodRepository } from "../../db/repositories/foodRepository.js";
 import { createNutritionTools } from "../nutrition/nutritionTools.js";
 import {
   validateAssistantResponse,
+  getStandardNutrientUnit,
   type NutrientGroundTruth,
   type DerivedMetricGroundTruth,
 } from "../nutrition/numberValidator.js";
@@ -432,6 +433,7 @@ export class AssistantOrchestrator {
                     foodId: toolResult.food_id,
                     nutrient: k,
                     value: v,
+                    unit: getStandardNutrientUnit(k) || undefined,
                   });
                 }
               }
@@ -458,6 +460,7 @@ export class AssistantOrchestrator {
                         foodId: f.food_id,
                         nutrient: k,
                         value: v,
+                        unit: getStandardNutrientUnit(k) || undefined,
                       });
                     }
                   }
@@ -480,19 +483,19 @@ export class AssistantOrchestrator {
               if (item.id) referencedFoodIds.add(item.id);
               if (item.isEstimated) hasUnverifiedOrEstimatedFood = true;
               if (typeof item.calories === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "calories", value: item.calories });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "calories", value: item.calories, unit: "kcal" });
               }
               if (typeof item.potassiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "potassium", value: item.potassiumMg });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "potassium", value: item.potassiumMg, unit: "mg" });
               }
               if (typeof item.sodiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "sodium", value: item.sodiumMg });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "sodium", value: item.sodiumMg, unit: "mg" });
               }
               if (typeof item.proteinG === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "protein", value: item.proteinG });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "protein", value: item.proteinG, unit: "g" });
               }
               if (typeof item.carbsG === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "carbs", value: item.carbsG });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "carbs", value: item.carbsG, unit: "g" });
               }
             }
           } else if (toolResult && toolResult.status === "UNVERIFIED") {
