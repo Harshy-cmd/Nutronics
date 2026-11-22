@@ -562,7 +562,7 @@ try {
 
   const ungroundedOrchestrator = new AssistantOrchestrator(ungroundedProvider);
   const ungroundedResp = await ungroundedOrchestrator.processMessage({
-    userId: "patient-1",
+    userId: "patient-3",
     message: "Tell me spinach calories",
   });
 
@@ -571,9 +571,28 @@ try {
   trackedAssert.equal(ungroundedResp.trustLabel, null, "Ungrounded reply carries trustLabel null (Offline guidance tag only)");
   trackedAssert.deepEqual(ungroundedResp.tags, ["Offline guidance"], "Ungrounded reply carries Offline guidance tag only");
   trackedAssert.equal(ungroundedResp.offlineGuidance, true, "offlineGuidance is true");
-  trackedAssert.equal(ungroundedResp.requiresDoctorReview, false, "Ungrounded rejection does NOT spam doctor review queue");
-  trackedAssert(!JSON.stringify(ungroundedResp).includes("999"), "Hallucinated number 999 must appear nowhere in response object");
-  trackedAssert(!JSON.stringify(ungroundedResp).includes("500"), "Hallucinated number 500 must appear nowhere in response object");
+  trackedAssert.equal(ungroundedResp.requiresDoctorReview, false, "Ungrounded rejection does NOT spam doctor review queue for non-sensitive query");
+  trackedAssert(!ungroundedResp.replyText.includes("999"), "Hallucinated number 999 must appear nowhere in user reply text");
+  trackedAssert(!ungroundedResp.replyText.includes("500"), "Hallucinated number 500 must appear nowhere in user reply text");
+  trackedAssert(ungroundedResp.validationIssues?.some((i: any) => i.claimedNumber === 999), "validationIssues captures rejected claim 999");
+
+  // Also verify sensitive condition patient (patient-1 with DIABETES) routes ungrounded rejection to doctor review
+  ungroundedProvider.enqueueResponse({ text: "Checking food data.", finishReason: "STOP" });
+  ungroundedProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Spinach has 999 kcal and 500 mg sodium.",
+      referencedFoodIds: ["food-029"],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const ungroundedSensitiveResp = await ungroundedOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Tell me spinach calories",
+  });
+  trackedAssert.equal(ungroundedSensitiveResp.requiresDoctorReview, true, "Ungrounded rejection for patient with DIABETES requires doctor review");
+  trackedAssert(ungroundedSensitiveResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Sensitive condition patient has SPECIAL_POPULATION_FLAGGED reason");
 
   // --------------------------------------------------------------------------
   // [TEST 11] Security, Gating, Injection, and Resiliency Tests
