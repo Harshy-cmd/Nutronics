@@ -43,10 +43,25 @@ export function parseTimeout(val?: string | number): number {
 
 /**
  * Sanitizes errors to strictly prevent leaking API keys, credentials, or sensitive headers.
+ * Redacts configured GEMINI_API_KEY by exact literal value (length >= 8) plus
+ * generic token patterns for AQ. and AIza prefixed keys, query params, and headers.
  */
-export function sanitizeGeminiError(err: any): Error {
-  const rawMsg = err?.message || String(err);
-  const sanitized = rawMsg
+export function sanitizeGeminiError(err: any, extraKey?: string): Error {
+  const rawMsg = err?.message || (typeof err === "string" ? err : JSON.stringify(err));
+  let sanitized = rawMsg;
+
+  // 1. Literal exact replacement for configured GEMINI_API_KEY (when set, length >= 8)
+  const configuredKey = process.env.GEMINI_API_KEY;
+  if (configuredKey && configuredKey.trim().length >= 8) {
+    sanitized = sanitized.replaceAll(configuredKey.trim(), "[REDACTED_API_KEY]");
+  }
+  if (extraKey && extraKey.trim().length >= 8 && extraKey.trim() !== configuredKey?.trim()) {
+    sanitized = sanitized.replaceAll(extraKey.trim(), "[REDACTED_API_KEY]");
+  }
+
+  // 2. Generic token patterns for AQ. and AIza prefixed tokens, query params, and headers
+  sanitized = sanitized
+    .replace(/AQ\.[0-9A-Za-z-_]+/g, "[REDACTED_API_KEY]")
     .replace(/AIza[0-9A-Za-z-_]{35}/g, "[REDACTED_API_KEY]")
     .replace(/key=[^&\s]+/gi, "key=[REDACTED_API_KEY]")
     .replace(/x-goog-api-key:\s*[^\s]+/gi, "x-goog-api-key: [REDACTED_API_KEY]");
@@ -55,6 +70,23 @@ export function sanitizeGeminiError(err: any): Error {
   error.name = err?.name || "Error";
   (error as any).code = err?.code;
   (error as any).status = typeof err?.status === "number" ? err.status : (typeof err?.code === "number" ? err.code : 500);
+
+  if (err?.stack) {
+    let sanitizedStack = err.stack;
+    if (configuredKey && configuredKey.trim().length >= 8) {
+      sanitizedStack = sanitizedStack.replaceAll(configuredKey.trim(), "[REDACTED_API_KEY]");
+    }
+    if (extraKey && extraKey.trim().length >= 8 && extraKey.trim() !== configuredKey?.trim()) {
+      sanitizedStack = sanitizedStack.replaceAll(extraKey.trim(), "[REDACTED_API_KEY]");
+    }
+    sanitizedStack = sanitizedStack
+      .replace(/AQ\.[0-9A-Za-z-_]+/g, "[REDACTED_API_KEY]")
+      .replace(/AIza[0-9A-Za-z-_]{35}/g, "[REDACTED_API_KEY]")
+      .replace(/key=[^&\s]+/gi, "key=[REDACTED_API_KEY]")
+      .replace(/x-goog-api-key:\s*[^\s]+/gi, "x-goog-api-key: [REDACTED_API_KEY]");
+    error.stack = sanitizedStack;
+  }
+
   return error;
 }
 

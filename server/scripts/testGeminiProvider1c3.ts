@@ -266,6 +266,54 @@ async function runTests() {
   assert(sanitized.message.includes("[REDACTED_API_KEY]"), "Raw API key replaced with [REDACTED_API_KEY]");
   assert(!sanitized.message.includes("x-goog-api-key: AIza"), "Sensitive header value redacted");
 
+  // Verify bare fake AQ.-style keys across error message, URL query, header dump, and error body
+  const fakeAqKey = "AQ.FAKEFAKEFAKE_test_value_123";
+  const origEnvKey = process.env.GEMINI_API_KEY;
+  try {
+    process.env.GEMINI_API_KEY = fakeAqKey;
+
+    // 1. Bare fake AQ string inside an error message
+    const bareMsgErr = new Error(`Failed to initialize upstream session with credential ${fakeAqKey}`);
+    const sanitizedBareMsg = sanitizeGeminiError(bareMsgErr);
+    assert(!sanitizedBareMsg.message.includes(fakeAqKey), "Bare AQ.-style key in error message must be redacted");
+    assert(sanitizedBareMsg.message.includes("[REDACTED_API_KEY]"), "Bare AQ. key replaced with [REDACTED_API_KEY]");
+
+    // 2. URL query containing AQ.-style key
+    const urlQueryErr = new Error(`GET https://generativelanguage.googleapis.com/v1beta/models?key=${fakeAqKey}&alt=json HTTP/1.1 403 Forbidden`);
+    const sanitizedUrlQuery = sanitizeGeminiError(urlQueryErr);
+    assert(!sanitizedUrlQuery.message.includes(fakeAqKey), "AQ.-style key in URL query must be redacted");
+    assert(sanitizedUrlQuery.message.includes("key=[REDACTED_API_KEY]"), "URL key query param replaced with [REDACTED_API_KEY]");
+
+    // 3. Header dump containing AQ.-style key
+    const headerDumpErr = new Error(`Request headers: { "authorization": "Bearer ${fakeAqKey}", "x-goog-api-key": "${fakeAqKey}" }`);
+    const sanitizedHeaderDump = sanitizeGeminiError(headerDumpErr);
+    assert(!sanitizedHeaderDump.message.includes(fakeAqKey), "AQ.-style key in header dump must be redacted");
+    assert(sanitizedHeaderDump.message.includes("[REDACTED_API_KEY]"), "Header values replaced with [REDACTED_API_KEY]");
+
+    // 4. Error body containing AQ.-style key
+    const errorBodyJson = JSON.stringify({
+      error: {
+        code: 400,
+        message: `API key ${fakeAqKey} is not valid. Please pass a valid API key.`,
+        status: "INVALID_ARGUMENT",
+      },
+    });
+    const errorBodyErr = new Error(errorBodyJson);
+    const sanitizedErrorBody = sanitizeGeminiError(errorBodyErr);
+    assert(!sanitizedErrorBody.message.includes(fakeAqKey), "AQ.-style key in error body must be redacted");
+    assert(sanitizedErrorBody.message.includes("[REDACTED_API_KEY]"), "Error body key replaced with [REDACTED_API_KEY]");
+
+    // 5. Exact literal replacement for configured key with non-standard prefix (arbitrary format)
+    const customFormatKey = "custom_format_secret_key_888999";
+    process.env.GEMINI_API_KEY = customFormatKey;
+    const customKeyErr = new Error(`Upstream rejected custom credential ${customFormatKey} at gateway`);
+    const sanitizedCustomKey = sanitizeGeminiError(customKeyErr);
+    assert(!sanitizedCustomKey.message.includes(customFormatKey), "Configured key of arbitrary format must be redacted by exact value");
+    assert(sanitizedCustomKey.message.includes("[REDACTED_API_KEY]"), "Arbitrary configured key replaced with [REDACTED_API_KEY]");
+  } finally {
+    process.env.GEMINI_API_KEY = origEnvKey;
+  }
+
   // Provider never logs request text (intercept console streams)
   const canaryQuery = "CANARY_SECRET_USER_DIET_QUERY_987654";
   const interceptedLogs: string[] = [];
