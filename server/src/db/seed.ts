@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import fs from "node:fs";
 import path from "node:path";
 import { db } from "./schema.js";
+import { CURRENT_CONSENT_VERSION } from "./repositories/userRepository.js";
 import { config } from "../config.js";
 import "./generateDatasets.js";
 faker.seed(20250303);
@@ -90,7 +91,7 @@ if (shouldSeedConsent) {
     // Idempotency check: if ANY consent record exists for this patient (active or revoked), do NOT re-grant or duplicate
     const existing = db.prepare("SELECT 1 FROM patient_consent WHERE user_id = ? LIMIT 1").get(pid);
     if (!existing) {
-      addConsent.run(pid, 1, "1.0");
+      addConsent.run(pid, 1, CURRENT_CONSENT_VERSION);
     }
   }
 }
