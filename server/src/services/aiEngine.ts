@@ -1,5 +1,6 @@
 // Deterministic Clinical Offline Nutrition Guidance Engine
 import { db } from "../db/schema.js";
+import { ALLOWED_FOOD_SOURCES } from "../db/repositories/foodRepository.js";
 
 export const DISCLAIMER =
   "General guidance, not a substitute for professional medical advice.";
@@ -15,17 +16,18 @@ export function matchesFoodToken(text: string, foodName: string): boolean {
 }
 
 /**
- * Resolves a food mention against verified foods in the database (IFCT2017, IFCT_RECIPE_ESTIMATE, USDA_FDC).
+ * Resolves a food mention against verified foods in the database (IFCT2017, IFCT_RECIPE_ESTIMATE).
  * Strictly avoids reading from legacy foods.json.
  */
 function findVerifiedFoodMention(text: string): { name: string } | null {
   const low = text.toLowerCase();
   try {
+    const placeholders = ALLOWED_FOOD_SOURCES.map(() => "?").join(",");
     const rows = db
       .prepare(
-        "SELECT name FROM foods WHERE source IN ('IFCT2017', 'IFCT_RECIPE_ESTIMATE', 'USDA_FDC')"
+        `SELECT name FROM foods WHERE source IN (${placeholders})`
       )
-      .all() as { name: string }[];
+      .all(...ALLOWED_FOOD_SOURCES) as { name: string }[];
 
     for (const r of rows) {
       const mainName = r.name.split(",")[0].trim();

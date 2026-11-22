@@ -137,6 +137,9 @@ export function toFoodItem(row: any): FoodItem | null {
   };
 }
 
+export const ALLOWED_FOOD_SOURCES = ["IFCT2017", "IFCT_RECIPE_ESTIMATE"] as const;
+export type AllowedFoodSource = typeof ALLOWED_FOOD_SOURCES[number];
+
 export const foodRepository = {
   getById(id: string): FoodItem | null {
     const row = db.prepare("SELECT * FROM foods WHERE id=?").get(id);
@@ -147,7 +150,7 @@ export const foodRepository = {
     const cleanQuery = query.replace(/[^\w\s]/g, " ").trim();
     if (!cleanQuery) return [];
 
-    const allowedSources = ["IFCT2017", "IFCT_RECIPE_ESTIMATE", "USDA_FDC"];
+    const allowedSources = [...ALLOWED_FOOD_SOURCES];
     const placeholders = allowedSources.map(() => "?").join(",");
 
     // Attempt 1: FTS5 query
@@ -219,7 +222,7 @@ export const foodRepository = {
     const current = this.getById(foodId);
     const category = current?.category;
 
-    const allowedSources = ["IFCT2017", "IFCT_RECIPE_ESTIMATE", "USDA_FDC"];
+    const allowedSources = [...ALLOWED_FOOD_SOURCES];
     const placeholders = allowedSources.map(() => "?").join(",");
 
     let sql = `

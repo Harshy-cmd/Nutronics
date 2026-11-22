@@ -126,7 +126,16 @@ try {
   process.env.DATABASE_PATH = tempScratchDbPath;
   assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
   console.log(`[TEST DB] Running searchFoods against isolated scratch DB: ${process.env.DATABASE_PATH}`);
-  const { foodRepository } = await import("../src/db/repositories/foodRepository.js");
+  const { foodRepository, ALLOWED_FOOD_SOURCES } = await import("../src/db/repositories/foodRepository.js");
+
+  // Verify allowed-source list strictly contains ONLY IFCT2017 and IFCT_RECIPE_ESTIMATE
+  console.log("  Verifying ALLOWED_FOOD_SOURCES contains only IFCT2017 and IFCT_RECIPE_ESTIMATE...");
+  assert.deepEqual(
+    [...ALLOWED_FOOD_SOURCES],
+    ["IFCT2017", "IFCT_RECIPE_ESTIMATE"],
+    "ALLOWED_FOOD_SOURCES must strictly contain only IFCT2017 and IFCT_RECIPE_ESTIMATE (zero USDA_FDC)"
+  );
+  console.log("  ✓ ALLOWED_FOOD_SOURCES verified: ['IFCT2017', 'IFCT_RECIPE_ESTIMATE']");
 
   const riceRows = foodRepository.searchFoods("rice", 50);
   console.log(`foodRepository.searchFoods('rice', 50) returned ${riceRows.length} items:`);
@@ -170,6 +179,19 @@ try {
   // Clean up adversarial test food from scratch DB
   scratchDb.prepare("DELETE FROM foods WHERE id = 'temp-legacy-rice-test'").run();
   console.log("  ✓ Adversarially inserted 'Rice test' (LEGACY_UNVERIFIED) verified completely excluded from search results");
+
+  // Adversarial check: Insert a USDA_FDC row and assert it never appears in searchFoods
+  console.log("  Testing USDA_FDC exclusion: inserting 'Rice USDA test' with source='USDA_FDC' into scratch DB...");
+  scratchDb.prepare(`
+    INSERT INTO foods(id, name, category, servingSize, calories, source)
+    VALUES('temp-usda-rice-test', 'Rice USDA test', 'Cereals', '100g', 130, 'USDA_FDC')
+  `).run();
+
+  const searchWithAdversarialUsda = foodRepository.searchFoods("rice", 50);
+  const foundUsda = searchWithAdversarialUsda.some(r => r.id === "temp-usda-rice-test" || r.source === "USDA_FDC");
+  assert.equal(foundUsda, false, "Inserted food with source='USDA_FDC' MUST NOT appear in searchFoods results!");
+  scratchDb.prepare("DELETE FROM foods WHERE id = 'temp-usda-rice-test'").run();
+  console.log("  ✓ Adversarially inserted food (USDA_FDC) verified completely excluded from search results");
 
   // Verify foodRepository.getById for corrected foods
   const repoSpinach = foodRepository.getById("food-029")!;
