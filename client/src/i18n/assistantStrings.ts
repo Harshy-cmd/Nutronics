@@ -30,6 +30,19 @@ export interface AssistantStrings {
   consentBadgeGranted: string;
   consentBadgeOff: string;
   chatBlockedPlaceholder: string;
+
+  // Step 4: Presentational component strings
+  trustBadgeAiGenerated: string;
+  trustBadgeNeedsReview: string;
+  trustBadgeDoctorApproved: string;
+  tagOfflineGuidance: string;
+  tagSafetyGuidance: string;
+  careTeamNeedsReviewNotice: string;
+  careTeamPendingReviewNotice: string;
+  careTeamOfflineAiOffNotice: string;
+  emergencyTitle: string;
+  emergencySubtitle: string;
+  emergencyCallAction: string;
 }
 
 export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
@@ -58,6 +71,19 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     consentBadgeGranted: "AI personalized answers enabled",
     consentBadgeOff: "AI answers disabled",
     chatBlockedPlaceholder: "Consent required to enable chat…",
+
+    trustBadgeAiGenerated: "AI-generated",
+    trustBadgeNeedsReview: "Needs review",
+    trustBadgeDoctorApproved: "Doctor approved",
+    tagOfflineGuidance: "Offline guidance",
+    tagSafetyGuidance: "Safety guidance",
+    careTeamNeedsReviewNotice:
+      "A clinician may review this answer. Please check with your care team before changing your diet or medicines.",
+    careTeamPendingReviewNotice: "Sent to your care team for review.",
+    careTeamOfflineAiOffNotice: "AI answers are off, so this is general guidance.",
+    emergencyTitle: "Emergency Clinical Guidance",
+    emergencySubtitle: "Immediate medical action may be required",
+    emergencyCallAction: "Call",
   },
   hi: {
     modalTitle: "एआई पोषण मार्गदर्शन और डेटा सहमति",
@@ -84,6 +110,19 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     consentBadgeGranted: "एआई व्यक्तिगत उत्तर सक्षम",
     consentBadgeOff: "एआई उत्तर अक्षम",
     chatBlockedPlaceholder: "चैट सक्षम करने के लिए सहमति आवश्यक है…",
+
+    trustBadgeAiGenerated: "एआई द्वारा जनरेट किया गया",
+    trustBadgeNeedsReview: "समीक्षा आवश्यक",
+    trustBadgeDoctorApproved: "डॉक्टर द्वारा स्वीकृत",
+    tagOfflineGuidance: "ऑफ़लाइन मार्गदर्शन",
+    tagSafetyGuidance: "सुरक्षा मार्गदर्शन",
+    careTeamNeedsReviewNotice:
+      "एक चिकित्सक इस उत्तर की समीक्षा कर सकते हैं। अपने आहार या दवाओं में बदलाव करने से पहले कृपया अपनी देखभाल टीम से परामर्श लें।",
+    careTeamPendingReviewNotice: "समीक्षा के लिए आपकी देखभाल टीम को भेजा गया।",
+    careTeamOfflineAiOffNotice: "एआई उत्तर बंद हैं, इसलिए यह सामान्य मार्गदर्शन है।",
+    emergencyTitle: "आपातकालीन चिकित्सा मार्गदर्शन",
+    emergencySubtitle: "तत्काल चिकित्सा सहायता की आवश्यकता हो सकती है",
+    emergencyCallAction: "कॉल करें",
   },
   kn: {
     modalTitle: "ಎಐ ಪೌಷ್ಟಿಕಾಂಶ ಮಾರ್ಗದರ್ಶನ ಮತ್ತು ಡೇಟಾ ಸಮ್ಮತಿ",
@@ -110,6 +149,19 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     consentBadgeGranted: "ಎಐ ವೈಯಕ್ತಿಕಗೊಳಿಸಿದ ಉತ್ತರಗಳು ಸಕ್ರಿಯ",
     consentBadgeOff: "ಎಐ ಉತ್ತರಗಳು ನಿಷ್ಕ್ರಿಯ",
     chatBlockedPlaceholder: "ಚಾಟ್ ಸಕ್ರಿಯಗೊಳಿಸಲು ಸಮ್ಮತಿ ಅಗತ್ಯವಿದೆ…",
+
+    trustBadgeAiGenerated: "ಎಐ ರಚಿತ",
+    trustBadgeNeedsReview: "ಪರಿಶೀಲನೆ ಅಗತ್ಯವಿದೆ",
+    trustBadgeDoctorApproved: "ವೈದ್ಯರಿಂದ ಅನುಮೋದಿಸಲಾಗಿದೆ",
+    tagOfflineGuidance: "ಆಫ್‌ಲೈನ್ ಮಾರ್ಗದರ್ಶನ",
+    tagSafetyGuidance: "ಸುರಕ್ಷತಾ ಮಾರ್ಗದರ್ಶನ",
+    careTeamNeedsReviewNotice:
+      "ವೈದ್ಯರು ಈ ಉತ್ತರವನ್ನು ಪರಿಶೀಲಿಸಬಹುದು. ನಿಮ್ಮ ಆಹಾರ ಅಥವಾ ಔಷಧಿಗಳನ್ನು ಬದಲಾಯಿಸುವ ಮೊದಲು ದಯವಿಟ್ಟು ನಿಮ್ಮ ಆರೈಕೆ ತಂಡವನ್ನು ಸಂಪರ್ಕಿಸಿ.",
+    careTeamPendingReviewNotice: "ಪರಿಶೀಲನೆಗಾಗಿ ನಿಮ್ಮ ಆರೈಕೆ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಲಾಗಿದೆ.",
+    careTeamOfflineAiOffNotice: "ಎಐ ಉತ್ತರಗಳು ಆಫ್ ಆಗಿವೆ, ಆದ್ದರಿಂದ ಇದು ಸಾಮಾನ್ಯ ಮಾರ್ಗದರ್ಶನವಾಗಿದೆ.",
+    emergencyTitle: "ತುರ್ತು ವೈದ್ಯಕೀಯ ಮಾರ್ಗದರ್ಶನ",
+    emergencySubtitle: "ತಕ್ಷಣದ ವೈದ್ಯಕೀಯ ಕ್ರಮದ ಅಗತ್ಯವಿರಬಹುದು",
+    emergencyCallAction: "ಕರೆ ಮಾಡಿ",
   },
 };
 

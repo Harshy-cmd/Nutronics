@@ -47,6 +47,7 @@ import { DoctorGuidelines } from "./pages/DoctorGuidelines";
 import { AdminDashboard } from "./pages/AdminDashboard";
 import { AdminUsers } from "./pages/AdminUsers";
 import { AdminPanel } from "./pages/AdminPanel";
+import { DevComponentsPreview } from "./pages/DevComponentsPreview";
 
 function PageRouter({
   page,
@@ -348,6 +349,9 @@ export default function App() {
     }
   };
 
+  if (import.meta.env.DEV && loc.pathname === "/dev/components") {
+    return <DevComponentsPreview />;
+  }
   if (loc.pathname === "/") return <Landing user={me} />;
   if (!me && loc.pathname === "/auth/forgot-password")
     return <ForgotPasswordPage disclaimer={DISCLAIMER} />;
