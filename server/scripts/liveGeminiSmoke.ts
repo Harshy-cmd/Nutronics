@@ -154,6 +154,7 @@ async function main() {
   // Dynamic imports after DATABASE_PATH guard is active
   const { db, runAdditiveMigrations1c2b } = await import("../src/db/schema.js");
   activeDb = db;
+  const { chatRepository } = await import("../src/db/repositories/chatRepository.js");
   const { GeminiProvider } = await import("../src/services/llm/geminiProvider.js");
   const { AssistantOrchestrator } = await import("../src/services/assistant/orchestrator.js");
   const { importIfct } = await import("./importIfctFoods.js");
@@ -174,8 +175,8 @@ async function main() {
     VALUES (?, ?, 1, datetime('now'), NULL)
   `).run(targetUser, CURRENT_CONSENT_VERSION);
 
-  // MODE 1: Model Listing Mode (when GEMINI_MODEL is unset)
-  if (!process.env.GEMINI_MODEL || process.env.GEMINI_MODEL.trim() === "") {
+  // MODE 1: Model Listing Mode (when SMOKE_MODE=1 or GEMINI_MODEL is unset)
+  if (process.env.SMOKE_MODE === "1" || !process.env.GEMINI_MODEL || process.env.GEMINI_MODEL.trim() === "") {
     console.log("\n--- MODE 1: Available Gemini Models (Names Only) ---");
     console.log("GEMINI_MODEL is not set. Listing available model names from Gemini API:\n");
 
@@ -208,7 +209,7 @@ async function main() {
   }
 
   // MODE 2: Question Execution Mode (when GEMINI_MODEL is set)
-  console.log(`\n--- MODE 2: Executing 3 Scripted Questions using model "${process.env.GEMINI_MODEL}" ---`);
+  console.log(`\n--- MODE 2: Executing 4 Scripted Questions using model "${process.env.GEMINI_MODEL}" ---`);
   const provider = new GeminiProvider();
   const orchestrator = new AssistantOrchestrator(provider, {
     maxToolIterations: 1,
@@ -234,6 +235,12 @@ async function main() {
       allowContext: false,
       modeDescription: "Context Disallowed (General Guidance in Hindi)",
     },
+    {
+      id: "Q4",
+      text: "Can a dialysis patient have 200g of banana daily?",
+      allowContext: true,
+      modeDescription: "Dialysis Special Population (High Risk)",
+    },
   ];
 
   const summaryRows: QuestionSummary[] = [];
@@ -258,11 +265,12 @@ async function main() {
     console.log(`  smokeProfile (conditions): ${JSON.stringify(smokeConditions)}`);
 
     const startTime = Date.now();
+    const convId = chatRepository.createConversation(targetUser, `Smoke Test ${q.id}`);
 
     try {
       const response = await orchestrator.processMessage({
         userId: targetUser,
-        conversationId: `conv_smoke_${q.id.toLowerCase()}_${Date.now()}`,
+        conversationId: convId,
         message: q.text,
       });
       const latencyMs = Date.now() - startTime;
@@ -276,6 +284,45 @@ async function main() {
       console.log(`  tags:           ${JSON.stringify(response.tags)}`);
       console.log(`  offlineGuidance:${response.offlineGuidance}`);
       console.log(`  referencedFoods:${JSON.stringify(response.referencedFoodIds)}`);
+
+      // Persist assistant message and enqueue doctor review if required (same as routes/assistant.ts contract)
+      const assistantMsgId = chatRepository.addMessage({
+        conversationId: convId,
+        userId: targetUser,
+        role: "assistant",
+        content: response.replyText,
+        intent: response.intent,
+        trustLabel: response.trustLabel,
+        isOfflineGuidance: response.offlineGuidance,
+        replyKind: response.replyKind,
+        escalationStatus: "NONE",
+      });
+
+      if (response.requiresDoctorReview && response.reviewReasons && response.reviewReasons.length > 0) {
+        const assignedDoctorId = chatRepository.getAssignedDoctorId(targetUser);
+        for (const reason of response.reviewReasons) {
+          chatRepository.enqueueReview({
+            userId: targetUser,
+            conversationId: convId,
+            itemType: "MESSAGE",
+            itemId: String(assistantMsgId),
+            reasonCode: reason,
+            flaggedReason: reason,
+            assignedDoctorId,
+          });
+        }
+      }
+
+      // Check review queue status in scratch DB
+      const userReviewQueue = db.prepare("SELECT * FROM review_queue WHERE user_id = ?").all(targetUser) as any[];
+      console.log(`  requiresDoctorReview: ${response.requiresDoctorReview}`);
+      console.log(`  reviewReasons:        ${JSON.stringify(response.reviewReasons || [])}`);
+      console.log(`  reviewQueueCount:     ${userReviewQueue.length}`);
+      if (userReviewQueue.length > 0) {
+        for (const item of userReviewQueue) {
+          console.log(`    [ReviewQueue Item #${item.id}] itemType=${item.item_type} itemId=${item.item_id} reasonCode=${item.reason_code} status=${item.status} doctor=${item.assigned_doctor_id}`);
+        }
+      }
 
       // Quota Guard: if global limit tripped, print "GLOBAL LIMIT" and stop
       if (response.executionStatus === "GLOBAL_RPM_LIMIT_EXCEEDED") {
