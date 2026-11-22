@@ -239,10 +239,22 @@ export class AssistantOrchestrator {
       let loopCount = 0;
       while (loopCount < this.maxToolIterations && providerCallCount < this.maxProviderCalls - 1) {
         loopCount++;
-        const stepResponse = await callProvider(messages, {
-          tools: ASSISTANT_TOOL_DECLARATIONS,
-          temperature: 0.2,
-        });
+        let stepResponse;
+        try {
+          stepResponse = await callProvider(messages, {
+            tools: ASSISTANT_TOOL_DECLARATIONS,
+            temperature: 0.2,
+          });
+        } catch (err: any) {
+          if (
+            err?.message?.includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED") ||
+            err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED"
+          ) {
+            throw err;
+          }
+          // If tool pass encounters a retryable provider error, break out of tool loop to synthesis pass
+          break;
+        }
 
         if (!stepResponse.toolCalls || stepResponse.toolCalls.length === 0) {
           messages.push({ role: "assistant", content: stepResponse.text });
@@ -484,12 +496,22 @@ Important:
         executionStatus: "SUCCESS",
         safetyRuleId,
       };
-    } catch (err) {
-      // Step 6 / Provider error handling (timeout, 5xx, 429) -> graceful offline fallback
+    } catch (err: any) {
+      // Step 6 / Provider error handling (timeout, 5xx, 429, budget limit, global limiter) -> graceful offline fallback
       const offline = this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition);
+      const isBudgetExceeded =
+        err?.message?.includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED") ||
+        err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+      const isGlobalRateLimited =
+        err?.name === "GlobalRateLimitExceededError" ||
+        err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED";
       return {
         ...offline,
-        executionStatus: "PROVIDER_ERROR",
+        executionStatus: isBudgetExceeded
+          ? "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED"
+          : isGlobalRateLimited
+          ? "GLOBAL_RPM_LIMIT_EXCEEDED"
+          : "PROVIDER_ERROR",
       };
     }
   }

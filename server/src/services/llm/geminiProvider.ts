@@ -147,9 +147,11 @@ export class GeminiProvider implements LLMProvider {
     let lastError: any;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       if (budget.totalAttempts >= budget.maxAttempts) {
-        throw new Error(
+        const budgetErr = new Error(
           `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
         );
+        (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+        throw budgetErr;
       }
 
       if (!this.rateLimiter.tryAcquire()) {
@@ -169,7 +171,15 @@ export class GeminiProvider implements LLMProvider {
           String(err?.message || "").includes("429") ||
           String(err?.message || "").includes("503");
 
-        if (isRetryable && attempt < this.maxRetries && budget.totalAttempts < budget.maxAttempts) {
+        if (isRetryable && attempt < this.maxRetries) {
+          if (budget.totalAttempts >= budget.maxAttempts) {
+            const budgetErr = new Error(
+              `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
+            );
+            (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+            throw budgetErr;
+          }
+
           let delay = this.retryBaseDelayMs * Math.pow(2, attempt);
 
           // Honor Retry-After header if present (capped at MAX_RETRY_AFTER_MS)

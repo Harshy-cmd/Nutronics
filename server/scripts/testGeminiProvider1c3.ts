@@ -89,19 +89,23 @@ async function runTests() {
   runAdditiveMigrations1c2b(db);
   importIfct();
 
-  // Seed patient-1 demo user if not present
-  const existingUser = db.prepare("SELECT id FROM users WHERE id = 'patient-1'").get();
-  if (!existingUser) {
-    db.prepare(`
-      INSERT INTO users (id, name, email, password, role, conditions, allergies)
-      VALUES ('patient-1', 'Demo Patient', 'patient1@example.com', 'dummy_hash', 'PATIENT', '[]', '[]')
-    `).run();
+  // Seed demo patients (patient-1, patient-2, patient-3)
+  for (const uid of ["patient-1", "patient-2", "patient-3"]) {
+    const existing = db.prepare("SELECT id FROM users WHERE id = ?").get(uid);
+    if (!existing) {
+      db.prepare(`
+        INSERT INTO users (id, name, email, password, role, conditions, allergies)
+        VALUES (?, 'Demo Patient', ? || '@example.com', 'dummy_hash', 'PATIENT', '[]', '[]')
+      `).run(uid, uid);
+    }
+    const existingConsent = db.prepare("SELECT id FROM patient_consent WHERE user_id = ?").get(uid);
+    if (!existingConsent) {
+      db.prepare(`
+        INSERT INTO patient_consent (user_id, version, consented, consented_at, revoked_at)
+        VALUES (?, '1.0', 1, datetime('now'), NULL)
+      `).run(uid);
+    }
   }
-  // Seed patient consent for patient-1
-  db.prepare(`
-    INSERT INTO patient_consent (user_id, version, consented, consented_at, revoked_at)
-    VALUES ('patient-1', '1.0', 1, datetime('now'), NULL)
-  `).run();
 
   // --------------------------------------------------------------------------
   // SECTION 1: Tool Declaration Invariant & Identity Exclusion
@@ -481,11 +485,8 @@ async function runTests() {
     message: "What are the calories in banana?",
   });
 
-  assert(endless429Attempts > 0, "Provider was actually invoked during 429 budget test");
-  assert(
-    endless429Attempts <= 4,
-    `Endless 429s strictly capped at max 4 HTTP attempts across whole message lifecycle (made ${endless429Attempts})`
-  );
+  assert(endless429Attempts === 4, `Endless 429s across two orchestrator passes strictly cut off at exactly 4 HTTP attempts (made ${endless429Attempts})`);
+  assert(resp429.executionStatus === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED", "Exhausted attempt budget returns status 'TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED'");
   assert(resp429.offlineGuidance === true, "Exhausted attempt budget safely returns offline guidance");
   assert(resp429.trustLabel === null, "Exhausted attempt budget trustLabel is null");
   assert(resp429.tags.includes("Offline guidance"), "Tags include 'Offline guidance'");
@@ -804,10 +805,11 @@ async function runTests() {
   });
 
   assert(endlessCallCount > 0, "Provider was actually invoked during execution");
-  assert(endlessCallCount <= 3, `Provider calls strictly bounded: made ${endlessCallCount} calls (ceiling <= 3)`);
+  assert(endlessCallCount === 3, `Provider calls reached worst-case ceiling: made exactly 3 calls (worst-case ceiling = 3)`);
 
-  // Test: Two users share the global provider rate limiter (10 calls per minute)
-  console.log("\n--- SECTION 12b: Global Limiter Shared Across Users ---");
+  // Test: Two users share the global provider rate limiter (process-local)
+  console.log("\n--- SECTION 12b: Global Limiter Shared Across Users (Process-Local) ---");
+  // The rate limiter is strictly process-local (in-memory sliding window across the current Node process)
   globalProviderRateLimiter.reset();
   globalProviderRateLimiter.setMaxPerMinute(10);
 
@@ -830,29 +832,65 @@ async function runTests() {
     "11th call for ANY user is blocked by shared global provider limiter"
   );
 
-  // Orchestrator gracefully falls back to offline guidance when global limiter is tripped
-  const globalTripProvider = new GeminiProvider({
+  // Orchestrator-level test with low ceiling (2 RPM): 3rd message from different user gets Offline guidance without SDK mock call
+  globalProviderRateLimiter.reset();
+  globalProviderRateLimiter.setMaxPerMinute(2);
+
+  let sdkMockCallCount = 0;
+  const lowLimitMockClient = {
+    models: {
+      generateContent: async () => {
+        sdkMockCallCount++;
+        return {
+          candidates: [
+            {
+              content: { parts: [{ text: JSON.stringify({ replyText: "Here is general clinical advice.", referencedFoodIds: [] }) }] },
+              finishReason: "STOP",
+            },
+          ],
+        };
+      },
+    },
+  };
+
+  const lowLimitProvider = new GeminiProvider({
     apiKey: "test-key",
     model: "gemini-2.5-flash",
     maxRetries: 0,
-    client: {
-      models: {
-        generateContent: async () => ({
-          candidates: [{ content: { parts: [{ text: "Mock" }] }, finishReason: "STOP" }],
-        }),
-      },
-    },
+    client: lowLimitMockClient,
   });
-  const globalTripOrchestrator = new AssistantOrchestrator(globalTripProvider);
-  const globalTripResp = await globalTripOrchestrator.processMessage({
+  const lowLimitOrchestrator = new AssistantOrchestrator(lowLimitProvider, {
+    maxToolIterations: 0, // Direct synthesis turn (1 provider call per user message)
+  });
+
+  // User 1 sends message 1 -> calls SDK mock (call 1)
+  const user1Resp = await lowLimitOrchestrator.processMessage({
     userId: "patient-1",
-    message: "What are the calories in banana?",
+    message: "General nutrition guidance",
   });
-  assert(globalTripResp.offlineGuidance === true, "Tripped global rate limit safely yields offline guidance");
-  assert(globalTripResp.trustLabel === null, "Tripped global rate limit trustLabel is null");
-  assert(globalTripResp.tags.includes("Offline guidance"), "Tags include 'Offline guidance'");
+  assert(sdkMockCallCount === 1, "First user message successfully invoked SDK mock (call 1)");
+  assert(user1Resp.executionStatus === "SUCCESS", "First user message execution status is SUCCESS");
+
+  // User 2 sends message 2 -> calls SDK mock (call 2)
+  const user2Resp = await lowLimitOrchestrator.processMessage({
+    userId: "patient-2",
+    message: "General nutrition guidance",
+  });
+  assert(sdkMockCallCount === 2, "Second user message successfully invoked SDK mock (call 2)");
+  assert(user2Resp.executionStatus === "SUCCESS", "Second user message execution status is SUCCESS");
+
+  // User 3 sends message 3 -> global limit (2 RPM) is exhausted! SDK mock must NOT be invoked
+  const user3Resp = await lowLimitOrchestrator.processMessage({
+    userId: "patient-3",
+    message: "General nutrition guidance",
+  });
+  assert(sdkMockCallCount === 2, "SDK mock was NEVER called for third user message (call count remains exactly 2)");
+  assert(user3Resp.offlineGuidance === true, "Third user message safely yields offline guidance when global limiter trips");
+  assert(user3Resp.trustLabel === null, "Third user response trustLabel is null");
+  assert(user3Resp.tags.includes("Offline guidance"), "Third user response tags include 'Offline guidance'");
 
   globalProviderRateLimiter.reset();
+  globalProviderRateLimiter.setMaxPerMinute(10);
 
   // Test: Model Output trustLabel is rejected/ignored and NEVER derived from model JSON
   console.log("\n--- SECTION 12c: Model Output trustLabel Rejection & Override ---");
@@ -1148,6 +1186,35 @@ async function runTests() {
     nonDemoUserRefused = err.status === 1 && err.stderr.toString().includes("not an allowed demo patient");
   }
   assert(nonDemoUserRefused, "liveGeminiSmoke.ts refuses execution for non-demo users");
+
+  // Check 5: Scratch Database Cleanup on Failure Lifecycle
+  let cleanupVerified = false;
+  try {
+    const smokeEnv = { ...process.env };
+    delete smokeEnv.DATABASE_PATH;
+    execSync(`npx tsx ${smokeScriptPath}`, {
+      env: {
+        ...smokeEnv,
+        LIVE_GEMINI_SMOKE: "1",
+        NODE_ENV: "development",
+        AI_DEV_SYNTHETIC_DATA: "true",
+        AI_ENABLED: "true",
+        SMOKE_USER: "patient-1",
+        GEMINI_MODEL: "", // triggers Mode 1 listModels failure with invalid key
+        GEMINI_API_KEY: "mock_invalid_key_for_cleanup_test",
+      },
+      stdio: "pipe",
+    }).toString();
+  } catch (err: any) {
+    const fullOut = (err.stdout?.toString() || "") + (err.stderr?.toString() || "");
+    const match = fullOut.match(/\[SCRATCH DB\] Creating isolated scratch database via read-only VACUUM INTO:\s*(.+)/);
+    if (match && match[1]) {
+      const createdScratchPath = match[1].trim();
+      // Verify cleanup occurred and database file was unlinked
+      cleanupVerified = !fs.existsSync(createdScratchPath) && fullOut.includes("[SCRATCH DB] Cleaned up temporary database");
+    }
+  }
+  assert(cleanupVerified, "liveGeminiSmoke.ts strictly cleans up scratch database in finally block on failure");
 
   console.log(`\n=======================================================`);
   console.log(`✓ ALL 1c-iii GEMINI PROVIDER TESTS PASSED (${assertCount} ASSERTIONS)`);
