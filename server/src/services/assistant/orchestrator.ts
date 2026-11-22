@@ -428,6 +428,7 @@ export class AssistantOrchestrator {
             if (toolResult.isEstimated) {
               hasUnverifiedOrEstimatedFood = true;
             }
+            const requestedGrams = toolResult.portionRequested?.effectiveGrams ?? toolResult.grams ?? 100;
             if (toolResult.nutrients) {
               for (const [k, v] of Object.entries(toolResult.nutrients)) {
                 if (typeof v === "number") {
@@ -436,6 +437,7 @@ export class AssistantOrchestrator {
                     nutrient: k,
                     value: v,
                     unit: getStandardNutrientUnit(k) || undefined,
+                    portionGrams: requestedGrams,
                   });
                 }
               }
@@ -455,6 +457,7 @@ export class AssistantOrchestrator {
                 if (!f) continue;
                 if (f.food_id) referencedFoodIds.add(f.food_id);
                 if (f.isEstimated || f.status === "UNVERIFIED") hasUnverifiedOrEstimatedFood = true;
+                const fGrams = f.portionRequested?.effectiveGrams ?? f.grams ?? 100;
                 if (f.nutrients) {
                   for (const [k, v] of Object.entries(f.nutrients)) {
                     if (typeof v === "number") {
@@ -463,6 +466,7 @@ export class AssistantOrchestrator {
                         nutrient: k,
                         value: v,
                         unit: getStandardNutrientUnit(k) || undefined,
+                        portionGrams: fGrams,
                       });
                     }
                   }
@@ -484,20 +488,21 @@ export class AssistantOrchestrator {
             for (const item of toolResult.items) {
               if (item.id) referencedFoodIds.add(item.id);
               if (item.isEstimated) hasUnverifiedOrEstimatedFood = true;
+              const itemGrams = item.nutrientBasis === "per_serving" ? (item.servingGrams || 100) : 100;
               if (typeof item.calories === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "calories", value: item.calories, unit: "kcal" });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "calories", value: item.calories, unit: "kcal", portionGrams: itemGrams });
               }
               if (typeof item.potassiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "potassium", value: item.potassiumMg, unit: "mg" });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "potassium", value: item.potassiumMg, unit: "mg", portionGrams: itemGrams });
               }
               if (typeof item.sodiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "sodium", value: item.sodiumMg, unit: "mg" });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "sodium", value: item.sodiumMg, unit: "mg", portionGrams: itemGrams });
               }
               if (typeof item.proteinG === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "protein", value: item.proteinG, unit: "g" });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "protein", value: item.proteinG, unit: "g", portionGrams: itemGrams });
               }
               if (typeof item.carbsG === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "carbs", value: item.carbsG, unit: "g" });
+                toolGroundTruths.push({ foodId: item.id, nutrient: "carbs", value: item.carbsG, unit: "g", portionGrams: itemGrams });
               }
             }
           } else if (toolResult && toolResult.status === "UNVERIFIED") {

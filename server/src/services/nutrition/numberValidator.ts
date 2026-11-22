@@ -25,6 +25,7 @@ export interface NutrientGroundTruth {
   nutrient: string; // e.g. 'calories', 'protein', 'sodium', 'carbs', 'fat', 'fiber', 'sugar', 'potassium', 'phosphorus'
   value: number; // ground truth value
   unit?: string; // e.g. 'kcal', 'g', 'mg'
+  portionGrams?: number; // portion basis in grams e.g. 100, 150
 }
 
 export interface DerivedMetricGroundTruth {
