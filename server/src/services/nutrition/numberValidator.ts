@@ -78,19 +78,27 @@ export function normalizeDigits(text: string): string {
   return res;
 }
 
+function matchNutrientWord(pattern: string, text: string): boolean {
+  const regex = new RegExp(
+    `(?:^|[^\\w\\u0900-\\u097F\\u0C80-\\u0CFF])(?:${pattern})(?=[^\\w\\u0900-\\u097F\\u0C80-\\u0CFF]|$)`,
+    "i"
+  );
+  return regex.test(text);
+}
+
 // Canonical nutrient names
 export function canonicalizeNutrient(term: string): string | null {
   if (!term) return null;
   const lower = term.toLowerCase().trim();
-  if (/\b(calorie|calories|kcal|ऊर्जा|ಕ್ಯಾಲೋರಿ|ಕ್ಯಾಲೊರಿ)\b/i.test(lower)) return "calories";
-  if (/\b(protein|proteins|प्रोटीन|ಪ್ರೋಟೀನ್)\b/i.test(lower)) return "protein";
-  if (/\b(carb|carbs|carbohydrate|carbohydrates|कार्ब्स|ಕಾರ್ಬೋಹೈಡ್ರೇಟ್)\b/i.test(lower)) return "carbs";
-  if (/\b(fat|fats|lipid|वसा|ಕೊಬ್ಬು)\b/i.test(lower)) return "fat";
-  if (/\b(fiber|fibre|फाइबर|ನಾರು)\b/i.test(lower)) return "fiber";
-  if (/\b(sodium|salt|सोडियम|ಸೋಡಿಯಂ)\b/i.test(lower)) return "sodium";
-  if (/\b(sugar|sugars|शर्करा|ಸಕ್ಕರೆ)\b/i.test(lower)) return "sugar";
-  if (/\b(potassium|पोटेशियम|ಪೊಟ್ಯಾಸಿಯಮ್|ಪೊಟ್ಯಾಸಿಯಂ)\b/i.test(lower)) return "potassium";
-  if (/\b(phosphorus|फास्फोरस|ರಂಜಕ)\b/i.test(lower)) return "phosphorus";
+  if (matchNutrientWord("calorie|calories|kcal|energy|कैलोरी|कैलरी|ऊर्जा|ಕ್ಯಾಲೋರಿ|ಕ್ಯಾಲೊರಿ|ಶಕ್ತಿ", lower)) return "calories";
+  if (matchNutrientWord("protein|proteins|प्रोटीन|प्रोटिन|ಪ್ರೋಟೀನ್|ಪ್ರೊಟೀನ್|ಪ್ರೋಟೀನು", lower)) return "protein";
+  if (matchNutrientWord("carb|carbs|carbohydrate|carbohydrates|कार्ब्स|कार्ब|कार्बोहाइड्रेट|कार्बोहाइड्रेट्स|ಕಾರ್ಬೋಹೈಡ್ರೇಟ್|ಕಾರ್ಬ್ಸ್|ಕಾರ್ಬ್", lower)) return "carbs";
+  if (matchNutrientWord("fat|fats|lipid|lipids|वसा|फैट|फैट्स|ಕೊಬ್ಬು|ಫ್ಯಾಟ್", lower)) return "fat";
+  if (matchNutrientWord("fiber|fibre|फाइबर|रेशा|नारू|ನಾರು|ಫೈಬರ್", lower)) return "fiber";
+  if (matchNutrientWord("sodium|salt|सोडियम|नमक|ಸೋಡಿಯಂ|ಉಪ್ಪು", lower)) return "sodium";
+  if (matchNutrientWord("sugar|sugars|शर्करा|चीनी|ಸಕ್ಕರೆ", lower)) return "sugar";
+  if (matchNutrientWord("potassium|पोटेशियम|पोटैशियम|ಪೊಟ್ಯಾಸಿಯಮ್|ಪೊಟ್ಯಾಸಿಯಂ", lower)) return "potassium";
+  if (matchNutrientWord("phosphorus|phosphate|फास्फोरस|फ़ॉस्फ़ोरस|ರಂಜಕ|ಫಾಸ್ಫರಸ್", lower)) return "phosphorus";
   return null;
 }
 
@@ -106,9 +114,9 @@ export function getStandardNutrientUnit(nutrient: string): "kcal" | "g" | "mg" |
 export function canonicalizeClaimUnit(unit: string): "kcal" | "g" | "mg" | "%" | null {
   if (!unit) return null;
   const lower = unit.toLowerCase().trim();
-  if (lower === "kcal" || lower === "calories" || lower === "कैलोरी" || lower === "ಕ್ಯಾಲೊರಿ" || lower === "ಕ್ಯಾಲೋರಿ") return "kcal";
-  if (lower === "g" || lower === "gram" || lower === "grams" || lower === "ग्राम" || lower === "ಗ್ರಾಂ") return "g";
-  if (lower === "mg" || lower === "milligrams" || lower === "मिलीग्राम" || lower === "ಮಿಲಿಗ್ರಾಂ") return "mg";
+  if (lower === "kcal" || lower === "calories" || lower === "calorie" || lower === "कैलोरी" || lower === "कैलरी" || lower === "ಕ್ಯಾಲೊರಿ" || lower === "ಕ್ಯಾಲೋರಿ") return "kcal";
+  if (lower === "g" || lower === "gram" || lower === "grams" || lower === "ग्राम" || lower === "ग्रा" || lower === "ಗ್ರಾಂ" || lower === "ಗ್ರಾ") return "g";
+  if (lower === "mg" || lower === "milligrams" || lower === "milligram" || lower === "मिलीग्राम" || lower === "ಮಿಲಿಗ್ರಾಂ") return "mg";
   if (lower === "%") return "%";
   return null;
 }
@@ -182,7 +190,8 @@ export function findCandidatePortions(
       continue;
     }
 
-    // Check if this overlaps with any extracted nutrient claim that is for a nutrient (like protein, fat, fiber)
+    // 1. Attached to a nutrient claim check (never count as portion basis)
+    // A. Overlaps with any extracted nutrient claim that is for a nutrient (like protein, fat, fiber)
     const isNutrientClaim = claims.some((c) => {
       if (c.nutrient && c.nutrient !== "calories") {
         if (c.startIndex !== undefined && c.endIndex !== undefined) {
@@ -191,8 +200,100 @@ export function findCandidatePortions(
       }
       return false;
     });
-
     if (isNutrientClaim) {
+      continue;
+    }
+
+    // B. Trailing nutrient word check (e.g. "1.8g protein", "1.8g of protein", "1.8g प्रोटीन", "1.8g ಪ್ರೋಟೀನ್")
+    const trailingText = normalizedText.slice(endIndex, endIndex + 35).trimStart();
+    const trailingNutrientMatch = trailingText.match(/^(?:of\s+)?([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)/i);
+    if (trailingNutrientMatch && canonicalizeNutrient(trailingNutrientMatch[1])) {
+      continue;
+    }
+
+    // C. Preceding nutrient word check (e.g. "Protein: 1.8g", "प्रोटीन 1.8g", "ಪ್ರೋಟೀನ್ 1.8g")
+    const precedingText = normalizedText.slice(Math.max(0, matchIndex - 35), matchIndex).trimEnd();
+    const precedingNutrientMatch = precedingText.match(/([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)\s*[:=-]?\s*$/i);
+    if (precedingNutrientMatch && canonicalizeNutrient(precedingNutrientMatch[1])) {
+      continue;
+    }
+
+    // 2. Check if clearly a food quantity
+    let sentenceStart = 0;
+    for (let i = matchIndex - 1; i >= 0; i--) {
+      if (isSentenceTerminator(normalizedText, i)) {
+        sentenceStart = i + 1;
+        break;
+      }
+    }
+
+    let clauseStart = sentenceStart;
+    const preText = normalizedText.slice(sentenceStart, matchIndex);
+    const dividerRegex = /(?:;\s*|,\s*(?:while|whereas|however|although|but|and|और|ಮತ್ತು)\s*|\b(?:while|whereas|however|although|but)\s*|(?:जबकि|परंतु|लेकिन|ಆದರೆ)\s*)/gi;
+    let divMatch: RegExpExecArray | null;
+    while ((divMatch = dividerRegex.exec(preText)) !== null) {
+      clauseStart = sentenceStart + divMatch.index + divMatch[0].length;
+    }
+
+    const beforeText = normalizedText.slice(Math.max(sentenceStart, matchIndex - 25), matchIndex).toLowerCase();
+    const afterText = normalizedText.slice(endIndex, Math.min(normalizedText.length, endIndex + 35)).toLowerCase();
+
+    let isFoodQuantity = false;
+
+    // A. Serving basis markers: per / प्रति / ಪ್ರತಿ / serving of
+    if (/\b(?:per|serving\s+of)\s*$/i.test(beforeText) || /(?:प्रति|ಪ್ರತಿ)\s*$/i.test(beforeText)) {
+      isFoodQuantity = true;
+    }
+    // B. Articles / qualifiers: "a 150g banana", "an 80g portion"
+    else if (/(?:^|\s)(?:a|an)\s+$/i.test(beforeText)) {
+      isFoodQuantity = true;
+    }
+    // C. Parenthetical portion: "(150g)"
+    else if (/\(\s*$/.test(beforeText) && /^\s*\)/.test(afterText)) {
+      isFoodQuantity = true;
+    }
+    // D. Trailing food phrasing / prepositions / postpositions:
+    // "of <food>", "में", "में लगभग", "के लिए", "का", "की", "के", "वाली", "वाला", "ಯಲ್ಲಿ", "ನಲ್ಲಿ", "ಗೆ", "ರಷ್ಟು"
+    else if (/^\s*(?:of\s+[a-z\u0900-\u097F\u0C80-\u0CFF]+)/i.test(afterText)) {
+      isFoodQuantity = true;
+    }
+    else if (/^\s*(?:में|के\s+लिए|का|की|के|वाली|वाला)/i.test(afterText)) {
+      isFoodQuantity = true;
+    }
+    else if (/^\s*(?:ಯಲ್ಲಿ|ನಲ್ಲಿ|ಗೆ|ರಷ್ಟು|ಗಾಗಿ)/i.test(afterText)) {
+      isFoodQuantity = true;
+    }
+    // Common food words immediately following: banana, rice, apple, cooked, raw, portion, serving, etc.
+    else if (/^\s*(?:banana|bananas|rice|apple|apples|roti|dal|bread|egg|eggs|milk|oats|chicken|cooked|raw|serving|portion|cup|bowl)/i.test(afterText)) {
+      isFoodQuantity = true;
+    }
+    else if (/^\s*(?:केले|केला|चावल|रोटी|दाल|सेब|दूध|अंडा|पके|कच्चे)/i.test(afterText)) {
+      isFoodQuantity = true;
+    }
+    else if (/^\s*(?:ಬಾಳೆಹಣ್ಣು|ಅನ್ನ|ರೊಟ್ಟಿ|ಹಾಲು|ಬೇಯಿಸಿದ|ಹಸಿ)/i.test(afterText)) {
+      isFoodQuantity = true;
+    }
+    // E. First gram figure in the clause before ANY nutrient word
+    else {
+      const clauseTextBefore = normalizedText.slice(clauseStart, matchIndex);
+      // Check if any nutrient word appeared in this clause before this gram figure
+      const hasNutrientBefore = [
+        "calorie", "calories", "kcal", "protein", "carb", "carbs", "carbohydrate", "fat", "fiber", "sodium", "salt", "sugar", "potassium", "phosphorus",
+        "कैलोरी", "कैलरी", "ऊर्जा", "प्रोटीन", "प्रोटिन", "कार्ब्स", "कार्ब", "कार्बोहाइड्रेट", "वसा", "फैट", "फाइबर", "रेशा", "सोडियम", "नमक", "शर्करा", "चीनी", "पोटेशियम", "पोटैशियम", "फास्फोरस",
+        "ಕ್ಯಾಲೋರಿ", "ಕ್ಯಾಲೊರಿ", "ಶಕ್ತಿ", "ಪ್ರೋಟೀನ್", "ಪ್ರೊಟೀನ್", "ಕಾರ್ಬೋಹೈಡ್ರೇಟ್", "ಕಾರ್ಬ್ಸ್", "ಕೊಬ್ಬು", "ನಾರು", "ಸೋಡಿಯಂ", "ಉಪ್ಪು", "ಸಕ್ಕರೆ", "ಪೊಟ್ಯಾಸಿಯಮ್", "ರಂಜಕ"
+      ].some((w) => clauseTextBefore.toLowerCase().includes(w.toLowerCase()));
+
+      if (!hasNutrientBefore) {
+        // Also ensure no other gram figure appeared before this in the clause
+        const prevGram = /(?:\d+(?:\.\d+)?)\s*(?:g|gram|grams|ग्राम|ग्रा|ಗ್ರಾಂ|ಗ್ರಾ)/i.test(clauseTextBefore);
+        if (!prevGram) {
+          isFoodQuantity = true;
+        }
+      }
+    }
+
+    // Conservative: when in doubt, stay neutral
+    if (!isFoodQuantity) {
       continue;
     }
 
@@ -208,7 +309,7 @@ export function findCandidatePortions(
 
 export function isSentenceTerminator(text: string, index: number): boolean {
   const ch = text[index];
-  if (ch === "!" || ch === "?" || ch === "\n" || ch === "\r") {
+  if (ch === "!" || ch === "?" || ch === "\n" || ch === "\r" || ch === "।" || ch === "॥") {
     return true;
   }
   if (ch === ".") {
@@ -276,7 +377,7 @@ export function findClaimPortionGrams(
     /(?:जबकि|परंतु|लेकिन)/,
     /(?:ಆದರೆ)/,
     /,\s*(?:and|और|ಮತ್ತು)?/i,
-    /\b(?:and|और|ಮತ್ತು)\b\s*$/i,
+    /(?:^|[^\w\u0900-\u097F\u0C80-\u0CFF])(?:and|और|ಮತ್ತು)(?=[^\w\u0900-\u097F\u0C80-\u0CFF]|$)/i,
   ];
 
   for (let i = 0; i < sentenceCandidates.length - 1; i++) {
@@ -325,7 +426,7 @@ export function findClaimPortionGrams(
 export function extractNutrientClaims(text: string): ExtractedNutrientClaim[] {
   const cleanText = text.replace(/<\/?untrusted_content>/gi, "");
   const normalizedText = normalizeDigits(cleanText);
-  const claimRegex = /(\d+(?:\.\d+)?)\s*(kcal|calories|g|gram|grams|mg|milligrams|%|कैलोरी|ग्राम|मिलीग्राम|ಕ್ಯಾಲೊರಿ|ಕ್ಯಾಲೋರಿ|ಗ್ರಾಂ|ಮಿಲಿಗ್ರಾಂ)\s*(?:of\s*)?([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)?/gi;
+  const claimRegex = /(\d+(?:\.\d+)?)\s*(kcal|calories|calorie|g|gram|grams|mg|milligrams|milligram|%|कैलोरी|कैलरी|ग्राम|ग्रा|मिलीग्राम|ಕ್ಯಾಲೊರಿ|ಕ್ಯಾಲೋರಿ|ಗ್ರಾಂ|ಗ್ರಾ|ಮಿಲಿಗ್ರಾಂ)\s*(?:of\s*)?([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)?/gi;
 
   const claims: ExtractedNutrientClaim[] = [];
   let match: RegExpExecArray | null;
@@ -338,7 +439,7 @@ export function extractNutrientClaims(text: string): ExtractedNutrientClaim[] {
 
     // Check if preceded by "per " (e.g. "per 100 g") -> reference serving basis, not nutrient claim!
     const immediatePrefix = normalizedText.slice(Math.max(0, matchIndex - 15), matchIndex).toLowerCase();
-    if (/\bper\s*$/i.test(immediatePrefix) || /\bप्रति\s*$/i.test(immediatePrefix) || /\bಪ್ರತಿ\s*$/i.test(immediatePrefix)) {
+    if (/\bper\s*$/i.test(immediatePrefix) || /(?:प्रति|ಪ್ರತಿ)\s*$/i.test(immediatePrefix)) {
       continue;
     }
 
@@ -355,7 +456,7 @@ export function extractNutrientClaims(text: string): ExtractedNutrientClaim[] {
     let nutrient = canonicalizeNutrient(trailingWord) || canonicalizeNutrient(unit);
 
     // If unit is kcal/calories or Indian language calorie words, nutrient is implicitly calories
-    if (!nutrient && (unit === "kcal" || unit === "calories" || unit === "कैलोरी" || unit === "ಕ್ಯಾಲೊರಿ" || unit === "ಕ್ಯಾಲೋರಿ")) {
+    if (!nutrient && (unit === "kcal" || unit === "calories" || unit === "calorie" || unit === "कैलोरी" || unit === "कैलरी" || unit === "ಕ್ಯಾಲೊರಿ" || unit === "ಕ್ಯಾಲೋರಿ")) {
       nutrient = "calories";
     }
 

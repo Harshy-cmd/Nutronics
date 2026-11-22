@@ -484,6 +484,140 @@ try {
   trackedAssert(multiPortionInvalid.issues[0].reason.includes("100g"), "Issue must cite claimed 100g");
   trackedAssert(multiPortionInvalid.issues[0].reason.includes("150g"), "Issue must cite expected 150g");
 
+  // 7. Multi-nutrient sentence validation (Q3-shaped sentence + EN/HI/KN matrix)
+  const multiNutrientGroundTruths = [
+    // Banana 150g
+    { foodId: "food-banana", nutrient: "calories", value: 157.8, unit: "kcal", portionGrams: 150 },
+    { foodId: "food-banana", nutrient: "protein", value: 1.8, unit: "g", portionGrams: 150 },
+    { foodId: "food-banana", nutrient: "carbs", value: 35.4, unit: "g", portionGrams: 150 },
+    { foodId: "food-banana", nutrient: "potassium", value: 459, unit: "mg", portionGrams: 150 },
+    // Banana 100g
+    { foodId: "food-banana", nutrient: "calories", value: 105.2, unit: "kcal", portionGrams: 100 },
+    { foodId: "food-banana", nutrient: "protein", value: 1.2, unit: "g", portionGrams: 100 },
+    // Cooked brown rice 150g
+    { foodId: "food-rice", nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 },
+    { foodId: "food-rice", nutrient: "protein", value: 3.5, unit: "g", portionGrams: 150 },
+    { foodId: "food-rice", nutrient: "carbs", value: 38.2, unit: "g", portionGrams: 150 },
+  ];
+
+  // Q3-shaped sentence: Hindi multi-nutrient in single sentence
+  const q3HindiPass = validateNutrientNumbers(
+    "150 ग्राम केले में 157.8 कैलोरी, 1.8g प्रोटीन, 35.4g कार्बोहाइड्रेट और 459 मिलीग्राम पोटेशियम होता है।",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(q3HindiPass.valid, true, "Q3-shaped multi-nutrient Hindi sentence must validate as valid for 150g");
+
+  // English multi-nutrient sentences (6 sentences)
+  const en1Valid = validateNutrientNumbers(
+    "A 150g banana provides 157.8 kcal, 1.8g protein, 35.4g carbs, and 459 mg potassium.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(en1Valid.valid, true, "EN-1: 150g banana multi-nutrient valid");
+
+  const en2Valid = validateNutrientNumbers(
+    "150g of cooked brown rice provides 176.9 kcal, 3.5g protein, and 38.2g carbs.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(en2Valid.valid, true, "EN-2: 150g cooked brown rice multi-nutrient valid");
+
+  const en3Invalid = validateNutrientNumbers(
+    "100g banana has 157.8 kcal, 1.8g protein, 35.4g carbs, and 459 mg potassium.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(en3Invalid.valid, false, "EN-3: 100g banana claiming 150g values rejected for basis mismatch");
+
+  const en4Invalid = validateNutrientNumbers(
+    "In 100g cooked brown rice, there is 176.9 kcal, 3.5g protein, and 38.2g carbs.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(en4Invalid.valid, false, "EN-4: 100g rice claiming 150g values rejected for basis mismatch");
+
+  const en5Neutral = validateNutrientNumbers(
+    "Banana provides 105.2 kcal and 1.2g protein.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(en5Neutral.valid, true, "EN-5: Neutral banana claim without stated gram basis must pass");
+
+  const en6Compound = validateNutrientNumbers(
+    "150g banana provides 157.8 kcal and 1.8g protein, while 150g cooked brown rice provides 176.9 kcal and 3.5g protein.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(en6Compound.valid, true, "EN-6: Compound two-food multi-nutrient sentence must pass");
+
+  // Hindi multi-nutrient sentences (6 sentences)
+  const hi1Valid = validateNutrientNumbers(
+    "150 ग्राम केले में 157.8 कैलोरी, 1.8 ग्राम प्रोटीन और 459 मिलीग्राम पोटेशियम होता है।",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(hi1Valid.valid, true, "HI-1: 150g banana multi-nutrient Hindi valid");
+
+  const hi2Valid = validateNutrientNumbers(
+    "१५० ग्राम पके हुए भूरे चावल में १७६.९ कैलोरी, ३.५ ग्राम प्रोटीन और ३८.२ ग्राम कार्ब्स होते हैं।",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(hi2Valid.valid, true, "HI-2: 150g brown rice Devanagari numerals multi-nutrient Hindi valid");
+
+  const hi3Invalid = validateNutrientNumbers(
+    "100 ग्राम केले में 157.8 कैलोरी, 1.8 ग्राम प्रोटीन और 459 मिलीग्राम पोटेशियम होता है।",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(hi3Invalid.valid, false, "HI-3: 100g banana claiming 150g values rejected in Hindi");
+
+  const hi4Invalid = validateNutrientNumbers(
+    "१०० ग्राम पके हुए भूरे चावल में १७६.९ कैलोरी, ३.५ ग्राम प्रोटीन और ३८.२ ग्राम कार्ब्स होते हैं।",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(hi4Invalid.valid, false, "HI-4: 100g brown rice Devanagari digits claiming 150g values rejected");
+
+  const hi5Neutral = validateNutrientNumbers(
+    "केले में 105.2 कैलोरी और 1.2 ग्राम प्रोटीन होता है।",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(hi5Neutral.valid, true, "HI-5: Neutral Hindi banana claim without stated gram basis must pass");
+
+  const hi6Compound = validateNutrientNumbers(
+    "150 ग्राम केले में 157.8 कैलोरी और 1.8 ग्राम प्रोटीन होता है, जबकि 150 ग्राम पके हुए भूरे चावल में 176.9 कैलोरी होती है।",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(hi6Compound.valid, true, "HI-6: Compound two-food multi-nutrient Hindi sentence must pass");
+
+  // Kannada multi-nutrient sentences (6 sentences)
+  const kn1Valid = validateNutrientNumbers(
+    "150 ಗ್ರಾಂ ಬಾಳೆಹಣ್ಣಿನಲ್ಲಿ 157.8 ಕ್ಯಾಲೋರಿ, 1.8 ಗ್ರಾಂ ಪ್ರೋಟೀನ್ ಮತ್ತು 459 ಮಿಲಿಗ್ರಾಂ ಪೊಟ್ಯಾಸಿಯಮ್ ಇದೆ.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(kn1Valid.valid, true, "KN-1: 150g banana multi-nutrient Kannada valid");
+
+  const kn2Valid = validateNutrientNumbers(
+    "೧೫೦ ಗ್ರಾಂ ಬೇಯಿಸಿದ ಕಂದು ಅಕ್ಕಿಯಲ್ಲಿ ೧೭೬.೯ ಕ್ಯಾಲೋರಿ, ೩.೫ ಗ್ರಾಂ ಪ್ರೋಟೀನ್ ಮತ್ತು ೩೮.೨ ಗ್ರಾಂ ಕಾರ್ಬ್ಸ್ ಇದೆ.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(kn2Valid.valid, true, "KN-2: 150g brown rice Kannada numerals multi-nutrient valid");
+
+  const kn3Invalid = validateNutrientNumbers(
+    "100 ಗ್ರಾಂ ಬಾಳೆಹಣ್ಣಿನಲ್ಲಿ 157.8 ಕ್ಯಾಲೋರಿ, 1.8 ಗ್ರಾಂ ಪ್ರೋಟೀನ್ ಮತ್ತು 459 ಮಿಲಿಗ್ರಾಂ ಪೊಟ್ಯಾಸಿಯಮ್ ಇದೆ.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(kn3Invalid.valid, false, "KN-3: 100g banana claiming 150g values rejected in Kannada");
+
+  const kn4Invalid = validateNutrientNumbers(
+    "೧೦೦ ಗ್ರಾಂ ಬೇಯಿಸಿದ ಕಂದು ಅಕ್ಕಿಯಲ್ಲಿ ೧೭೬.೯ ಕ್ಯಾಲೋರಿ, ೩.೫ ಗ್ರಾಂ ಪ್ರೋಟೀನ್ ಮತ್ತು ೩೮.೨ ಗ್ರಾಂ ಕಾರ್ಬ್ಸ್ ಇದೆ.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(kn4Invalid.valid, false, "KN-4: 100g brown rice Kannada digits claiming 150g values rejected");
+
+  const kn5Neutral = validateNutrientNumbers(
+    "ಬಾಳೆಹಣ್ಣಿನಲ್ಲಿ 105.2 ಕ್ಯಾಲೋರಿ ಮತ್ತು 1.2 ಗ್ರಾಂ ಪ್ರೋಟೀನ್ ಇದೆ.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(kn5Neutral.valid, true, "KN-5: Neutral Kannada banana claim without stated gram basis must pass");
+
+  const kn6Compound = validateNutrientNumbers(
+    "150 ಗ್ರಾಂ ಬಾಳೆಹಣ್ಣಿನಲ್ಲಿ 157.8 ಕ್ಯಾಲೋರಿ ಮತ್ತು 1.8 ಗ್ರಾಂ ಪ್ರೋಟೀನ್ ಇದೆ, ಆದರೆ 150 ಗ್ರಾಂ ಬೇಯಿಸಿದ ಕಂದು ಅಕ್ಕಿಯಲ್ಲಿ 176.9 ಕ್ಯಾಲೋರಿ ಇದೆ.",
+    { toolGroundTruths: multiNutrientGroundTruths }
+  );
+  trackedAssert.equal(kn6Compound.valid, true, "KN-6: Compound two-food multi-nutrient Kannada sentence must pass");
+
   // (e) Non-nutrient numbers ignored: '150 g banana', '2 bananas', '15 minutes', '20-30 g', 'per 100 g'
   const nonNutrientSentence = "Eat 150 g banana with 2 bananas in 15 minutes, about 20-30 g portion, per 100 g serving basis.";
   const nonNutrientRes = validateNutrientNumbers(nonNutrientSentence, {
