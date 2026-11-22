@@ -151,6 +151,175 @@ export interface ExtractedNutrientClaim {
   displayClaim: string;
   nutrient: string | null;
   isPercentage: boolean;
+  startIndex?: number;
+  endIndex?: number;
+}
+
+export interface CandidatePortionBasis {
+  grams: number;
+  startIndex: number;
+  endIndex: number;
+}
+
+export function findCandidatePortions(
+  normalizedText: string,
+  claims: ExtractedNutrientClaim[]
+): CandidatePortionBasis[] {
+  // Regex to match gram quantities: e.g. 100g, 100 g, 100 gram, 100 grams, 100 ग्राम, 100 ग्रा, 100 ಗ್ರಾಂ, 100 ಗ್ರಾ
+  const portionRegex = /(?:^|[^\w\u0900-\u097F\u0C80-\u0CFF])(\d+(?:\.\d+)?)\s*(?:g|gram|grams|ग्राम|ग्रा|ಗ್ರಾಂ|ಗ್ರಾ)(?=[^\w\u0900-\u097F\u0C80-\u0CFF]|$)/gi;
+  const candidates: CandidatePortionBasis[] = [];
+  let m: RegExpExecArray | null;
+
+  while ((m = portionRegex.exec(normalizedText)) !== null) {
+    const rawNum = parseFloat(m[1]);
+    const fullMatch = m[0];
+    const matchIndex = m.index + (fullMatch.length - fullMatch.trimStart().length);
+    const endIndex = matchIndex + fullMatch.trim().length;
+
+    // Check if preceded by a hyphen e.g. "20-30 g" -> range, not a single basis
+    const prefix = normalizedText.slice(Math.max(0, matchIndex - 5), matchIndex);
+    if (/-\s*$/.test(prefix)) {
+      continue;
+    }
+
+    // Check if this overlaps with any extracted nutrient claim that is for a nutrient (like protein, fat, fiber)
+    const isNutrientClaim = claims.some((c) => {
+      if (c.nutrient && c.nutrient !== "calories") {
+        if (c.startIndex !== undefined && c.endIndex !== undefined) {
+          return matchIndex >= c.startIndex && matchIndex < c.endIndex;
+        }
+      }
+      return false;
+    });
+
+    if (isNutrientClaim) {
+      continue;
+    }
+
+    candidates.push({
+      grams: rawNum,
+      startIndex: matchIndex,
+      endIndex,
+    });
+  }
+
+  return candidates;
+}
+
+export function isSentenceTerminator(text: string, index: number): boolean {
+  const ch = text[index];
+  if (ch === "!" || ch === "?" || ch === "\n" || ch === "\r") {
+    return true;
+  }
+  if (ch === ".") {
+    // If surrounded by digits (e.g. 105.2), it is a decimal point, NOT a sentence terminator!
+    if (index > 0 && /\d/.test(text[index - 1]) && index < text.length - 1 && /\d/.test(text[index + 1])) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+export function findClaimPortionGrams(
+  claim: ExtractedNutrientClaim,
+  candidates: CandidatePortionBasis[],
+  normalizedText: string
+): number | undefined {
+  if (candidates.length === 0 || claim.startIndex === undefined || claim.endIndex === undefined) {
+    return undefined;
+  }
+
+  // 1. Find sentence boundaries around claim.startIndex
+  let sentenceStart = 0;
+  for (let i = claim.startIndex - 1; i >= 0; i--) {
+    if (isSentenceTerminator(normalizedText, i)) {
+      sentenceStart = i + 1;
+      break;
+    }
+  }
+
+  let sentenceEnd = normalizedText.length;
+  for (let i = claim.endIndex; i < normalizedText.length; i++) {
+    if (isSentenceTerminator(normalizedText, i)) {
+      sentenceEnd = i;
+      break;
+    }
+  }
+
+  // Filter candidates within this sentence
+  const sentenceCandidates = candidates.filter(
+    (c) => c.startIndex >= sentenceStart && c.endIndex <= sentenceEnd
+  );
+
+  if (sentenceCandidates.length === 0) {
+    return undefined;
+  }
+
+  if (sentenceCandidates.length === 1) {
+    return sentenceCandidates[0].grams;
+  }
+
+  // If all candidates in this sentence have the same gram value, return it
+  const firstGrams = sentenceCandidates[0].grams;
+  if (sentenceCandidates.every((c) => Math.abs(c.grams - firstGrams) <= 1.0)) {
+    return firstGrams;
+  }
+
+  // Multiple different portion candidates in the same sentence
+  sentenceCandidates.sort((a, b) => a.startIndex - b.startIndex);
+
+  // Patterns to locate clause divider between consecutive food portions
+  const dividerPatterns = [
+    /;/,
+    /\b(?:while|whereas|however|although|but)\b/i,
+    /(?:जबकि|परंतु|लेकिन)/,
+    /(?:ಆದರೆ)/,
+    /,\s*(?:and|और|ಮತ್ತು)?/i,
+    /\b(?:and|और|ಮತ್ತು)\b\s*$/i,
+  ];
+
+  for (let i = 0; i < sentenceCandidates.length - 1; i++) {
+    const cur = sentenceCandidates[i];
+    const next = sentenceCandidates[i + 1];
+
+    if (claim.startIndex <= cur.endIndex) {
+      return cur.grams;
+    }
+
+    if (claim.startIndex >= next.startIndex) {
+      if (i + 1 === sentenceCandidates.length - 1) {
+        return next.grams;
+      }
+      continue;
+    }
+
+    // Claim is between cur and next. Find the transition boundary in betweenText
+    const betweenText = normalizedText.slice(cur.endIndex, next.startIndex);
+    let bestIndex = -1;
+    for (const pat of dividerPatterns) {
+      const match = pat.exec(betweenText);
+      if (match && match.index > bestIndex) {
+        bestIndex = match.index;
+      }
+    }
+
+    if (bestIndex !== -1) {
+      const dividerPos = cur.endIndex + bestIndex;
+      if (claim.startIndex < dividerPos) {
+        return cur.grams;
+      } else {
+        return next.grams;
+      }
+    }
+  }
+
+  const last = sentenceCandidates[sentenceCandidates.length - 1];
+  if (claim.startIndex >= last.startIndex) {
+    return last.grams;
+  }
+
+  return undefined;
 }
 
 export function extractNutrientClaims(text: string): ExtractedNutrientClaim[] {
@@ -215,6 +384,8 @@ export function extractNutrientClaims(text: string): ExtractedNutrientClaim[] {
       displayClaim: `${match[1]} ${match[2]}`,
       nutrient,
       isPercentage,
+      startIndex: matchIndex,
+      endIndex: matchIndex + fullClaim.length,
     });
   }
 
@@ -231,6 +402,7 @@ export function validateNutrientNumbers(
   const issues: ValidationIssue[] = [];
 
   const claims = extractNutrientClaims(text);
+  const candidatePortions = findCandidatePortions(normalizedText, claims);
 
   for (const claim of claims) {
     const { rawNum, unit, fullClaim, nutrient, isPercentage } = claim;
@@ -334,6 +506,47 @@ export function validateNutrientNumbers(
           nutrientOrMetric: nutrient,
           reason: `Claimed value ${rawNum} does not match any tool ground truth within precision tolerance (expected: ${matchingGroundTruths.map((g) => g.value).join(", ")}).`,
         });
+      }
+    } else {
+      // Number matched! Apply conservative portion basis check if grams are stated
+      const statedGrams = findClaimPortionGrams(claim, candidatePortions, normalizedText);
+      if (statedGrams !== undefined) {
+        // Does ANY matching ground truth or derived metric support this stated grams?
+        // A ground truth supports this stated grams if:
+        // 1. gt.portionGrams is undefined (unspecified basis in ground truth), OR
+        // 2. Math.abs(statedGrams - gt.portionGrams) <= 1.0 (within 1g tolerance)
+        const supportsStatedBasis = matchingGroundTruths.some(
+          (gt) =>
+            matchesPrecision(rawNum, gt.value) &&
+            isUnitCompatibleWithGroundTruth(unit, gt) &&
+            (gt.portionGrams === undefined || Math.abs(statedGrams - gt.portionGrams) <= 1.0)
+        );
+
+        const supportsDerived = matchingDerived.some(
+          (d) => matchesPrecision(rawNum, d.value)
+        );
+
+        if (!supportsStatedBasis && !supportsDerived) {
+          // Tool ground truth matched the number, but ONLY at a different portionGrams!
+          const matchedWithDifferentBasis = matchingGroundTruths.filter(
+            (gt) =>
+              matchesPrecision(rawNum, gt.value) &&
+              isUnitCompatibleWithGroundTruth(unit, gt) &&
+              gt.portionGrams !== undefined &&
+              Math.abs(statedGrams - gt.portionGrams) > 1.0
+          );
+
+          if (matchedWithDifferentBasis.length > 0) {
+            const expectedBasis = matchedWithDifferentBasis[0].portionGrams;
+            issues.push({
+              claim: fullClaim,
+              claimedNumber: rawNum,
+              nutrientOrMetric: nutrient,
+              reason: `Basis mismatch: claimed ${rawNum} ${unit} for ${statedGrams}g, but tool evidence is for ${expectedBasis}g.`,
+            });
+            continue;
+          }
+        }
       }
     }
   }

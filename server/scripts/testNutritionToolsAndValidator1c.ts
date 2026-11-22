@@ -381,18 +381,108 @@ try {
     "Issue correctly cites no ground truth for potassium instead of false sodium collision"
   );
 
-  // (d3) search_foods nutrient values & serving basis: whether a per-serving value could be accepted as per-100g
-  // Brown rice cooked dish (food-007) has per_serving calories = 176.9 kcal (serving size 150g).
-  // A claim stating "100g of brown rice dish has 176.9 kcal" matches the ground truth number 176.9 kcal
-  // because numberValidator validates claimed numbers against tool ground truths regardless of serving basis wording.
+  // (d3) Conservative Clause Portion Basis Binding (Inverted earlier test + full matrix)
+  // Brown rice cooked dish (food-007) has calories = 176.9 kcal for 150g.
+  // 1. Inverted earlier basis test: 100g for 150g value must be rejected with Basis mismatch
   const perServingAs100g = validateNutrientNumbers("100g of cooked brown rice provides 176.9 kcal.", {
-    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal" }],
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 }],
   });
-  trackedAssert.equal(
-    perServingAs100g.valid,
-    true,
-    "Validator matches numeric value 176.9 against ground truth; serving basis semantic binding is handled by Pass 1 get_food_nutrition"
+  trackedAssert.equal(perServingAs100g.valid, false, "100g for 150g value must be rejected with Basis mismatch");
+  trackedAssert(perServingAs100g.issues.length > 0, "Issues array must contain basis mismatch");
+  trackedAssert(perServingAs100g.issues[0].reason.includes("Basis mismatch"), "Issue reason must cite Basis mismatch");
+  trackedAssert(perServingAs100g.issues[0].reason.includes("100g"), "Issue reason must cite claimed 100g");
+  trackedAssert(perServingAs100g.issues[0].reason.includes("150g"), "Issue reason must cite expected 150g");
+
+  // 2. Correct statements at 100g and 150g pass
+  const valid150g = validateNutrientNumbers("150g of cooked brown rice provides 176.9 kcal.", {
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 }],
+  });
+  trackedAssert.equal(valid150g.valid, true, "150g for 150g value must pass");
+
+  const valid100g = validateNutrientNumbers("100g of raw rice provides 356.4 kcal.", {
+    toolGroundTruths: [{ nutrient: "calories", value: 356.4, unit: "kcal", portionGrams: 100 }],
+  });
+  trackedAssert.equal(valid100g.valid, true, "100g for 100g value must pass");
+
+  // 3. 'one cup' and 'a medium banana' neutral (no grams -> do not reject)
+  const cupNeutral = validateNutrientNumbers("1 cup cooked brown rice provides 176.9 kcal.", {
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 }],
+  });
+  trackedAssert.equal(cupNeutral.valid, true, "'1 cup' is neutral and must not be rejected for basis mismatch");
+
+  const mediumBananaNeutral = validateNutrientNumbers("A medium banana provides 105.2 kcal.", {
+    toolGroundTruths: [{ nutrient: "calories", value: 105.2, unit: "kcal", portionGrams: 100 }],
+  });
+  trackedAssert.equal(mediumBananaNeutral.valid, true, "'A medium banana' is neutral and must not be rejected for basis mismatch");
+
+  // 4. Hindi and Kannada valid and invalid cases
+  // Hindi invalid
+  const hindiInvalidBasis = validateNutrientNumbers("१०० ग्राम पके हुए भूरे चावल में १७६.९ कैलोरी होती है।", {
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 }],
+  });
+  trackedAssert.equal(hindiInvalidBasis.valid, false, "Hindi 100g for 150g value must be rejected with Basis mismatch");
+  trackedAssert(hindiInvalidBasis.issues[0].reason.includes("Basis mismatch"), "Hindi issue reason must cite Basis mismatch");
+
+  // Hindi valid
+  const hindiValidBasis = validateNutrientNumbers("१५० ग्राम पके हुए भूरे चावल में १७६.९ कैलोरी होती है।", {
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 }],
+  });
+  trackedAssert.equal(hindiValidBasis.valid, true, "Hindi 150g for 150g value must pass");
+
+  // Kannada invalid
+  const kannadaInvalidBasis = validateNutrientNumbers("100 ಗ್ರಾಂ ಬೇಯಿಸಿದ ಕಂದು ಅಕ್ಕಿಯಲ್ಲಿ 176.9 ಕ್ಯಾಲೋರಿ ಇದೆ.", {
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 }],
+  });
+  trackedAssert.equal(kannadaInvalidBasis.valid, false, "Kannada 100g for 150g value must be rejected with Basis mismatch");
+  trackedAssert(kannadaInvalidBasis.issues[0].reason.includes("Basis mismatch"), "Kannada issue reason must cite Basis mismatch");
+
+  // Kannada valid
+  const kannadaValidBasis = validateNutrientNumbers("150 ಗ್ರಾಂ ಬೇಯಿಸಿದ ಕಂದು ಅಕ್ಕಿಯಲ್ಲಿ 176.9 ಕ್ಯಾಲೋರಿ ಇದೆ.", {
+    toolGroundTruths: [{ nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 }],
+  });
+  trackedAssert.equal(kannadaValidBasis.valid, true, "Kannada 150g for 150g value must pass");
+
+  // 5. Two foods with different gram bases in one reply
+  const twoFoodsGroundTruths = [
+    { foodId: "food-banana", nutrient: "calories", value: 105.2, unit: "kcal", portionGrams: 100 },
+    { foodId: "food-banana", nutrient: "potassium", value: 306, unit: "mg", portionGrams: 100 },
+    { foodId: "food-rice", nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 },
+  ];
+  const twoFoodsValid = validateNutrientNumbers(
+    "100g of banana provides 105.2 kcal and 306 mg potassium, while 150g of cooked brown rice provides 176.9 kcal.",
+    { toolGroundTruths: twoFoodsGroundTruths }
   );
+  trackedAssert.equal(twoFoodsValid.valid, true, "Two foods with distinct gram bases in one reply must pass when correct");
+
+  const twoFoodsInvalid = validateNutrientNumbers(
+    "100g of banana provides 105.2 kcal and 306 mg potassium, while 100g of cooked brown rice provides 176.9 kcal.",
+    { toolGroundTruths: twoFoodsGroundTruths }
+  );
+  trackedAssert.equal(twoFoodsInvalid.valid, false, "Two foods reply with wrong basis on second food must be rejected");
+  trackedAssert.equal(twoFoodsInvalid.issues.length, 1, "Only brown rice basis mismatch should be flagged");
+  trackedAssert(twoFoodsInvalid.issues[0].reason.includes("Basis mismatch"), "Issue must cite Basis mismatch");
+  trackedAssert(twoFoodsInvalid.issues[0].reason.includes("100g"), "Issue must cite claimed 100g");
+  trackedAssert(twoFoodsInvalid.issues[0].reason.includes("150g"), "Issue must cite expected 150g");
+
+  // 6. Multi-portion tool results for one food
+  const multiPortionGroundTruths = [
+    { foodId: "food-banana", nutrient: "calories", value: 105.2, unit: "kcal", portionGrams: 100 },
+    { foodId: "food-banana", nutrient: "calories", value: 157.8, unit: "kcal", portionGrams: 150 },
+  ];
+  const multiPortionValid = validateNutrientNumbers(
+    "100g of banana provides 105.2 kcal, while 150g provides 157.8 kcal.",
+    { toolGroundTruths: multiPortionGroundTruths }
+  );
+  trackedAssert.equal(multiPortionValid.valid, true, "Multi-portion results for one food must pass when both match");
+
+  const multiPortionInvalid = validateNutrientNumbers(
+    "100g of banana provides 157.8 kcal.",
+    { toolGroundTruths: multiPortionGroundTruths }
+  );
+  trackedAssert.equal(multiPortionInvalid.valid, false, "Claiming 150g value for 100g must be rejected when both portions exist");
+  trackedAssert(multiPortionInvalid.issues[0].reason.includes("Basis mismatch"), "Issue must cite Basis mismatch");
+  trackedAssert(multiPortionInvalid.issues[0].reason.includes("100g"), "Issue must cite claimed 100g");
+  trackedAssert(multiPortionInvalid.issues[0].reason.includes("150g"), "Issue must cite expected 150g");
 
   // (e) Non-nutrient numbers ignored: '150 g banana', '2 bananas', '15 minutes', '20-30 g', 'per 100 g'
   const nonNutrientSentence = "Eat 150 g banana with 2 bananas in 15 minutes, about 20-30 g portion, per 100 g serving basis.";
