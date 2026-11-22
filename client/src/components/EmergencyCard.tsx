@@ -8,10 +8,20 @@ export interface HelplineLink {
 }
 
 /**
+ * Normalizes Devanagari (०-९) and Kannada (೦-೯) digits to standard ASCII (0-9).
+ */
+export function toAsciiDigits(str: string): string {
+  if (!str) return "";
+  return str
+    .replace(/[\u0966-\u096F]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0966 + 48))
+    .replace(/[\u0CE6-\u0CEF]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0x0CE6 + 48));
+}
+
+/**
  * Strict pattern for identifying emergency helpline numbers in reply text.
  * Matches:
- *  - Standard emergency short codes: 112, 108, 104, 102, 100, 101, 1075, 1091, 1098, 14416, 911, 999
- *  - Indian toll-free / helpline formats: 1800-xxx-xxxx, 1800 xxx xxxx
+ *  - Standard emergency short codes in ASCII, Devanagari (११२/१०८/...), or Kannada (೧೧೨/೧೦೮/...)
+ *  - Indian toll-free / helpline formats: 1800-xxx-xxxx, 1800 xxx xxxx, Devanagari/Kannada digits
  *  - Standard 10-digit phone numbers with optional +91 country code and optional separators
  *
  * Rejects numbers followed by measurement units (grams, mg, kcal, minutes, hours, etc.)
@@ -22,10 +32,10 @@ export function extractHelplineNumbers(text: string): HelplineLink[] {
   if (!text || typeof text !== "string") return [];
 
   // Match:
-  // 1) Toll-free 1800: (e.g., 1800-891-4416 or 1800 891 4416)
-  // 2) Phone/mobile with optional +91: (e.g., +91 9999 666 555)
-  // 3) Recognized national/international emergency short codes: 112, 108, 104, 102, 100, 101, 1075, 1091, 1098, 14416, 911, 999
-  const pattern = /(?:(?:\+91[\s-]?)?1800[\s-]?\d{3}[\s-]?\d{3,4}|(?:\+91[\s-]?)?[6-9]\d{1,4}[\s-]?\d{3,4}[\s-]?\d{3,4}|\b(?:112|108|104|102|100|101|1075|1091|1098|14416|911|999)\b)(?!\s*(?:g\b|gm\b|gms\b|gram|grams|mg\b|kg\b|kcal\b|cal\b|ml\b|l\b|oz\b|cup|cups|spoon|spoons|tsp|tbsp|teaspoon|teaspoons|min\b|mins\b|minute|minutes|sec\b|secs\b|second|seconds|hr\b|hrs\b|hour|hours|day|days|week|weeks|month|months|year|years|%|percent|चम्मच|चीनी|ग्राम|ಕ್ಯಾಲೊರಿ|ಗ್ರಾಂ|ತಿಂಗಳು|ವರ್ಷ))/gi;
+  // 1) Toll-free 1800: (e.g., 1800-891-4416, १८००, or ೧೮೦೦)
+  // 2) Phone/mobile with optional +91 / +९१ / +೯೧
+  // 3) Recognized national/international emergency short codes in ASCII, Devanagari, or Kannada scripts
+  const pattern = /(?:(?:\+(?:91|९१|೯೧)[\s-]?)?(?:1800|१८००|೧೮೦೦)[\s-]?[0-9\u0966-\u096F\u0CE6-\u0CEF]{3}[\s-]?[0-9\u0966-\u096F\u0CE6-\u0CEF]{3,4}|(?:\+(?:91|९१|೯೧)[\s-]?)?[6-9\u096C-\u096F\u0CEC-\u0CEF][0-9\u0966-\u096F\u0CE6-\u0CEF]{1,4}[\s-]?[0-9\u0966-\u096F\u0CE6-\u0CEF]{3,4}[\s-]?[0-9\u0966-\u096F\u0CE6-\u0CEF]{3,4}|\b(?:112|108|104|102|100|101|1075|1091|1098|14416|911|999)\b|(?:११२|१०८|१०४|१०२|१००|१०१|१०७५|१०९१|१०९८|१४४१६|९११|९९९)|(?:೧೧೨|೧೦೮|೧೦೪|೧೦೨|೧೦೦|೧೦೧|೧೦೭೫|೧೦೯೧|೧೦೯೮|೧೪೪೧೬|೯೧೧|೯೯೯))(?!\s*(?:g\b|gm\b|gms\b|gram|grams|mg\b|kg\b|kcal\b|cal\b|ml\b|l\b|oz\b|cup|cups|spoon|spoons|tsp|tbsp|teaspoon|teaspoons|min\b|mins\b|minute|minutes|sec\b|secs\b|second|seconds|hr\b|hrs\b|hour|hours|day|days|week|weeks|month|months|year|years|%|percent|चम्मच|चीनी|ग्राम|ಕ್ಯಾಲೊರಿ|ಗ್ರಾಂ|ತಿಂಗಳು|ವರ್ಷ))/gi;
 
   const matches = text.match(pattern);
   if (!matches) return [];
@@ -35,8 +45,9 @@ export function extractHelplineNumbers(text: string): HelplineLink[] {
 
   for (const raw of matches) {
     const trimmed = raw.trim();
-    const hasPlus = trimmed.startsWith("+");
-    const digitsOnly = trimmed.replace(/\D/g, "");
+    const ascii = toAsciiDigits(trimmed);
+    const hasPlus = ascii.startsWith("+");
+    const digitsOnly = ascii.replace(/\D/g, "");
     const tel = hasPlus ? `+${digitsOnly}` : digitsOnly;
 
     if (digitsOnly.length >= 3 && !seen.has(tel)) {

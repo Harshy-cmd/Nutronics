@@ -43,6 +43,14 @@ export interface AssistantStrings {
   emergencyTitle: string;
   emergencySubtitle: string;
   emergencyCallAction: string;
+
+  // Step 5: Chat & Error strings
+  rateLimitError: string;
+  genericError: string;
+  inputPlaceholder: string;
+  sendButtonLabel: string;
+  assistantLoading: string;
+  charCounterLabel: string;
 }
 
 export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
@@ -84,6 +92,15 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     emergencyTitle: "Emergency Clinical Guidance",
     emergencySubtitle: "Immediate medical action may be required",
     emergencyCallAction: "Call",
+
+    rateLimitError:
+      "You have reached the question limit. Please wait a few moments before asking again.",
+    genericError:
+      "The assistant is temporarily unavailable. Please try again or contact your care team.",
+    inputPlaceholder: "Ask about a food, meal swap, or care plan…",
+    sendButtonLabel: "Send question",
+    assistantLoading: "Nutronics assistant is thinking…",
+    charCounterLabel: "characters",
   },
   hi: {
     modalTitle: "एआई पोषण मार्गदर्शन और डेटा सहमति",
@@ -123,6 +140,15 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     emergencyTitle: "आपातकालीन चिकित्सा मार्गदर्शन",
     emergencySubtitle: "तत्काल चिकित्सा सहायता की आवश्यकता हो सकती है",
     emergencyCallAction: "कॉल करें",
+
+    rateLimitError:
+      "आपने बहुत कम समय में कई प्रश्न पूछे हैं। कृपया पुनः प्रयास करने से पहले कुछ समय प्रतीक्षा करें।",
+    genericError:
+      "सहायक अस्थायी रूप से अनुपलब्ध है। कृपया पुनः प्रयास करें या अपनी देखभाल टीम से संपर्क करें।",
+    inputPlaceholder: "भोजन, आहार या अपनी देखभाल योजना के बारे में पूछें…",
+    sendButtonLabel: "प्रश्न भेजें",
+    assistantLoading: "सहायक सोच रहा है…",
+    charCounterLabel: "अक्षर",
   },
   kn: {
     modalTitle: "ಎಐ ಪೌಷ್ಟಿಕಾಂಶ ಮಾರ್ಗದರ್ಶನ ಮತ್ತು ಡೇಟಾ ಸಮ್ಮತಿ",
@@ -162,6 +188,15 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     emergencyTitle: "ತುರ್ತು ವೈದ್ಯಕೀಯ ಮಾರ್ಗದರ್ಶನ",
     emergencySubtitle: "ತಕ್ಷಣದ ವೈದ್ಯಕೀಯ ಕ್ರಮದ ಅಗತ್ಯವಿರಬಹುದು",
     emergencyCallAction: "ಕರೆ ಮಾಡಿ",
+
+    rateLimitError:
+      "ನೀವು ಕಡಿಮೆ ಸಮಯದಲ್ಲಿ ಹಲವು ಪ್ರಶ್ನೆಗಳನ್ನು ಕೇಳಿದ್ದೀರಿ. ದಯವಿಟ್ಟು ಸ್ವಲ್ಪ ಸಮಯ ಕಾಯಿರಿ.",
+    genericError:
+      "ಸಹಾಯಕ ತಾತ್ಕಾಲಿಕವಾಗಿ ಲಭ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಮರುಪ್ರಯತ್ನಿಸಿ ಅಥವಾ ನಿಮ್ಮ ಆರೈಕೆ ತಂಡವನ್ನು ಸಂಪರ್ಕಿಸಿ.",
+    inputPlaceholder: "ಆಹಾರ ಅಥವಾ ನಿಮ್ಮ ಆರೈಕೆ ಯೋಜನೆಯ ಬಗ್ಗೆ ಕೇಳಿ…",
+    sendButtonLabel: "ಪ್ರಶ್ನೆ ಕಳುಹಿಸಿ",
+    assistantLoading: "ಸಹಾಯಕ ಯೋಚಿಸುತ್ತಿದ್ದಾರೆ…",
+    charCounterLabel: "ಅಕ್ಷರಗಳು",
   },
 };
 

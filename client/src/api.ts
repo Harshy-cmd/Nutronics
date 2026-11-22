@@ -86,7 +86,9 @@ export async function api<T = any>(
   }
 
   if (!response.ok) {
-    throw new Error(data.error || 'Something went wrong');
+    const error: any = new Error(data.error || 'Something went wrong');
+    error.status = response.status;
+    throw error;
   }
 
   return data as T;
