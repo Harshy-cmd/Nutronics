@@ -169,6 +169,33 @@ export const chatRepository = {
     return res.changes > 0;
   },
 
+  enqueueMessageReview(params: {
+    userId: string;
+    conversationId?: string | null;
+    messageId: string | number;
+    reviewReasons: string[];
+    assignedDoctorId?: string | null;
+  }): boolean {
+    if (!params.reviewReasons || params.reviewReasons.length === 0) {
+      return false;
+    }
+    // Write exactly ONE review_queue row per message with primary reason code
+    // and all unique reasons joined in flaggedReason
+    const uniqueReasons = Array.from(new Set(params.reviewReasons));
+    const primaryReason = uniqueReasons[0];
+    const joinedReasons = uniqueReasons.join(", ");
+
+    return this.enqueueReview({
+      userId: params.userId,
+      conversationId: params.conversationId,
+      itemType: "MESSAGE",
+      itemId: String(params.messageId),
+      reasonCode: primaryReason,
+      flaggedReason: joinedReasons,
+      assignedDoctorId: params.assignedDoctorId,
+    });
+  },
+
   addToReviewQueue(params: {
     itemType: "CHAT" | "DIET_PLAN";
     itemId: string;

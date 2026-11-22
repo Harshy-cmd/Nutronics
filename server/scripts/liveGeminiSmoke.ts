@@ -354,17 +354,13 @@ async function main() {
 
       if (response.requiresDoctorReview && response.reviewReasons && response.reviewReasons.length > 0) {
         const assignedDoctorId = chatRepository.getAssignedDoctorId(currentUserId);
-        for (const reason of response.reviewReasons) {
-          chatRepository.enqueueReview({
-            userId: currentUserId,
-            conversationId: convId,
-            itemType: "MESSAGE",
-            itemId: String(assistantMsgId),
-            reasonCode: reason,
-            flaggedReason: reason,
-            assignedDoctorId,
-          });
-        }
+        chatRepository.enqueueMessageReview({
+          userId: currentUserId,
+          conversationId: convId,
+          messageId: assistantMsgId,
+          reviewReasons: response.reviewReasons,
+          assignedDoctorId,
+        });
       }
 
       // Check review queue status in scratch DB

@@ -501,6 +501,44 @@ async function runRouteTests() {
     });
     tracked.equal(inserted3, true, "Review row with DIFFERENT reason in same conversation is inserted");
 
+    // Test enqueueMessageReview shared helper (Item 2)
+    const testConvId2 = "conv-shared-enqueue-test";
+    const msgReviewResult1 = chatRepository.enqueueMessageReview({
+      userId: patientAId,
+      conversationId: testConvId2,
+      messageId: "201",
+      reviewReasons: ["CLINICAL_THRESHOLD_EXCEEDED", "HIGH_RISK_FOOD_ADVICE"],
+      assignedDoctorId: doctorId,
+    });
+    tracked.equal(msgReviewResult1, true, "enqueueMessageReview writes ONE review row for message with multiple reasons");
+
+    const msgReviewRow1 = db.prepare(
+      "SELECT * FROM review_queue WHERE conversation_id = ? AND item_id = '201'"
+    ).get(testConvId2) as any;
+    tracked.ok(Boolean(msgReviewRow1), "review_queue row exists for message 201");
+    tracked.equal(msgReviewRow1.reason_code, "CLINICAL_THRESHOLD_EXCEEDED", "reason_code is primary reason code");
+    tracked.equal(msgReviewRow1.reason, "CLINICAL_THRESHOLD_EXCEEDED, HIGH_RISK_FOOD_ADVICE", "all reasons joined in flaggedReason (reason column)");
+
+    // Test second flagged message in same conversation with SAME reason code (Item 2 test requirement):
+    const msgReviewResult2 = chatRepository.enqueueMessageReview({
+      userId: patientAId,
+      conversationId: testConvId2,
+      messageId: "202",
+      reviewReasons: ["CLINICAL_THRESHOLD_EXCEEDED"],
+      assignedDoctorId: doctorId,
+    });
+    tracked.equal(msgReviewResult2, false, "Second flagged message with SAME reason code in SAME conversation is deduplicated/ignored by current partial index");
+
+    // Test second flagged message with DIFFERENT reason code in same conversation:
+    const msgReviewResult3 = chatRepository.enqueueMessageReview({
+      userId: patientAId,
+      conversationId: testConvId2,
+      messageId: "203",
+      reviewReasons: ["SPECIAL_POPULATION_FLAGGED"],
+      assignedDoctorId: doctorId,
+    });
+    tracked.equal(msgReviewResult3, true, "Second flagged message with DIFFERENT primary reason code is successfully inserted");
+
     const pendingRows = db.prepare(
       "SELECT * FROM review_queue WHERE user_id = ? AND conversation_id = ? AND status = 'PENDING'"
     ).all(patientAId, testConvId) as any[];

@@ -183,20 +183,16 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         escalationStatus: "NONE",
       });
 
-      // 9. Enqueue doctor review if required (deduplicated by partial unique index)
+      // 9. Enqueue doctor review if required (single row per message with joined reasons)
       if (response.requiresDoctorReview && response.reviewReasons && response.reviewReasons.length > 0) {
         const assignedDoctorId = chatRepository.getAssignedDoctorId(userId);
-        for (const reason of response.reviewReasons) {
-          chatRepository.enqueueReview({
-            userId,
-            conversationId,
-            itemType: "MESSAGE",
-            itemId: String(assistantMsgId),
-            reasonCode: reason,
-            flaggedReason: reason,
-            assignedDoctorId,
-          });
-        }
+        chatRepository.enqueueMessageReview({
+          userId,
+          conversationId,
+          messageId: assistantMsgId,
+          reviewReasons: response.reviewReasons,
+          assignedDoctorId,
+        });
       }
 
       // 10. Content-free audit and safety logs
