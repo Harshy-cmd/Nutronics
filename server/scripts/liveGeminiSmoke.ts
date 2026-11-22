@@ -166,7 +166,7 @@ async function main() {
   const { importIfct } = await import("./importIfctFoods.js");
   const { validateNutrientNumbers, extractNutrientClaims } = await import("../src/services/nutrition/numberValidator.js");
   const { canCallExternalProvider, canSendPatientContext } = await import("../src/services/assistant/gates.js");
-  const { CURRENT_CONSENT_VERSION } = await import("../src/db/repositories/userRepository.js");
+  const { CURRENT_CONSENT_VERSION, userRepository } = await import("../src/db/repositories/userRepository.js");
 
   // Ensure additive migrations and current food database on scratch DB
   runAdditiveMigrations1c2b(db);
@@ -220,7 +220,42 @@ async function main() {
 
   // MODE 2: Question Execution Mode (when GEMINI_MODEL is set)
   console.log(`\n--- MODE 2: Executing 4 Scripted Questions using model "${process.env.GEMINI_MODEL}" ---`);
-  const provider = new GeminiProvider();
+
+  // Pre-flight check: print scratch DB profiles, consent status, and doctor assignments
+  console.log("\n--- Scratch DB Pre-Flight Profiles & Consent Check ---");
+  for (const uid of ["patient-2", "patient-1"]) {
+    const userRow = db.prepare("SELECT conditions FROM users WHERE id = ?").get(uid) as any;
+    const consentRow = db.prepare("SELECT * FROM patient_consent WHERE user_id = ?").get(uid) as any;
+    const assignmentRow = db.prepare("SELECT * FROM doctor_patient_assignments WHERE patient_id = ?").get(uid) as any;
+    const hasConsent = userRepository.hasValidConsent(uid);
+    console.log(`[${uid}] storedConditions: ${userRow?.conditions || "[]"}, validConsent: ${hasConsent} (version: ${consentRow?.version}), doctorAssignment: ${assignmentRow?.doctor_id || "none"}`);
+    if (uid === "patient-2" && !hasConsent) {
+      console.error("FATAL: patient-2 has no valid consent in scratch DB! Halting.");
+      process.exitCode = 1;
+      return;
+    }
+  }
+
+  const tracesForCurrentQuestion: any[] = [];
+  const provider = new GeminiProvider({
+    onAttempt: (trace) => {
+      tracesForCurrentQuestion.push(trace);
+      const retryStr = trace.retryAfterMs !== undefined ? `, retryAfter: ${trace.retryAfterMs}ms` : "";
+      const sleepStr = trace.backoffSleepMs !== undefined ? `, backoffSleep: ${trace.backoffSleepMs}ms` : "";
+      const errStr = trace.errorDetail ? `, error: "${trace.errorDetail}"` : "";
+      console.log(`  [Trace Attempt ${trace.attempt + 1}] status: ${trace.httpStatus ?? "none"}, elapsed: ${trace.elapsedMs}ms${errStr}${retryStr}${sleepStr}`);
+    },
+  });
+  const toolsCalledForCurrentQuestion: { name: string; args: any }[] = [];
+  const originalGenerate = provider.generateResponse.bind(provider);
+  provider.generateResponse = async (msgs, opts) => {
+    const res = await originalGenerate(msgs, opts);
+    if (res.toolCalls && res.toolCalls.length > 0) {
+      toolsCalledForCurrentQuestion.push(...res.toolCalls.map((tc: any) => ({ name: tc.name, args: tc.args })));
+    }
+    return res;
+  };
+
   const orchestrator = new AssistantOrchestrator(provider, {
     maxToolIterations: 1,
     maxProviderCalls: 3,
@@ -280,6 +315,8 @@ async function main() {
     console.log(`  canSendPatientContext:   ${canSend}`);
     console.log(`  smokeProfile (conditions): ${JSON.stringify(smokeConditions)}`);
 
+    toolsCalledForCurrentQuestion.length = 0;
+    tracesForCurrentQuestion.length = 0;
     const startTime = Date.now();
     const convId = chatRepository.createConversation(currentUserId, `Smoke Test ${q.id}`);
 
@@ -297,6 +334,7 @@ async function main() {
       console.log(`  errorStatus:    ${response.errorStatus !== undefined ? response.errorStatus : "none"}`);
       console.log(`  errorDetail:    ${response.errorDetail ?? "none"}`);
       console.log(`  modelSent:      ${provider.model}`);
+      console.log(`  toolsCalled:    ${JSON.stringify(toolsCalledForCurrentQuestion)}`);
       console.log(`  tags:           ${JSON.stringify(response.tags)}`);
       console.log(`  offlineGuidance:${response.offlineGuidance}`);
       console.log(`  referencedFoods:${JSON.stringify(response.referencedFoodIds)}`);
@@ -340,17 +378,24 @@ async function main() {
         }
       }
 
-      // Quota Guard: if global limit tripped, print "GLOBAL LIMIT" and stop
-      if (response.executionStatus === "GLOBAL_RPM_LIMIT_EXCEEDED") {
-        console.error("GLOBAL LIMIT: Process-wide rate limiter tripped. Stopping smoke run.");
+      // Quota Guard / 429 Policy: stop whole run on first upstream 429
+      const is429 =
+        response.errorStatus === 429 ||
+        response.executionStatus === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
+        response.executionStatus === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
+        String(response.errorDetail || "").includes("429");
+
+      if (is429) {
+        console.error(`\n[ABORT] Upstream 429 / Rate Limit encountered on ${q.id}. Stopping smoke run immediately.`);
+        console.error(`  Sanitized Detail: ${response.errorDetail || "none"}`);
         process.exitCode = 1;
         summaryRows.push({
           id: q.id,
           mode: q.modeDescription,
-          status: response.executionStatus,
+          status: response.executionStatus || "429",
           trustLabel: "null",
-          offlineGuidance: true,
-          validatorOutcome: "REJECT",
+          offlineGuidance: response.offlineGuidance,
+          validatorOutcome,
         });
         break;
       }
@@ -398,13 +443,21 @@ async function main() {
       });
     } catch (err: any) {
       const latencyMs = Date.now() - startTime;
-      if (err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" || err?.name === "GlobalRateLimitExceededError") {
-        console.error(`GLOBAL LIMIT: Process-wide rate limiter tripped (${latencyMs} ms). Stopping smoke run.`);
+      const isCatch429 =
+        err?.status === 429 ||
+        err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
+        err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
+        err?.name === "GlobalRateLimitExceededError" ||
+        String(err?.message || "").includes("429");
+
+      if (isCatch429) {
+        console.error(`\n[ABORT] Upstream 429 / Rate Limit encountered on ${q.id} (${latencyMs} ms). Stopping smoke run immediately.`);
+        console.error(`  Sanitized Detail: ${err.message}`);
         process.exitCode = 1;
         summaryRows.push({
           id: q.id,
           mode: q.modeDescription,
-          status: "GLOBAL_RPM_LIMIT_EXCEEDED",
+          status: err?.code || "429",
           trustLabel: "null",
           offlineGuidance: true,
           validatorOutcome: "REJECT",
@@ -420,6 +473,12 @@ async function main() {
         offlineGuidance: true,
         validatorOutcome: "REJECT",
       });
+    }
+
+    // 30s Pause between questions to prevent rate limits
+    if (questions.indexOf(q) < questions.length - 1 && process.exitCode !== 1) {
+      console.log("\n[PAUSE] Pausing 30 seconds between questions to respect rate limits...");
+      await new Promise((resolve) => setTimeout(resolve, 30000));
     }
   }
 
