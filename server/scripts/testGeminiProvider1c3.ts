@@ -86,6 +86,7 @@ async function runTests() {
   );
   const { importIfct } = await import("./importIfctFoods.js");
   const { globalProviderRateLimiter, GlobalProviderRateLimiter } = await import("../src/services/llm/rateLimiter.js");
+  const { getAiMessageTimeout } = await import("../src/envConfig.js");
 
   runAdditiveMigrations1c2b(db);
   importIfct();
@@ -604,8 +605,8 @@ async function runTests() {
     providerName: "gemini",
     generateResponse: async () => {
       passCount++;
-      // Simulate Pass 1 duration exhausting the 30s message budget
-      simulatedTime += 35000;
+      // Simulate Pass 1 duration exhausting the message budget
+      simulatedTime += getAiMessageTimeout() + 5000;
       return {
         text: "",
         toolCalls: [
@@ -1011,6 +1012,7 @@ async function runTests() {
   assert(pass2Text.includes("Do NOT compute totals, cumulative weekly or daily sums"), "Pass 2 forbids totals and sums");
   assert(pass2Text.includes("Do NOT state general dietary limits"), "Pass 2 forbids unverified general limits");
   assert(pass2Text.includes("direct, objective clinical tone"), "Pass 2 specifies direct, objective clinical tone");
+  assert(pass2Text.includes("Answer ONLY the specific nutrients or metrics asked about"), "Pass 2 instructs answering only asked nutrients");
 
   // Requirement 4.c: No user_id or patient identifiers appear in Pass 2 prompt or contents
   assert(!pass2Text.includes("patient-1"), "No patient-1 identifier in Pass 2 prompt/contents");

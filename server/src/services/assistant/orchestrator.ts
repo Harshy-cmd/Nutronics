@@ -543,6 +543,7 @@ ${toolEvidenceText}
 
 SAFETY AND FORMAT INSTRUCTIONS:
 - Base your final response strictly and solely on the VERIFIED TOOL EVIDENCE provided above.
+- Answer ONLY the specific nutrients or metrics asked about by the user, unless the user explicitly requests a full nutritional breakdown. Do not volunteer an exhaustive list of unasked nutrients.
 - State only nutrient quantities explicitly present in the tool evidence for the requested food portion.
 - Do NOT compute totals, cumulative weekly or daily sums, or percentages of limits (e.g. do not multiply daily portions or calculate % of allowances).
 - Do NOT state general dietary limits, threshold targets, or allowances unless explicitly provided in the evidence.
