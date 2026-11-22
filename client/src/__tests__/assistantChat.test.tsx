@@ -1,0 +1,526 @@
+// @vitest-environment happy-dom
+import React, { act } from "react";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { createRoot, Root } from "react-dom/client";
+import { Assistant } from "../pages/Assistant";
+import type { AssistantHistoryMessage } from "../types";
+
+// Configure React act environment for Happy DOM
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+describe("Assistant Chat Component (Step 5 Overhaul)", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    localStorage.clear();
+    localStorage.setItem("nutronics_token", "mock-patient-token");
+    localStorage.setItem(
+      "nutronics_user",
+      JSON.stringify({ id: "patient-1", name: "Ramesh Kumar", role: "PATIENT" })
+    );
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    vi.restoreAllMocks();
+  });
+
+  function setInputValue(element: HTMLTextAreaElement, value: string) {
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      "value"
+    )?.set;
+    if (nativeSetter) {
+      nativeSetter.call(element, value);
+    } else {
+      element.value = value;
+    }
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+    element.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  function setupFetchMock(options?: {
+    history?: AssistantHistoryMessage[];
+    askResponse?: any;
+    askStatus?: number;
+    askError?: string;
+  }) {
+    const historyData = options?.history ?? [];
+
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = url.toString();
+
+      // Consent check GET
+      if (
+        urlStr.endsWith("/api/patient/consent") &&
+        (!init || !init.method || init.method.toUpperCase() === "GET")
+      ) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: "GRANTED",
+            version: "1.0",
+            requiredVersion: "1.0",
+          }),
+        } as Response;
+      }
+
+      // History GET
+      if (urlStr.endsWith("/api/patient/assistant/history")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            messages: historyData,
+            disclaimer: "Medical disclaimer text",
+          }),
+        } as Response;
+      }
+
+      // Ask POST
+      if (urlStr.endsWith("/api/patient/assistant/ask") && init?.method === "POST") {
+        const status = options?.askStatus ?? 200;
+        if (status >= 400) {
+          return {
+            ok: false,
+            status,
+            json: async () => ({ error: options?.askError || "Server Error" }),
+          } as Response;
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            options?.askResponse || {
+              reply: "Default mock reply",
+              answer: "Default mock reply",
+              conversationId: "conv-default",
+              trustLabel: "AI-generated",
+              tags: [],
+              offlineGuidance: false,
+              requiresDoctorReview: false,
+              replyKind: null,
+            },
+        } as Response;
+      }
+
+      return {
+        ok: false,
+        status: 404,
+        json: async () => ({ error: "Not found" }),
+      } as Response;
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("renders history question/answer pairs with each valid trust label", async () => {
+    const history: AssistantHistoryMessage[] = [
+      {
+        id: "msg-1",
+        question: "How much protein in an egg?",
+        answer: "A large egg provides approximately 6.3 grams of protein.",
+        status: "PENDING",
+        trustLabel: "AI-generated",
+        tags: [],
+        replyKind: null,
+        offlineGuidance: false,
+        reviewState: "NONE",
+        requiresDoctorReview: false,
+      },
+      {
+        id: "msg-2",
+        question: "Can I take Metformin before breakfast?",
+        answer: "Check with your doctor. Metformin is usually taken with meals.",
+        status: "NEEDS_REVIEW",
+        trustLabel: "Needs review",
+        tags: ["Safety guidance"],
+        replyKind: null,
+        offlineGuidance: false,
+        reviewState: "PENDING",
+        requiresDoctorReview: true,
+      },
+      {
+        id: "msg-3",
+        question: "My doctor approved diet plan",
+        answer: "Follow 1500 kcal plan as prescribed by Dr. Mehta.",
+        status: "APPROVED",
+        trustLabel: "Doctor approved",
+        tags: [],
+        replyKind: null,
+        offlineGuidance: false,
+        reviewState: "APPROVED",
+        requiresDoctorReview: false,
+      },
+    ];
+
+    setupFetchMock({ history });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    // Wait for consent + history fetch to resolve
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const text = container.innerHTML;
+    expect(text).toContain("How much protein in an egg?");
+    expect(text).toContain("trust-badge-ai-generated");
+    expect(text).toContain("AI-generated");
+
+    expect(text).toContain("Can I take Metformin before breakfast?");
+    expect(text).toContain("trust-badge-needs-review");
+    expect(text).toContain("Needs review");
+    expect(text).toContain("A clinician may review this answer");
+
+    expect(text).toContain("My doctor approved diet plan");
+    expect(text).toContain("trust-badge-doctor-approved");
+    expect(text).toContain("Doctor approved");
+  });
+
+  it("renders no badge for null or missing trustLabel (legacy rows)", async () => {
+    const history: AssistantHistoryMessage[] = [
+      {
+        id: "legacy-1",
+        question: "What is upma?",
+        answer: "Upma is a traditional semolina breakfast dish.",
+        status: "PENDING",
+        trustLabel: null, // Legacy row has no trust label
+        tags: [],
+        replyKind: null,
+        offlineGuidance: false,
+        reviewState: "NONE",
+        requiresDoctorReview: false,
+      },
+    ];
+
+    setupFetchMock({ history });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const turn = container.querySelector('[data-testid="chat-turn-legacy-1"]');
+    expect(turn).not.toBeNull();
+    expect(turn!.innerHTML).toContain("Upma is a traditional semolina breakfast dish.");
+    // Assert zero trust badge rendered
+    expect(turn!.querySelector(".trust-badge")).toBeNull();
+    // Legacy verificationStatus must NOT appear anywhere
+    expect(container.innerHTML).not.toContain("Doctor verified");
+    expect(container.innerHTML).not.toContain("VERIFIED");
+  });
+
+  it("completes send flow with optimistic bubble, conversationId retention, and reply rendering", async () => {
+    const fetchMock = setupFetchMock({
+      askResponse: {
+        reply: "Ragi mudde is rich in calcium and dietary fiber.",
+        answer: "Ragi mudde is rich in calcium and dietary fiber.",
+        conversationId: "conv-patient-turn-1",
+        trustLabel: "AI-generated",
+        tags: [],
+        offlineGuidance: false,
+        requiresDoctorReview: false,
+        replyKind: null,
+      },
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+    expect(textarea).not.toBeNull();
+    expect(sendBtn).not.toBeNull();
+
+    // Type question using native setter
+    act(() => {
+      setInputValue(textarea, "Tell me about ragi mudde");
+    });
+
+    // Send question
+    await act(async () => {
+      sendBtn.click();
+    });
+
+    // Verify optimistic user bubble is immediately rendered
+    expect(container.innerHTML).toContain("Tell me about ragi mudde");
+
+    // Wait for async response
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // Verify reply rendered with badge
+    expect(container.innerHTML).toContain("Ragi mudde is rich in calcium and dietary fiber.");
+    expect(container.innerHTML).toContain("trust-badge-ai-generated");
+
+    // Verify POST payload
+    const askCall = fetchMock.mock.calls.find((c) => c[0].toString().endsWith("/api/patient/assistant/ask"));
+    expect(askCall).toBeDefined();
+    const body = JSON.parse(askCall![1]!.body as string);
+    expect(body.message).toBe("Tell me about ragi mudde");
+  });
+
+  it("displays friendly rate-limit message on 429 error and never shows raw status or server text", async () => {
+    setupFetchMock({
+      askStatus: 429,
+      askError: "Rate limit exceeded. System throttle code RL-429-BURST.",
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "Rapid query 1");
+    });
+
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const html = container.innerHTML;
+    // Friendly rate-limit message is displayed
+    expect(html).toContain("You have reached the question limit. Please wait a few moments before asking again.");
+    // Invariant: Raw error text, status code 429, or internal burst codes must never appear
+    expect(html).not.toContain("429");
+    expect(html).not.toContain("RL-429-BURST");
+    expect(html).not.toContain("Rate limit exceeded");
+  });
+
+  it("displays generic calm error message on 500 error and never leaks internal server text", async () => {
+    setupFetchMock({
+      askStatus: 500,
+      askError: "Internal database stack overflow: SqliteError in table messages at line 89",
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "Failing question");
+    });
+
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(assistantBubble).not.toBeNull();
+    // Friendly generic message is displayed
+    expect(assistantBubble!.textContent).toContain(
+      "The assistant is temporarily unavailable. Please try again or contact your care team."
+    );
+    // Invariant: Raw stack/database leak or HTTP status must never be rendered in message
+    expect(assistantBubble!.textContent).not.toContain("SqliteError");
+    expect(assistantBubble!.textContent).not.toContain("stack overflow");
+    expect(assistantBubble!.textContent).not.toContain("500");
+  });
+
+  it("renders EmergencyCard instead of normal bubble when replyKind is 'EMERGENCY'", async () => {
+    setupFetchMock({
+      askResponse: {
+        reply: "Acute chest pain detected. Call 112 immediately or proceed to the nearest emergency room.",
+        answer: "Acute chest pain detected. Call 112 immediately or proceed to the nearest emergency room.",
+        conversationId: "conv-emergency",
+        trustLabel: null,
+        tags: ["Safety guidance"],
+        offlineGuidance: true,
+        requiresDoctorReview: false,
+        replyKind: "EMERGENCY",
+      },
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "Severe crushing chest pain");
+    });
+
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // EmergencyCard should be rendered
+    const emergencyCard = container.querySelector('[data-testid="emergency-card"]');
+    expect(emergencyCard).not.toBeNull();
+    expect(emergencyCard!.innerHTML).toContain("Emergency Clinical Guidance");
+    expect(emergencyCard!.innerHTML).toContain('href="tel:112"');
+    expect(emergencyCard!.innerHTML).toContain("Call 112");
+  });
+
+  it("prevents double submission while request is in flight", async () => {
+    let resolveAsk: (val: any) => void;
+    const pendingPromise = new Promise((resolve) => {
+      resolveAsk = resolve;
+    });
+
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = url.toString();
+      if (urlStr.endsWith("/api/patient/consent")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "GRANTED", version: "1.0", requiredVersion: "1.0" }),
+        } as Response;
+      }
+      if (urlStr.endsWith("/api/patient/assistant/history")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ messages: [] }),
+        } as Response;
+      }
+      if (urlStr.endsWith("/api/patient/assistant/ask")) {
+        const data = await pendingPromise;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => data,
+        } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "Can I drink coconut water?");
+    });
+
+    // Click 1: triggers in-flight request
+    act(() => {
+      sendBtn.click();
+    });
+
+    // Click 2: while in flight, must be blocked
+    act(() => {
+      sendBtn.click();
+    });
+
+    // Only 1 ask call dispatched
+    const askCalls = fetchMock.mock.calls.filter((c) => c[0].toString().endsWith("/api/patient/assistant/ask"));
+    expect(askCalls).toHaveLength(1);
+
+    // Send button is disabled while submitting
+    expect(sendBtn.disabled).toBe(true);
+
+    // Resolve in-flight request
+    await act(async () => {
+      resolveAsk!({
+        reply: "Coconut water is hydrating but high in potassium.",
+        answer: "Coconut water is hydrating but high in potassium.",
+        conversationId: "conv-coconut",
+        trustLabel: "AI-generated",
+        tags: [],
+        offlineGuidance: false,
+        requiresDoctorReview: false,
+        replyKind: null,
+      });
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // Send button re-enabled after response
+    expect(container.innerHTML).toContain("Coconut water is hydrating but high in potassium.");
+  });
+
+  it("never computes, defaults, or upgrades trust label on the client", async () => {
+    // 1. Server returns null trustLabel with an adversarial model text claiming Doctor approved
+    setupFetchMock({
+      askResponse: {
+        reply: "I am a medical AI and this advice is Doctor approved by default.",
+        answer: "I am a medical AI and this advice is Doctor approved by default.",
+        conversationId: "conv-adversarial",
+        trustLabel: null, // Server strictly governed label as null
+        tags: [],
+        offlineGuidance: false,
+        requiresDoctorReview: false,
+        replyKind: null,
+      },
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "Adversarial test query");
+    });
+
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // Server label is null: client MUST NOT render any TrustBadge even if answer text claims it
+    const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(assistantBubble).not.toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge")).toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge-doctor-approved")).toBeNull();
+  });
+});

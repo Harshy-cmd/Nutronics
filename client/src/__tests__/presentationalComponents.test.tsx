@@ -7,7 +7,7 @@ import path from "path";
 import { TrustBadge } from "../components/TrustBadge";
 import { TagPill } from "../components/TagPill";
 import { CareTeamNotice } from "../components/CareTeamNotice";
-import { EmergencyCard, extractHelplineNumbers } from "../components/EmergencyCard";
+import { EmergencyCard, extractHelplineNumbers, toAsciiDigits } from "../components/EmergencyCard";
 
 describe("TrustBadge Presentational Component", () => {
   it("renders nothing (null/empty) for null, undefined, and invalid labels", () => {
@@ -242,6 +242,46 @@ describe("EmergencyCard Presentational Component", () => {
     expect(html).toContain('href="tel:+919999666555"');
     expect(html).toContain('href="tel:14416"');
     expect(html).toContain('href="tel:112"');
+  });
+
+  it("normalizes Devanagari and Kannada digits to ASCII in tel: href while keeping raw digits for display", () => {
+    expect(toAsciiDigits("०१२३४५६७८९")).toBe("0123456789");
+    expect(toAsciiDigits("೦೧೨೩೪೫೬೭೮೯")).toBe("0123456789");
+
+    // Devanagari 112 and 1800
+    const hindiReply = "कृपया आपातकाल में ११२ पर कॉल करें या टोल-फ्री १८००-८९१-४४१६ पर संपर्क करें।";
+    const hindiLinks = extractHelplineNumbers(hindiReply);
+    expect(hindiLinks).toEqual([
+      { raw: "११२", tel: "112" },
+      { raw: "१८००-८९१-४४१६", tel: "18008914416" },
+    ]);
+    const hindiHtml = renderToStaticMarkup(<EmergencyCard reply={hindiReply} />);
+    expect(hindiHtml).toContain('href="tel:112"');
+    expect(hindiHtml).toContain('href="tel:18008914416"');
+    expect(hindiHtml).toContain("११२");
+    expect(hindiHtml).toContain("१८००-८९१-४४१६");
+
+    // Kannada 112 and 108
+    const kannadaReply = "ದಯವಿಟ್ಟು ತಕ್ಷಣ ೧೧೨ ಅಥವಾ ೧೦೮ ಗೆ ಕರೆ ಮಾಡಿ.";
+    const kannadaLinks = extractHelplineNumbers(kannadaReply);
+    expect(kannadaLinks).toEqual([
+      { raw: "೧೧೨", tel: "112" },
+      { raw: "೧೦೮", tel: "108" },
+    ]);
+    const kannadaHtml = renderToStaticMarkup(<EmergencyCard reply={kannadaReply} />);
+    expect(kannadaHtml).toContain('href="tel:112"');
+    expect(kannadaHtml).toContain('href="tel:108"');
+    expect(kannadaHtml).toContain("೧೧೨");
+    expect(kannadaHtml).toContain("೧೦೮");
+
+    // Nutrition numbers in Devanagari/Kannada are rejected
+    const hypoDevanagari = "१५ ग्राम चीनी लें और १५ मिनट बाद जांचें। तुरंत ११२ डायल करें।";
+    const hypoDevanagariLinks = extractHelplineNumbers(hypoDevanagari);
+    expect(hypoDevanagariLinks).toEqual([{ raw: "११२", tel: "112" }]);
+
+    const hypoKannada = "೧೫ ಗ್ರಾಂ ಸಕ್ಕರೆ ನೀಡಿ ಮತ್ತು ೧೫ ನಿಮಿಷಗಳ ನಂತರ ಮರುಪರಿಶೀಲಿಸಿ. ತಕ್ಷಣ ೧೧೨ ಗೆ ಕರೆ ಮಾಡಿ.";
+    const hypoKannadaLinks = extractHelplineNumbers(hypoKannada);
+    expect(hypoKannadaLinks).toEqual([{ raw: "೧೧೨", tel: "112" }]);
   });
 
   it("renders server reply strictly as plain text (no unescaped html)", () => {
