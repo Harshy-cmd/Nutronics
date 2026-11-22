@@ -50,6 +50,7 @@ export interface LLMRequestOptions {
   responseSchema?: Record<string, any>;
   responseMimeType?: string;
   timeoutMs?: number;
+  deadline?: number;
   attemptBudget?: AttemptBudget;
   sleepFn?: (ms: number) => Promise<void>;
 }

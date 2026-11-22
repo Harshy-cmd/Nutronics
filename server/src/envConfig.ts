@@ -37,3 +37,28 @@ export function isProduction(...args: [string?]): boolean {
 export function isFailClosed(...args: [string?]): boolean {
   return !isDevelopment(...args);
 }
+
+/**
+ * Safely parses AI_REQUEST_TIMEOUT environment variable or custom timeout.
+ * Invalid, negative, zero, or non-finite values safely fall back to 15000ms.
+ */
+export function getAiRequestTimeout(val?: string | number): number {
+  const input = val !== undefined ? val : process.env.AI_REQUEST_TIMEOUT;
+  if (input === undefined || input === null || input === "") return 15000;
+  const n = typeof input === "number" ? input : Number(input);
+  if (!Number.isFinite(n) || isNaN(n) || n <= 0) return 15000;
+  return n;
+}
+
+/**
+ * Safely parses AI_MESSAGE_TIMEOUT environment variable or custom timeout.
+ * Invalid, negative, zero, or non-finite values safely fall back to 30000ms.
+ */
+export function getAiMessageTimeout(val?: string | number): number {
+  const input = val !== undefined ? val : process.env.AI_MESSAGE_TIMEOUT;
+  if (input === undefined || input === null || input === "") return 30000;
+  const n = typeof input === "number" ? input : Number(input);
+  if (!Number.isFinite(n) || isNaN(n) || n <= 0) return 30000;
+  return n;
+}
+

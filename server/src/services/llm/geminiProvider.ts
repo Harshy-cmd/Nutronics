@@ -15,6 +15,7 @@ import {
   MAX_HTTP_ATTEMPTS_PER_MESSAGE,
   MAX_RETRY_AFTER_MS,
 } from "./rateLimiter.js";
+import { getAiRequestTimeout } from "../../envConfig.js";
 
 export interface GeminiProviderOptions {
   apiKey?: string;
@@ -29,13 +30,10 @@ export interface GeminiProviderOptions {
 
 /**
  * Safely parses AI_REQUEST_TIMEOUT environment variable or custom timeout.
- * Invalid, negative, zero, or non-finite values safely fall back to 10000ms.
+ * Invalid, negative, zero, or non-finite values safely fall back to 15000ms.
  */
 export function parseTimeout(val?: string | number): number {
-  if (val === undefined || val === null || val === "") return 10000;
-  const n = typeof val === "number" ? val : Number(val);
-  if (!Number.isFinite(n) || isNaN(n) || n <= 0) return 10000;
-  return n;
+  return getAiRequestTimeout(val);
 }
 
 /**
@@ -49,7 +47,9 @@ export function sanitizeGeminiError(err: any): Error {
     .replace(/x-goog-api-key:\s*[^\s]+/gi, "x-goog-api-key: [REDACTED_API_KEY]");
 
   const error = new Error(sanitized);
-  (error as any).status = err?.status ?? err?.code ?? 500;
+  error.name = err?.name || "Error";
+  (error as any).code = err?.code;
+  (error as any).status = typeof err?.status === "number" ? err.status : (typeof err?.code === "number" ? err.code : 500);
   return error;
 }
 
@@ -144,13 +144,38 @@ export class GeminiProvider implements LLMProvider {
       this.sleepFn ??
       ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms)));
 
+    // Message-level deadline check before initiating call
+    if (options?.deadline !== undefined) {
+      const remaining = options.deadline - Date.now();
+      if (remaining <= 0) {
+        const timeoutErr = new Error("Message deadline exceeded before provider call");
+        timeoutErr.name = "TimeoutError";
+        (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+        (timeoutErr as any).status = 408;
+        throw sanitizeGeminiError(timeoutErr);
+      }
+    }
+
     let lastError: any;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      // Check message-level deadline before each attempt
+      if (options?.deadline !== undefined) {
+        const remaining = options.deadline - Date.now();
+        if (remaining <= 0) {
+          const timeoutErr = new Error("Message deadline exceeded before provider attempt");
+          timeoutErr.name = "TimeoutError";
+          (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+          (timeoutErr as any).status = 408;
+          throw sanitizeGeminiError(timeoutErr);
+        }
+      }
+
       if (budget.totalAttempts >= budget.maxAttempts) {
         const budgetErr = new Error(
           `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
         );
         (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+        (budgetErr as any).status = 429;
         throw budgetErr;
       }
 
@@ -160,11 +185,49 @@ export class GeminiProvider implements LLMProvider {
 
       budget.totalAttempts++;
 
+      // Each attempt uses min(AI_REQUEST_TIMEOUT, remaining)
+      const baseTimeout = options?.timeoutMs !== undefined ? options.timeoutMs : this.timeoutMs;
+      let attemptTimeout = baseTimeout;
+      if (options?.deadline !== undefined) {
+        const remaining = options.deadline - Date.now();
+        if (remaining <= 0) {
+          const timeoutErr = new Error("Message deadline exceeded before provider call");
+          timeoutErr.name = "TimeoutError";
+          (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+          (timeoutErr as any).status = 408;
+          throw sanitizeGeminiError(timeoutErr);
+        }
+        attemptTimeout = Math.min(baseTimeout, remaining);
+      }
+
       try {
-        return await this.executeCall(messages, options);
+        return await this.executeCall(messages, {
+          ...options,
+          timeoutMs: attemptTimeout,
+        });
       } catch (err: any) {
         lastError = err;
+
+        // Terminal errors must not be retried: PROVIDER_TIMEOUT, budget-exceeded, RPM-exceeded
+        const isTimeout =
+          err?.code === "PROVIDER_TIMEOUT" ||
+          err?.name === "TimeoutError" ||
+          err?.name === "AbortError";
+
+        const isBudgetExceeded =
+          err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
+          String(err?.message || "").includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED");
+
+        const isRpmExceeded =
+          err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
+          err?.name === "GlobalRateLimitExceededError";
+
+        if (isTimeout || isBudgetExceeded || isRpmExceeded) {
+          throw sanitizeGeminiError(err);
+        }
+
         const status = err?.status || err?.code || 0;
+        // Retry policy: retry ONLY on 429 and 5xx
         const isRetryable =
           status === 429 ||
           (typeof status === "number" && status >= 500 && status < 600) ||
@@ -177,6 +240,7 @@ export class GeminiProvider implements LLMProvider {
               `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
             );
             (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+            (budgetErr as any).status = 429;
             throw budgetErr;
           }
 
@@ -194,6 +258,19 @@ export class GeminiProvider implements LLMProvider {
             if (Number.isFinite(seconds) && seconds > 0) {
               delay = Math.min(seconds * 1000, MAX_RETRY_AFTER_MS);
             }
+          }
+
+          // Backoff sleeps must be capped by remaining budget
+          if (options?.deadline !== undefined) {
+            const remaining = options.deadline - Date.now();
+            if (remaining <= 0) {
+              const timeoutErr = new Error("Message deadline exceeded before retry backoff");
+              timeoutErr.name = "TimeoutError";
+              (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+              (timeoutErr as any).status = 408;
+              throw sanitizeGeminiError(timeoutErr);
+            }
+            delay = Math.min(delay, remaining);
           }
 
           await sleep(delay);
@@ -291,9 +368,14 @@ export class GeminiProvider implements LLMProvider {
     }
 
     const timeout = options?.timeoutMs ?? this.timeoutMs;
-    if (timeout > 0) {
-      config.httpOptions = { timeout };
-    }
+    const controller = new AbortController();
+    config.abortSignal = controller.signal;
+
+    // SDK retries reduced to 1 (attempts = 1 means 0 retries in pRetry)
+    config.httpOptions = {
+      timeout: timeout > 0 ? timeout : undefined,
+      retryOptions: { attempts: 1 },
+    };
 
     if (options?.tools && Array.isArray(options.tools) && options.tools.length > 0) {
       if ("functionDeclarations" in options.tools[0]) {
@@ -313,12 +395,38 @@ export class GeminiProvider implements LLMProvider {
 
     const modelToUse = options?.model || this.model;
 
-    // Execute call via @google/genai client
-    const response = await this.client.models.generateContent({
-      model: modelToUse,
-      contents,
-      config,
-    });
+    // Execute call via @google/genai client with wall-clock deadline
+    let timer: NodeJS.Timeout | undefined;
+    let response: any;
+
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          const err = new Error(`Request timed out after ${timeout}ms`);
+          err.name = "TimeoutError";
+          (err as any).code = "PROVIDER_TIMEOUT";
+          (err as any).status = 408;
+          reject(err);
+        }, timeout);
+      });
+
+      const sdkPromise = this.client.models.generateContent({
+        model: modelToUse,
+        contents,
+        config,
+      });
+
+      // No-op .catch on the losing SDK promise to avoid unhandled rejections
+      // when the SDK promise rejects after the race is lost
+      sdkPromise.catch(() => {});
+
+      response = await Promise.race([sdkPromise, timeoutPromise]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
 
     // 4. Parse candidate response
     const candidate = response.candidates?.[0];

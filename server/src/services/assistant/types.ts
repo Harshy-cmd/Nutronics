@@ -28,6 +28,7 @@ export type ExecutionStatus =
   | "SUCCESS"
   | "FALLBACK_OFFLINE"
   | "PROVIDER_ERROR"
+  | "PROVIDER_TIMEOUT"
   | "UNGROUNDED_REJECTED"
   | "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED"
   | "GLOBAL_RPM_LIMIT_EXCEEDED";
@@ -80,4 +81,6 @@ export interface AssistantResponse {
   executionStatus?: ExecutionStatus;
   safetyRuleId?: string | null;
   toolEvidence?: ToolEvidenceItem[];
+  errorDetail?: string;
+  errorStatus?: number;
 }

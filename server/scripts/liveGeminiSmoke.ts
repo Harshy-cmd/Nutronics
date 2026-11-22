@@ -240,7 +240,9 @@ async function main() {
 
   for (const q of questions) {
     console.log(`\n---------------------------------------------------------`);
-    console.log(`[${q.id}] Query: "${q.text}"`);
+    const queryPreview = q.text.length > 100 ? `${q.text.slice(0, 100)}...` : q.text;
+    console.log(`[${q.id}] Query preview: "${queryPreview}"`);
+    console.log(`  modelSent:      ${provider.model}`);
     console.log(`  Mode:           ${q.modeDescription} (AI_ALLOW_PATIENT_CONTEXT=${q.allowContext})`);
 
     // Explicitly configure context mode for each question
@@ -265,12 +267,15 @@ async function main() {
       });
       const latencyMs = Date.now() - startTime;
 
-      console.log(`  status:         ${response.executionStatus}`);
+      console.log(`  executionStatus:${response.executionStatus}`);
       console.log(`  trustLabel:     ${response.trustLabel ?? "null"}`);
+      console.log(`  latencyMs:      ${latencyMs}`);
+      console.log(`  errorStatus:    ${response.errorStatus !== undefined ? response.errorStatus : "none"}`);
+      console.log(`  errorDetail:    ${response.errorDetail ?? "none"}`);
+      console.log(`  modelSent:      ${provider.model}`);
       console.log(`  tags:           ${JSON.stringify(response.tags)}`);
       console.log(`  offlineGuidance:${response.offlineGuidance}`);
       console.log(`  referencedFoods:${JSON.stringify(response.referencedFoodIds)}`);
-      console.log(`  latency:        ${latencyMs} ms`);
 
       // Quota Guard: if global limit tripped, print "GLOBAL LIMIT" and stop
       if (response.executionStatus === "GLOBAL_RPM_LIMIT_EXCEEDED") {
@@ -318,7 +323,7 @@ async function main() {
         console.log(`  Validator issues:           ${JSON.stringify(valResult.issues)}`);
       }
 
-      console.log(`  replyText:      "${response.replyText.replace(/\r?\n/g, " ").slice(0, 160)}..."`);
+      console.log(`  replyPreview:   "${response.replyText.replace(/\r?\n/g, " ").slice(0, 100)}..."`);
 
       summaryRows.push({
         id: q.id,

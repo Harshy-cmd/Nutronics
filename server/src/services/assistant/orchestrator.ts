@@ -24,10 +24,13 @@ import {
   type TrustLabel,
   type AssistantTag,
   type ReviewReasonCode,
+  type ExecutionStatus,
 } from "./types.js";
 import { answerFor } from "../aiEngine.js";
 import { buildSystemPrompt, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
 import { MAX_HTTP_ATTEMPTS_PER_MESSAGE } from "../llm/rateLimiter.js";
+import { sanitizeGeminiError } from "../llm/geminiProvider.js";
+import { getAiMessageTimeout } from "../../envConfig.js";
 
 export const MAX_PROVIDER_CALLS_PER_MESSAGE = 3;
 
@@ -225,14 +228,29 @@ export class AssistantOrchestrator {
     const attemptBudget = { totalAttempts: 0, maxAttempts: MAX_HTTP_ATTEMPTS_PER_MESSAGE };
     let providerCallCount = 0;
     const maxCalls = this.maxProviderCalls;
+    const messageBudgetMs = getAiMessageTimeout();
+    const messageDeadline = Date.now() + messageBudgetMs;
+
     const callProvider = async (msgs: LLMMessage[], opts?: LLMRequestOptions) => {
       if (providerCallCount >= maxCalls) {
         throw new Error(
           `PROVIDER_CALL_LIMIT_EXCEEDED: Exceeded ceiling of ${maxCalls} provider calls per user message.`
         );
       }
+      const remaining = messageDeadline - Date.now();
+      if (remaining <= 0) {
+        const timeoutErr = new Error("Message deadline exceeded before provider call");
+        timeoutErr.name = "TimeoutError";
+        (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+        (timeoutErr as any).status = 408;
+        throw timeoutErr;
+      }
       providerCallCount++;
-      return await provider.generateResponse(msgs, { ...opts, attemptBudget });
+      return await provider.generateResponse(msgs, {
+        ...opts,
+        deadline: messageDeadline,
+        attemptBudget,
+      });
     };
 
     try {
@@ -246,13 +264,24 @@ export class AssistantOrchestrator {
             temperature: 0.2,
           });
         } catch (err: any) {
-          if (
-            err?.message?.includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED") ||
-            err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED"
-          ) {
+          const isBudgetExceeded =
+            err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
+            String(err?.message || "").includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED");
+          const isGlobalRateLimited =
+            err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
+            err?.name === "GlobalRateLimitExceededError";
+          const isTimeout =
+            err?.code === "PROVIDER_TIMEOUT" ||
+            err?.name === "AbortError" ||
+            err?.name === "TimeoutError";
+
+          // Terminal errors (timeout, budget, RPM) must go straight to offline fallback
+          // and must NOT fall through to Pass 2.
+          if (isTimeout || isBudgetExceeded || isGlobalRateLimited) {
             throw err;
           }
-          // If tool pass encounters a retryable provider error, break out of tool loop to synthesis pass
+
+          // If tool pass encounters a non-terminal provider error, break out of tool loop to synthesis pass
           break;
         }
 
@@ -358,6 +387,15 @@ export class AssistantOrchestrator {
       }
 
       // STEP 8: Pass 2 - Synthesis Turn (Tool-free, Structured JSON Output)
+      const remainingBeforePass2 = messageDeadline - Date.now();
+      if (remainingBeforePass2 <= 0) {
+        const timeoutErr = new Error("Message deadline exhausted between Pass 1 and Pass 2");
+        timeoutErr.name = "TimeoutError";
+        (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+        (timeoutErr as any).status = 408;
+        throw timeoutErr;
+      }
+
       const synthesisPrompt = `Synthesize your final response for the user in strictly valid JSON format matching this schema:
 {
   "replyText": "your friendly, clinical dietary response",
@@ -379,6 +417,14 @@ Important:
 
       // If initial JSON parsing failed and call budget remains, attempt ONE repair retry turn
       if (!parsedSynthesis && providerCallCount < this.maxProviderCalls) {
+        const remainingBeforeRepair = messageDeadline - Date.now();
+        if (remainingBeforeRepair <= 0) {
+          const timeoutErr = new Error("Message deadline exhausted before synthesis repair");
+          timeoutErr.name = "TimeoutError";
+          (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+          (timeoutErr as any).status = 408;
+          throw timeoutErr;
+        }
         messages.push({
           role: "user",
           content: "Your previous response was not valid JSON conforming to the schema. Return strictly JSON only, no markdown backticks.",
@@ -501,19 +547,50 @@ Important:
     } catch (err: any) {
       // Step 6 / Provider error handling (timeout, 5xx, 429, budget limit, global limiter) -> graceful offline fallback
       const offline = this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition);
+
       const isBudgetExceeded =
-        err?.message?.includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED") ||
-        err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+        err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
+        String(err?.message || "").includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED");
       const isGlobalRateLimited =
-        err?.name === "GlobalRateLimitExceededError" ||
-        err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED";
+        err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
+        err?.name === "GlobalRateLimitExceededError";
+      const isTimeout =
+        err?.code === "PROVIDER_TIMEOUT" ||
+        err?.name === "AbortError" ||
+        err?.name === "TimeoutError";
+
+      const executionStatus: ExecutionStatus = isBudgetExceeded
+        ? "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED"
+        : isGlobalRateLimited
+        ? "GLOBAL_RPM_LIMIT_EXCEEDED"
+        : isTimeout
+        ? "PROVIDER_TIMEOUT"
+        : "PROVIDER_ERROR";
+
+      // Sanitize errorDetail via sanitizeGeminiError, truncated to 200 chars
+      const sanitized = sanitizeGeminiError(err);
+      let errorDetail = sanitized.message ? sanitized.message.slice(0, 200) : undefined;
+      // Invariant: errorDetail must NEVER contain the user's message text
+      if (errorDetail && message && errorDetail.includes(message)) {
+        errorDetail = errorDetail.replaceAll(message, "[USER_TEXT_REDACTED]");
+      }
+
+      // Extract numeric HTTP status if present
+      let errorStatus: number | undefined;
+      if (typeof err?.status === "number") {
+        errorStatus = err.status;
+      } else if (typeof err?.code === "number") {
+        errorStatus = err.code;
+      } else if (typeof (sanitized as any).status === "number" && (sanitized as any).status !== 500) {
+        errorStatus = (sanitized as any).status;
+      }
+
       return {
         ...offline,
-        executionStatus: isBudgetExceeded
-          ? "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED"
-          : isGlobalRateLimited
-          ? "GLOBAL_RPM_LIMIT_EXCEEDED"
-          : "PROVIDER_ERROR",
+        trustLabel: null, // trustLabel stays null on fallback
+        executionStatus,
+        errorDetail,
+        errorStatus,
         toolEvidence: toolGroundTruths.length > 0
           ? toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value }))
           : undefined,

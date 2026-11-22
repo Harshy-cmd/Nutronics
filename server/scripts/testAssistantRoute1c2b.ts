@@ -255,6 +255,8 @@ async function runRouteTests() {
     tracked.equal(questionAliasRes.data.answer, questionAliasRes.data.reply, "Question alias response includes legacy answer field");
     tracked.equal(questionAliasRes.data.verificationStatus, "PENDING", "Question alias includes verificationStatus PENDING");
     tracked.equal(questionAliasRes.data.food, null, "Question alias includes food null");
+    tracked.equal(questionAliasRes.data.errorDetail, undefined, "errorDetail MUST be absent from HTTP response body");
+    tracked.equal(questionAliasRes.data.errorStatus, undefined, "errorStatus MUST be absent from HTTP response body");
 
     // Crash Safety: simulated database failure returns 500 without crashing process
     const origAddMessage = chatRepository.addMessage;
@@ -598,6 +600,8 @@ async function runRouteTests() {
     tracked.deepEqual(tofuRes.data.tags, ["Offline guidance"], "Ungrounded number falls back to Offline guidance");
     tracked.equal(tofuRes.data.trustLabel, null, "Offline fallback trustLabel is null");
     tracked.equal(tofuRes.data.requiresDoctorReview, false, "Ungrounded number does NOT require doctor review");
+    tracked.equal(tofuRes.data.errorDetail, undefined, "errorDetail MUST be absent from HTTP response body on fallback");
+    tracked.equal(tofuRes.data.errorStatus, undefined, "errorStatus MUST be absent from HTTP response body on fallback");
 
     // Confirm no queue row was added
     const postReviewsB = db.prepare("SELECT COUNT(*) n FROM review_queue WHERE user_id = ?").get(patientBId) as any;

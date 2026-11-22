@@ -291,43 +291,324 @@ async function runTests() {
   assert(!canaryFound, "Provider NEVER logs user request text to any console output stream");
 
   // --------------------------------------------------------------------------
-  // SECTION 4: Timeout Handling & Safe AI_REQUEST_TIMEOUT Parsing
+  // SECTION 4: Timeout Handling, Safe Parsing & Deadline Enforcement
   // --------------------------------------------------------------------------
-  console.log("\n--- SECTION 4: Timeout Handling & Safe Parsing ---");
+  console.log("\n--- SECTION 4: Timeout Handling, Safe Parsing & Deadline Enforcement ---");
   globalProviderRateLimiter.reset();
-  assert(parseTimeout("invalid") === 10000, "parseTimeout('invalid') safely falls back to 10000ms");
-  assert(parseTimeout("-500") === 10000, "parseTimeout('-500') safely falls back to 10000ms");
-  assert(parseTimeout("0") === 10000, "parseTimeout('0') safely falls back to 10000ms");
-  assert(parseTimeout("") === 10000, "parseTimeout('') safely falls back to 10000ms");
-  assert(parseTimeout(undefined) === 10000, "parseTimeout(undefined) safely falls back to 10000ms");
+  assert(parseTimeout("invalid") === 15000, "parseTimeout('invalid') safely falls back to 15000ms");
+  assert(parseTimeout("-500") === 15000, "parseTimeout('-500') safely falls back to 15000ms");
+  assert(parseTimeout("0") === 15000, "parseTimeout('0') safely falls back to 15000ms");
+  assert(parseTimeout("") === 15000, "parseTimeout('') safely falls back to 15000ms");
+  assert(parseTimeout(undefined) === 15000, "parseTimeout(undefined) safely falls back to 15000ms");
   assert(parseTimeout("5000") === 5000, "parseTimeout('5000') correctly returns 5000ms");
 
-  const timeoutMockClient = {
+  // 1. Never-resolving promise with timeoutMs 150, maxRetries 0: rejects in 140-500ms with code PROVIDER_TIMEOUT
+  let passedAbortSignal: AbortSignal | undefined;
+  let passedHttpOptions: any;
+  const neverResolvingClient = {
+    models: {
+      generateContent: async ({ config }: any) => {
+        passedAbortSignal = config?.abortSignal;
+        passedHttpOptions = config?.httpOptions;
+        // Never resolve
+        return new Promise<any>(() => {});
+      },
+    },
+  };
+
+  const neverProvider = new GeminiProvider({
+    apiKey: "test-key",
+    model: "gemini-2.5-flash",
+    timeoutMs: 150,
+    maxRetries: 0,
+    client: neverResolvingClient,
+  });
+
+  const startWallClock = Date.now();
+  let neverTimedOut = false;
+  try {
+    await neverProvider.generateResponse([{ role: "user", content: "Test wall clock timeout" }]);
+  } catch (err: any) {
+    neverTimedOut = true;
+    const elapsed = Date.now() - startWallClock;
+    assert(elapsed >= 140 && elapsed <= 500, `Never-resolving promise rejects in 140-500ms (elapsed: ${elapsed}ms)`);
+    assert(err.code === "PROVIDER_TIMEOUT", "Timeout error code is PROVIDER_TIMEOUT");
+    assert(err.name === "TimeoutError", "Timeout error name is TimeoutError");
+  }
+  assert(neverTimedOut, "Never-resolving promise rejected on wall-clock timeout");
+  assert(passedAbortSignal !== undefined, "abortSignal is passed to client in config");
+  assert(passedAbortSignal?.aborted === true, "abortSignal is aborted after timeout");
+  assert(passedHttpOptions?.retryOptions?.attempts === 1, "httpOptions.retryOptions.attempts is strictly set to 1");
+
+  // 2. Timer is cleared on success and on failure (no leaked timers)
+  let clearTimeoutCalls = 0;
+  const origClearTimeout = global.clearTimeout;
+  global.clearTimeout = ((t: any) => {
+    clearTimeoutCalls++;
+    return origClearTimeout(t);
+  }) as any;
+
+  try {
+    // Success call clears timer
+    const quickSuccessClient = {
+      models: {
+        generateContent: async () => ({
+          candidates: [{ content: { parts: [{ text: "Fast answer" }] } }],
+        }),
+      },
+    };
+    const quickSuccessProvider = new GeminiProvider({
+      apiKey: "test-key",
+      timeoutMs: 1000,
+      maxRetries: 0,
+      client: quickSuccessClient,
+    });
+    const preSuccessClears = clearTimeoutCalls;
+    await quickSuccessProvider.generateResponse([{ role: "user", content: "hi" }]);
+    assert(clearTimeoutCalls > preSuccessClears, "timer is cleared on success (no leaked timer)");
+
+    // Failure call clears timer
+    const quickFailClient = {
+      models: {
+        generateContent: async () => {
+          throw new Error("Immediate failure");
+        },
+      },
+    };
+    const quickFailProvider = new GeminiProvider({
+      apiKey: "test-key",
+      timeoutMs: 1000,
+      maxRetries: 0,
+      client: quickFailClient,
+    });
+    const preFailClears = clearTimeoutCalls;
+    try {
+      await quickFailProvider.generateResponse([{ role: "user", content: "hi" }]);
+    } catch {}
+    assert(clearTimeoutCalls > preFailClears, "timer is cleared on failure (no leaked timer)");
+  } finally {
+    global.clearTimeout = origClearTimeout;
+  }
+
+  // 3. Timeout is not retried; 503 is retried and counts toward the 4-attempt budget
+  let timeoutAttemptCount = 0;
+  const timeoutNoRetryClient = {
     models: {
       generateContent: async () => {
-        const err: any = new Error("Request timed out after 50ms");
+        timeoutAttemptCount++;
+        const err: any = new Error("Request timed out");
+        err.name = "TimeoutError";
+        err.code = "PROVIDER_TIMEOUT";
         err.status = 408;
         throw err;
       },
     },
   };
-
-  const timeoutProvider = new GeminiProvider({
+  const timeoutNoRetryProvider = new GeminiProvider({
     apiKey: "test-key",
-    model: "gemini-2.5-flash",
     timeoutMs: 50,
+    maxRetries: 2,
+    client: timeoutNoRetryClient,
+  });
+  try {
+    await timeoutNoRetryProvider.generateResponse([{ role: "user", content: "No retry on timeout" }]);
+  } catch (err: any) {
+    assert(err.code === "PROVIDER_TIMEOUT", "Error code preserved as PROVIDER_TIMEOUT");
+  }
+  assert(timeoutAttemptCount === 1, "PROVIDER_TIMEOUT is NOT retried (attempts === 1 despite maxRetries=2)");
+
+  // 503 is retried and counts toward budget:
+  let attempts503Budget = 0;
+  const budget503 = { totalAttempts: 0, maxAttempts: 4 };
+  const client503Budget = {
+    models: {
+      generateContent: async () => {
+        attempts503Budget++;
+        const err: any = new Error("503 Service Unavailable");
+        err.status = 503;
+        throw err;
+      },
+    },
+  };
+  const provider503Budget = new GeminiProvider({
+    apiKey: "test-key",
+    timeoutMs: 500,
+    maxRetries: 2,
+    retryBaseDelayMs: 2,
+    client: client503Budget,
+  });
+  try {
+    await provider503Budget.generateResponse([{ role: "user", content: "Retry 503" }], { attemptBudget: budget503 });
+  } catch (err: any) {
+    assert(err.status === 503, "Final error retains 503 status");
+  }
+  assert(attempts503Budget === 3, "503 is retried twice (3 calls made)");
+  assert(budget503.totalAttempts === 3, "503 retries count toward the 4-attempt budget (budget.totalAttempts === 3)");
+
+  // 4. Backoff sleep is capped by remaining budget
+  let actualSleptMs = 0;
+  const trackingSleep = async (ms: number) => {
+    actualSleptMs = ms;
+  };
+  const slow503Client = {
+    models: {
+      generateContent: async () => {
+        const err: any = new Error("503 Service Unavailable");
+        err.status = 503;
+        throw err;
+      },
+    },
+  };
+  const slow503Provider = new GeminiProvider({
+    apiKey: "test-key",
+    timeoutMs: 5000,
+    maxRetries: 1,
+    retryBaseDelayMs: 8000, // 8000ms delay normally
+    sleepFn: trackingSleep,
+    client: slow503Client,
+  });
+  const tightDeadline = Date.now() + 400; // only 400ms remaining in budget
+  try {
+    await slow503Provider.generateResponse([{ role: "user", content: "Cap sleep test" }], { deadline: tightDeadline });
+  } catch {}
+  assert(actualSleptMs <= 400 && actualSleptMs > 0, `Backoff sleep was capped by remaining budget (slept: ${actualSleptMs}ms <= 400ms)`);
+
+  // 5. No unhandled rejection is raised when SDK promise rejects after race is lost
+  let lateUnhandled = false;
+  const unhandledTracker = (reason: any) => {
+    lateUnhandled = true;
+  };
+  process.on("unhandledRejection", unhandledTracker);
+
+  let rejectSdkLate: (err: any) => void;
+  const raceLostClient = {
+    models: {
+      generateContent: async () => {
+        return new Promise<any>((_, reject) => {
+          rejectSdkLate = reject;
+        });
+      },
+    },
+  };
+  const raceLostProvider = new GeminiProvider({
+    apiKey: "test-key",
+    timeoutMs: 40,
     maxRetries: 0,
-    client: timeoutMockClient,
+    client: raceLostClient,
   });
 
-  let timeoutThrown = false;
   try {
-    await timeoutProvider.generateResponse([{ role: "user", content: "Test timeout" }]);
+    await raceLostProvider.generateResponse([{ role: "user", content: "Test late rejection" }]);
   } catch (err: any) {
-    timeoutThrown = true;
-    assert(err.message.includes("timed out"), "Timeout error message preserved and sanitized");
+    assert(err.code === "PROVIDER_TIMEOUT", "Race cleanly lost to timeout");
   }
-  assert(timeoutThrown, "Provider throws sanitized error on timeout");
+
+  // Now reject the SDK promise after the race has already finished
+  rejectSdkLate!(new Error("Late rejection from SDK network layer"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert(!lateUnhandled, "No unhandled rejection is raised when SDK promise rejects after race is lost");
+  process.removeListener("unhandledRejection", unhandledTracker);
+
+  // 6. Orchestrator returns executionStatus PROVIDER_TIMEOUT, trustLabel null, offline guidance text
+  // Invariant: Pass 1 timeout does not trigger a Pass 2 call (call count = 1)
+  process.env.AI_ENABLED = "true";
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+  process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
+
+  let timeoutPassCalls = 0;
+  const timeoutMockProvider = {
+    providerName: "gemini",
+    generateResponse: async () => {
+      timeoutPassCalls++;
+      const err: any = new Error("Request timed out after 15000ms");
+      err.name = "TimeoutError";
+      err.code = "PROVIDER_TIMEOUT";
+      err.status = 408;
+      throw err;
+    },
+  };
+  const timeoutOrch = new AssistantOrchestrator(timeoutMockProvider as any);
+  const timeoutOrchResp = await timeoutOrch.processMessage({
+    userId: "patient-1",
+    message: "What nutrients are in bananas?",
+  });
+  assert(timeoutPassCalls === 1, "Pass 1 timeout does not trigger a Pass 2 call (call count = 1)");
+  assert(timeoutOrchResp.executionStatus === "PROVIDER_TIMEOUT", "Orchestrator sets executionStatus PROVIDER_TIMEOUT on timeout");
+  assert(timeoutOrchResp.trustLabel === null, "trustLabel is null on PROVIDER_TIMEOUT fallback");
+  assert(timeoutOrchResp.offlineGuidance === true, "offlineGuidance is true on PROVIDER_TIMEOUT");
+  assert(timeoutOrchResp.tags.includes("Offline guidance"), "Tags include 'Offline guidance'");
+  assert(timeoutOrchResp.replyText.length > 0, "Returns non-empty offline guidance text");
+  assert(timeoutOrchResp.errorDetail !== undefined, "errorDetail is populated on timeout");
+
+  // 7. Message budget exhausted between Pass 1 and Pass 2: no second call is made, status PROVIDER_TIMEOUT
+  let passCount = 0;
+  let simulatedTime = 1000000;
+  const realDateNow = Date.now;
+  Date.now = () => simulatedTime;
+
+  const pass1Provider = {
+    providerName: "gemini",
+    generateResponse: async () => {
+      passCount++;
+      // Simulate Pass 1 duration exhausting the 30s message budget
+      simulatedTime += 35000;
+      return {
+        text: "",
+        toolCalls: [
+          {
+            id: "call_abc",
+            name: "get_food_nutrition",
+            args: { food_name: "banana" },
+          },
+        ],
+        finishReason: "TOOL_CALLS",
+      };
+    },
+  };
+
+  try {
+    const budgetExhaustedOrch = new AssistantOrchestrator(pass1Provider as any, {
+      maxToolIterations: 1,
+    });
+    const budgetExhaustedResp = await budgetExhaustedOrch.processMessage({
+      userId: "patient-1",
+      message: "Calories in apple?",
+    });
+    assert(passCount === 1, "Only Pass 1 is executed; no second call made when budget exhausted (passCount === 1)");
+    assert(budgetExhaustedResp.executionStatus === "PROVIDER_TIMEOUT", "executionStatus is PROVIDER_TIMEOUT when budget exhausted between Pass 1 and Pass 2");
+    assert(budgetExhaustedResp.trustLabel === null, "trustLabel remains null on budget exhaustion");
+  } finally {
+    Date.now = realDateNow;
+  }
+
+  // 8. errorDetail never contains API key (injecting AIza... and key=...) and never contains user's message text
+  const secretApiKey = "AIzaSyD-CONFIDENTIAL-KEY-9988776655";
+  const confidentialUserText = "SECRET_PATIENT_MEDICAL_QUERY_XYZ";
+  const injectedError: any = new Error(
+    `API call failed with key=${secretApiKey} and header x-goog-api-key: ${secretApiKey} on query: "${confidentialUserText}"`
+  );
+  injectedError.status = 502;
+
+  const leakyErrorProvider = {
+    providerName: "gemini",
+    generateResponse: async () => {
+      throw injectedError;
+    },
+  };
+
+  const leakyOrchestrator = new AssistantOrchestrator(leakyErrorProvider as any);
+  const sanitizedErrorResp = await leakyOrchestrator.processMessage({
+    userId: "patient-1",
+    message: confidentialUserText,
+  });
+
+  assert(sanitizedErrorResp.errorDetail !== undefined, "errorDetail is present on provider error");
+  assert(!sanitizedErrorResp.errorDetail?.includes(secretApiKey), "errorDetail NEVER contains raw AIza API key");
+  assert(!sanitizedErrorResp.errorDetail?.includes(`key=${secretApiKey}`), "errorDetail NEVER contains raw key= query parameter");
+  assert(sanitizedErrorResp.errorDetail?.includes("[REDACTED_API_KEY]"), "errorDetail contains sanitized [REDACTED_API_KEY]");
+  assert(!sanitizedErrorResp.errorDetail?.includes(confidentialUserText), "errorDetail NEVER contains the user's message text");
+  assert(sanitizedErrorResp.errorStatus === 502, "errorStatus accurately captures HTTP status 502");
 
   // --------------------------------------------------------------------------
   // SECTION 5: 429 Rate Limit Retry Backoff & Eventual Success
