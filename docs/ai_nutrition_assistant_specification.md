@@ -143,9 +143,24 @@ Six tools exported via `ASSISTANT_TOOL_DECLARATIONS` and executed through `creat
   - Kannada: `ಕ್ಯಾಲೊರಿ`, `ಗ್ರಾಂ`, `ಮಿಲಿಗ್ರಾಂ`, `ಪೊಟ್ಯಾಸಿಯಮ್`
 
 ### 3.4. Dual Consent & Privacy Gates (`gates.ts`)
-- **Consent Gate (`canCallExternalProvider`)**: Checks whether the patient has granted valid, unrevoked consent to the current consent terms version (`CURRENT_CONSENT_VERSION = "1.0"`).
-- **Context Gate (`canSendPatientContext`)**: Enforces patient consent and environment flags (`AI_ALLOW_PATIENT_CONTEXT`) before passing condition history or clinical limits into the prompt.
-- **PII Redaction Engine (`privacy.ts`)**: Strips full names, phone numbers, emails, Aadhaar formats, and addresses from prompts and conversation history.
+- **Gate 1: External Provider Consent Gate (`canCallExternalProvider(userId)`)**:
+  - Enforces three mandatory preconditions before any user query or prompt reaches an external LLM:
+    1. System-wide AI enablement (`AI_ENABLED === "true"`).
+    2. Active, unrevoked patient consent matching the current terms version (`userRepository.hasValidConsent(userId)` where `version === CURRENT_CONSENT_VERSION`, `consented === 1`, and `revoked_at IS NULL`).
+    3. Production terms verification (`AI_PROVIDER_TERMS_VERIFIED === "true"`) OR development synthetic override (`NODE_ENV === "development"` and `AI_DEV_SYNTHETIC_DATA === "true"`, strictly whitelisted to synthetic demo accounts `patient-1`, `patient-2`, `patient-3`). Real user accounts (such as `user-4dd1346f...`) are strictly blocked under the dev override.
+  - **Consent-Decline & Outdated-Consent Behavior (Offline Guidance Only)**:
+    - When a user has not granted consent, has revoked consent, or holds an outdated consent version, `canCallExternalProvider` immediately returns `false`.
+    - Zero external provider calls are dispatched (mock/provider call count strictly 0).
+    - `canSendPatientContext` returns `false` (`allowContext` stays `false`).
+    - The orchestrator routes execution deterministically to `handleOfflineGuidance` with `replyKind: "OFFLINE"`, `trustLabel: null`, `offlineGuidance: true`, and the neutral tag `"Offline guidance"`.
+    - Guidance is generated exclusively via local deterministic clinical guidance (`answerFor` in `aiEngine.ts`), ensuring patients who decline AI terms still receive standard, verified dietary guidance safely without data leaving the system.
+- **Gate 2: Patient Context Privacy Gate (`canSendPatientContext(userId)`)**:
+  - Requires `canCallExternalProvider(userId)` to be `true`.
+  - Requires `AI_ALLOW_PATIENT_CONTEXT === "true"`.
+  - Requires active patient consent (`userRepository.hasValidConsent(userId)`).
+  - When allowed, conditions and allergies are included in prompt synthesis; when disallowed, patient context is completely stripped from prompts.
+- **PII Redaction Engine (`redaction.ts`)**:
+  - Pre-dispatch sanitization that redacts patient names, phone numbers, email addresses, Aadhaar numbers, and addresses from prompt text and recent conversation turns before external transmission.
 
 ### 3.5. LLM Adapter (`GeminiProvider.ts`)
 - **SDK:** Google Gemini Official TypeScript SDK (`@google/genai` v3.0.0).
