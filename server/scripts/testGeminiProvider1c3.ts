@@ -45,7 +45,7 @@ function cleanup() {
     const shm = `${scratchDbPath}-shm`;
     if (fs.existsSync(wal)) fs.unlinkSync(wal);
     if (fs.existsSync(shm)) fs.unlinkSync(shm);
-  } catch {}
+  } catch { }
 }
 process.on("exit", cleanup);
 process.on("SIGINT", () => {
@@ -231,7 +231,7 @@ async function runTests() {
   );
   assert(
     Array.isArray(capturedGenerateParams.config.tools) &&
-      capturedGenerateParams.config.tools[0].functionDeclarations.length === 6,
+    capturedGenerateParams.config.tools[0].functionDeclarations.length === 6,
     "Tools passed in config.tools functionDeclarations"
   );
 
@@ -312,7 +312,7 @@ async function runTests() {
         passedAbortSignal = config?.abortSignal;
         passedHttpOptions = config?.httpOptions;
         // Never resolve
-        return new Promise<any>(() => {});
+        return new Promise<any>(() => { });
       },
     },
   };
@@ -385,7 +385,7 @@ async function runTests() {
     const preFailClears = clearTimeoutCalls;
     try {
       await quickFailProvider.generateResponse([{ role: "user", content: "hi" }]);
-    } catch {}
+    } catch { }
     assert(clearTimeoutCalls > preFailClears, "timer is cleared on failure (no leaked timer)");
   } finally {
     global.clearTimeout = origClearTimeout;
@@ -471,7 +471,7 @@ async function runTests() {
   const tightDeadline = Date.now() + 10400; // 10.4s total budget -> remaining before sleep is ~10.4s; sleep of 8000ms is capped by remaining - 10s floor
   try {
     await slow503Provider.generateResponse([{ role: "user", content: "Cap sleep test" }], { deadline: tightDeadline });
-  } catch {}
+  } catch { }
   assert(actualSleptMs <= 400 && actualSleptMs > 0, `Backoff sleep was capped by remaining budget (slept: ${actualSleptMs}ms <= 400ms)`);
 
   // 5. No unhandled rejection is raised when SDK promise rejects after race is lost
@@ -925,7 +925,7 @@ async function runTests() {
   assert(toolResponsePart !== undefined, "Turn 2 passed executed tool result functionResponse back to model");
   assert(
     toolResponsePart.functionResponse.response.food_id === "food-018" &&
-      toolResponsePart.functionResponse.response.nutrients?.calories === 105.2,
+    toolResponsePart.functionResponse.response.nutrients?.calories === 105.2,
     "Tool execution against real scratch DB returned food-018 (Banana, ripe, 105.2 kcal)"
   );
 
@@ -1367,7 +1367,7 @@ async function runTests() {
     try {
       const p = new GeminiProvider();
       initSucceeded = p.providerName === "GeminiProvider";
-    } catch {}
+    } catch { }
     assert(initSucceeded, "Provider instantiates successfully when both keys are present");
   } finally {
     process.env.AI_ENABLED = prevAiEnabled;
@@ -2470,6 +2470,16 @@ async function runTests() {
   assert(capturedTraces[1].attempt === 1, "Second trace attempt index is 1");
   assert(capturedTraces[1].httpStatus === 200, "Second trace captures HTTP 200");
   assert(capturedTraces[1].elapsedMs >= 0, "Second trace captures elapsedMs");
+
+  // 7. Offline fallback never references legacy foods (referencedFoodIds strictly empty)
+  const offlineOrchTest = new AssistantOrchestrator(null as any);
+  const offlineBananaResp = await offlineOrchTest.processMessage({
+    userId: "patient-1",
+    message: "How much potassium is in a banana?",
+  });
+  assert(offlineBananaResp.offlineGuidance === true, "Offline guidance is true");
+  assert(Array.isArray(offlineBananaResp.referencedFoodIds) && offlineBananaResp.referencedFoodIds.length === 0, "Offline fallback returns strictly empty referencedFoodIds (zero legacy foods referenced)");
+  assert(Array.isArray(respUpstreamBudget.referencedFoodIds) && respUpstreamBudget.referencedFoodIds.length === 0, "Provider failure fallback has strictly empty referencedFoodIds");
 
   console.log(`\n=======================================================`);
   console.log(`✓ ALL 1c-iii GEMINI PROVIDER TESTS PASSED (${assertCount} ASSERTIONS)`);

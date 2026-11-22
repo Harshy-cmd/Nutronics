@@ -326,6 +326,7 @@ try {
   trackedAssert.equal(offlineResp.offlineGuidance, true, "Offline guidance flag must be true");
   trackedAssert(offlineResp.tags.includes("Offline guidance"), "Must include tag 'Offline guidance'");
   trackedAssert.equal(offlineResp.trustLabel, null, "Standard offline reply has trustLabel: null");
+  trackedAssert.equal(offlineResp.referencedFoodIds.length, 0, "Standard offline reply has strictly empty referencedFoodIds");
 
   // CKD patient without prescribed limits: gets BOTH "Needs review" AND "Offline guidance" tag!
   // Meera (patient-2) has CKD in seed. Delete limits from scratch DB to test missing limits
@@ -342,6 +343,7 @@ try {
   trackedAssert.equal(ckdOfflineResp.trustLabel, null, "CKD missing limits gets trustLabel null (offline invariant)");
   trackedAssert(ckdOfflineResp.tags.includes("Offline guidance"), "Must have tag 'Offline guidance'");
   trackedAssert.equal(ckdOfflineResp.requiresDoctorReview, true, "CKD missing limits requires doctor review");
+  trackedAssert.equal(ckdOfflineResp.referencedFoodIds.length, 0, "CKD offline reply has strictly empty referencedFoodIds");
 
   // Restore AI_ENABLED
   process.env.AI_ENABLED = "true";

@@ -1,6 +1,5 @@
 // Deterministic Clinical Offline Nutrition Guidance Engine
 import { db } from "../db/schema.js";
-import { foods } from "./dataService.js";
 
 export const DISCLAIMER =
   "General guidance, not a substitute for professional medical advice.";
@@ -13,6 +12,31 @@ export function matchesFoodToken(text: string, foodName: string): boolean {
   const escaped = foodName.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const regex = new RegExp(`(?:^|[^a-zA-Z0-9])${escaped}(?:$|[^a-zA-Z0-9])`, "i");
   return regex.test(text);
+}
+
+/**
+ * Resolves a food mention against verified foods in the database (IFCT2017, IFCT_RECIPE_ESTIMATE, USDA_FDC).
+ * Strictly avoids reading from legacy foods.json.
+ */
+function findVerifiedFoodMention(text: string): { name: string } | null {
+  const low = text.toLowerCase();
+  try {
+    const rows = db
+      .prepare(
+        "SELECT name FROM foods WHERE source IN ('IFCT2017', 'IFCT_RECIPE_ESTIMATE', 'USDA_FDC')"
+      )
+      .all() as { name: string }[];
+
+    for (const r of rows) {
+      const mainName = r.name.split(",")[0].trim();
+      if (matchesFoodToken(low, mainName) || matchesFoodToken(low, r.name)) {
+        return { name: mainName };
+      }
+    }
+  } catch {
+    // If DB is not yet available, return null safely
+  }
+  return null;
 }
 
 import {
@@ -44,12 +68,7 @@ export function answerFor(userId: string, question: string, allowContext: boolea
   }
 
   const low = question.toLowerCase();
-  const food = foods.find((f) => matchesFoodToken(low, f.name));
-
-  // Rule 1: Removed `|| c === "CKD"` completely
-  const safe = food
-    ? conditions.length > 0 && conditions.every((c) => food.safeForConditions?.includes(c))
-    : false;
+  const verifiedFood = findVerifiedFoodMention(question);
 
   const isClinical = isClinicalTopicQuestion(question) || (allowContext && conditions.some((c) => ["CKD", "DIALYSIS", "PREGNANCY", "DIABETES"].includes(c)));
 
@@ -60,12 +79,12 @@ export function answerFor(userId: string, question: string, allowContext: boolea
   if (isClinical) {
     // (a) Clinical topic questions get a non-reassuring message
     answer = `Nutronics dietary guidance is currently operating offline. For clinical condition management and specific nutrient inquiries (including kidney disease, dialysis, potassium, phosphorus, diabetes, or pregnancy), dietary decisions require personalized clinical review. Please check directly with your doctor or clinical dietitian before making changes to your diet.`;
-  } else if (food) {
+  } else if (verifiedFood) {
     // (b) General food questions get a neutral service unavailable message
     if (allowContext) {
-      answer = `Nutronics dietary guidance is currently operating offline and cannot verify nutritional information for ${food.name} right now. Please try again later or refer to your personal care plan.`;
+      answer = `Nutronics dietary guidance is currently operating offline and cannot verify nutritional information for ${verifiedFood.name} right now. Please try again later or refer to your personal care plan.`;
     } else {
-      answer = `Nutronics dietary guidance is currently operating offline and cannot verify nutritional information for ${food.name} right now. Please try again later.`;
+      answer = `Nutronics dietary guidance is currently operating offline and cannot verify nutritional information for ${verifiedFood.name} right now. Please try again later.`;
     }
   } else if (/when.*take|medicine|metformin/.test(low)) {
     answer =
@@ -90,7 +109,7 @@ export function answerFor(userId: string, question: string, allowContext: boolea
   return {
     answer,
     verificationStatus: status,
-    food: food || null,
+    food: null,
     alternatives: [],
     conditions: allowContext ? conditions : [],
     disclaimer: DISCLAIMER,

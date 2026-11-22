@@ -625,6 +625,7 @@ Important:
         executionStatus,
         errorDetail,
         errorStatus,
+        referencedFoodIds: [], // Invariant: offline fallback never references legacy foods
         toolEvidence: toolGroundTruths.length > 0
           ? toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value }))
           : undefined,
@@ -685,7 +686,7 @@ Important:
     // Call deterministic guidance from aiEngine.ts (the ONLY source of offline guidance bodies)
     const offlineResult = answerFor(userId, message, allowContext);
     const replyText = offlineResult.answer;
-    const referencedFoodIds: string[] = offlineResult.food ? [offlineResult.food.id] : [];
+    const referencedFoodIds: string[] = []; // Invariant: offline guidance never references legacy foods
 
     return {
       replyText,
