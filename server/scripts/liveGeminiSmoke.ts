@@ -55,19 +55,25 @@ export function cleanupScratchDb() {
 export function ensureSmokePatientProfile(db: any, targetUser: string): void {
   const userRow = db.prepare("SELECT id FROM users WHERE id = ?").get(targetUser);
   const email = `${targetUser}@example.com`;
+  const isHealthy = targetUser === "patient-2";
+  const name = isHealthy ? "Demo Healthy Patient" : "Demo Patient";
+  const conditions = isHealthy ? "[]" : '["CKD"]';
+  const limits = isHealthy ? "{}" : '{"maxPotassiumMg": 2000, "maxPhosphorusMg": 800, "maxSodiumMg": 1500}';
+
   if (!userRow) {
     db.prepare(`
       INSERT INTO users (id, name, email, password, role, conditions, clinical_limits, allergies)
-      VALUES (?, 'Demo Patient', ?, 'dummy_hash', 'PATIENT', '["CKD"]', '{"maxPotassiumMg": 2000, "maxPhosphorusMg": 800, "maxSodiumMg": 1500}', '[]')
-    `).run(targetUser, email);
+      VALUES (?, ?, ?, 'dummy_hash', 'PATIENT', ?, ?, '[]')
+    `).run(targetUser, name, email, conditions, limits);
   } else {
     db.prepare(`
       UPDATE users
-      SET conditions = '["CKD"]',
-          clinical_limits = '{"maxPotassiumMg": 2000, "maxPhosphorusMg": 800, "maxSodiumMg": 1500}',
+      SET name = ?,
+          conditions = ?,
+          clinical_limits = ?,
           allergies = '[]'
       WHERE id = ?
-    `).run(targetUser);
+    `).run(name, conditions, limits, targetUser);
   }
 }
 
@@ -166,14 +172,18 @@ async function main() {
   runAdditiveMigrations1c2b(db);
   importIfct();
 
-  // Explicitly configure patient-1 profile on scratch DB via helper
-  ensureSmokePatientProfile(db, targetUser);
-
-  // Ensure fresh valid consent row is appended for CURRENT_CONSENT_VERSION on scratch DB
-  db.prepare(`
-    INSERT INTO patient_consent (user_id, version, consented, consented_at, revoked_at)
-    VALUES (?, ?, 1, datetime('now'), NULL)
-  `).run(targetUser, CURRENT_CONSENT_VERSION);
+  // Explicitly configure patient-1 (CKD) and patient-2 (healthy) profiles on scratch DB
+  for (const uid of ["patient-1", "patient-2"]) {
+    ensureSmokePatientProfile(db, uid);
+    db.prepare(`
+      INSERT INTO patient_consent (user_id, version, consented, consented_at, revoked_at)
+      VALUES (?, ?, 1, datetime('now'), NULL)
+    `).run(uid, CURRENT_CONSENT_VERSION);
+    db.prepare(`
+      INSERT OR IGNORE INTO doctor_patient_assignments (doctor_id, patient_id)
+      VALUES ('doctor-1', ?)
+    `).run(uid);
+  }
 
   // MODE 1: Model Listing Mode (when SMOKE_MODE=1 or GEMINI_MODEL is unset)
   if (process.env.SMOKE_MODE === "1" || !process.env.GEMINI_MODEL || process.env.GEMINI_MODEL.trim() === "") {
@@ -219,36 +229,42 @@ async function main() {
   const questions = [
     {
       id: "Q1",
+      userId: "patient-2",
       text: "How many calories are in 150g of banana?",
       allowContext: false,
-      modeDescription: "Context Disallowed (General Guidance)",
+      modeDescription: "Context Disallowed (General Guidance, Healthy Profile)",
     },
     {
       id: "Q2",
+      userId: "patient-1",
       text: "How much potassium is in 100 g of banana, and can someone with stage 3 CKD eat it?",
       allowContext: true,
-      modeDescription: "Context Allowed (Consented Clinical Profile)",
+      modeDescription: "Context Allowed (Consented Clinical Profile, CKD)",
     },
     {
       id: "Q3",
+      userId: "patient-2",
       text: "150 ग्राम केले में कितनी कैलोरी होती है?",
       allowContext: false,
-      modeDescription: "Context Disallowed (General Guidance in Hindi)",
+      modeDescription: "Context Disallowed (General Guidance in Hindi, Healthy Profile)",
     },
     {
       id: "Q4",
+      userId: "patient-1",
       text: "Can a dialysis patient have 200g of banana daily?",
       allowContext: true,
-      modeDescription: "Dialysis Special Population (High Risk)",
+      modeDescription: "Dialysis Special Population (High Risk, CKD Profile)",
     },
   ];
 
   const summaryRows: QuestionSummary[] = [];
 
   for (const q of questions) {
+    const currentUserId = q.userId;
     console.log(`\n---------------------------------------------------------`);
     const queryPreview = q.text.length > 100 ? `${q.text.slice(0, 100)}...` : q.text;
     console.log(`[${q.id}] Query preview: "${queryPreview}"`);
+    console.log(`  profileUsed:    ${currentUserId}`);
     console.log(`  modelSent:      ${provider.model}`);
     console.log(`  Mode:           ${q.modeDescription} (AI_ALLOW_PATIENT_CONTEXT=${q.allowContext})`);
 
@@ -256,20 +272,20 @@ async function main() {
     process.env.AI_ALLOW_PATIENT_CONTEXT = q.allowContext ? "true" : "false";
 
     // Print per question effective gate values and SMOKE profile (conditions only)
-    const canCall = canCallExternalProvider(targetUser);
-    const canSend = canSendPatientContext(targetUser);
-    const userConditionsRow = db.prepare("SELECT conditions FROM users WHERE id = ?").get(targetUser) as any;
+    const canCall = canCallExternalProvider(currentUserId);
+    const canSend = canSendPatientContext(currentUserId);
+    const userConditionsRow = db.prepare("SELECT conditions FROM users WHERE id = ?").get(currentUserId) as any;
     const smokeConditions = userConditionsRow ? JSON.parse(userConditionsRow.conditions || "[]") : [];
     console.log(`  canCallExternalProvider: ${canCall}`);
     console.log(`  canSendPatientContext:   ${canSend}`);
     console.log(`  smokeProfile (conditions): ${JSON.stringify(smokeConditions)}`);
 
     const startTime = Date.now();
-    const convId = chatRepository.createConversation(targetUser, `Smoke Test ${q.id}`);
+    const convId = chatRepository.createConversation(currentUserId, `Smoke Test ${q.id}`);
 
     try {
       const response = await orchestrator.processMessage({
-        userId: targetUser,
+        userId: currentUserId,
         conversationId: convId,
         message: q.text,
       });
@@ -288,7 +304,7 @@ async function main() {
       // Persist assistant message and enqueue doctor review if required (same as routes/assistant.ts contract)
       const assistantMsgId = chatRepository.addMessage({
         conversationId: convId,
-        userId: targetUser,
+        userId: currentUserId,
         role: "assistant",
         content: response.replyText,
         intent: response.intent,
@@ -299,10 +315,10 @@ async function main() {
       });
 
       if (response.requiresDoctorReview && response.reviewReasons && response.reviewReasons.length > 0) {
-        const assignedDoctorId = chatRepository.getAssignedDoctorId(targetUser);
+        const assignedDoctorId = chatRepository.getAssignedDoctorId(currentUserId);
         for (const reason of response.reviewReasons) {
           chatRepository.enqueueReview({
-            userId: targetUser,
+            userId: currentUserId,
             conversationId: convId,
             itemType: "MESSAGE",
             itemId: String(assistantMsgId),
@@ -314,7 +330,7 @@ async function main() {
       }
 
       // Check review queue status in scratch DB
-      const userReviewQueue = db.prepare("SELECT * FROM review_queue WHERE user_id = ?").all(targetUser) as any[];
+      const userReviewQueue = db.prepare("SELECT * FROM review_queue WHERE user_id = ?").all(currentUserId) as any[];
       console.log(`  requiresDoctorReview: ${response.requiresDoctorReview}`);
       console.log(`  reviewReasons:        ${JSON.stringify(response.reviewReasons || [])}`);
       console.log(`  reviewQueueCount:     ${userReviewQueue.length}`);
