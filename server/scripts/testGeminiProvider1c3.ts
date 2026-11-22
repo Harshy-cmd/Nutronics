@@ -1007,6 +1007,7 @@ async function runTests() {
   assert(pass2Text.includes("food-018"), "Evidence text contains exact food id food-018");
   assert(pass2Text.includes("105.2"), "Evidence text contains exact calories 105.2");
   assert(pass2Text.includes("100"), "Evidence text contains exact portion grams 100");
+  assert(pass2Text.includes("Portion basis: 100 g"), "Evidence line states explicit gram basis (Portion basis: 100 g)");
   assert(pass2Text.includes("Do NOT compute totals, cumulative weekly or daily sums"), "Pass 2 forbids totals and sums");
   assert(pass2Text.includes("Do NOT state general dietary limits"), "Pass 2 forbids unverified general limits");
   assert(pass2Text.includes("direct, objective clinical tone"), "Pass 2 specifies direct, objective clinical tone");

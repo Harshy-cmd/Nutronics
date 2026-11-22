@@ -166,13 +166,13 @@ export class AssistantOrchestrator {
           const nutStrs = Object.entries(result.nutrients)
             .filter(([_, v]) => typeof v === "number")
             .map(([k, v]) => `${k}: ${v}`);
-          lines.push(`  Scaled Nutrients (${grams}g): ${nutStrs.join(", ")}`);
+          lines.push(`  Scaled Nutrients (Portion basis: ${grams} g): ${nutStrs.join(", ")}`);
         }
         if (result.per_100g) {
           const per100Strs = Object.entries(result.per_100g)
             .filter(([_, v]) => typeof v === "number")
             .map(([k, v]) => `${k}: ${v}`);
-          lines.push(`  Per-100g Nutrients: ${per100Strs.join(", ")}`);
+          lines.push(`  Per-100g Nutrients (Portion basis: 100 g): ${per100Strs.join(", ")}`);
         }
         sections.push(lines.join("\n"));
       } else if (
@@ -184,6 +184,7 @@ export class AssistantOrchestrator {
           `Tool: search_foods (query: "${args?.query || result.query}")`,
         ];
         for (const item of result.items) {
+          const itemGrams = item.nutrientBasis === "per_serving" ? (item.servingGrams || 100) : 100;
           const nutStrs: string[] = [];
           if (typeof item.calories === "number") nutStrs.push(`calories: ${item.calories} kcal`);
           if (typeof item.potassiumMg === "number") nutStrs.push(`potassium: ${item.potassiumMg} mg`);
@@ -193,7 +194,7 @@ export class AssistantOrchestrator {
           if (typeof item.carbsG === "number") nutStrs.push(`carbs: ${item.carbsG} g`);
           const nutDisplay = nutStrs.length > 0 ? ` [${nutStrs.join(", ")}]` : "";
           lines.push(
-            `  Food ID: ${item.id}, Name: ${item.name}, Serving: ${item.servingSize || "100g"}, Source: ${item.source}${nutDisplay}`
+            `  Food ID: ${item.id}, Name: ${item.name}, Serving: ${item.servingSize || "100g"}, Portion basis: ${itemGrams} g, Source: ${item.source}${nutDisplay}`
           );
         }
         sections.push(lines.join("\n"));
@@ -201,12 +202,13 @@ export class AssistantOrchestrator {
         const lines: string[] = [`Tool: compare_foods`];
         for (const f of [result.food_1, result.food_2]) {
           if (!f) continue;
-          lines.push(`  Food ID: ${f.food_id}, Name: ${f.name}, Source: ${f.source}`);
+          const fGrams = f.grams ?? f.portionRequested?.effectiveGrams ?? 100;
+          lines.push(`  Food ID: ${f.food_id}, Name: ${f.name}, Portion basis: ${fGrams} g, Source: ${f.source}`);
           if (f.nutrients) {
             const nutStrs = Object.entries(f.nutrients)
               .filter(([_, v]) => typeof v === "number")
               .map(([k, v]) => `${k}: ${v}`);
-            lines.push(`    Nutrients: ${nutStrs.join(", ")}`);
+            lines.push(`    Nutrients (Portion basis: ${fGrams} g): ${nutStrs.join(", ")}`);
           }
         }
         sections.push(lines.join("\n"));
@@ -218,7 +220,7 @@ export class AssistantOrchestrator {
         const lines: string[] = [`Tool: find_food_alternatives`];
         for (const alt of result.alternatives) {
           lines.push(
-            `  Alternative Food ID: ${alt.food_id || alt.id}, Name: ${alt.name}, Source: ${alt.source}, Calories: ${alt.calories} kcal`
+            `  Alternative Food ID: ${alt.food_id || alt.id}, Name: ${alt.name}, Portion basis: 100 g, Source: ${alt.source}, Calories: ${alt.calories} kcal`
           );
         }
         sections.push(lines.join("\n"));
