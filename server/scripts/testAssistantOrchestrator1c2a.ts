@@ -76,7 +76,8 @@ try {
   const { filterAssistantOutput } = await import("../src/services/assistant/safetyOutputFilter.js");
   const { AssistantOrchestrator } = await import("../src/services/assistant/orchestrator.js");
   const { FakeProvider } = await import("../src/services/llm/fakeProvider.js");
-  const { userRepository } = await import("../src/db/repositories/userRepository.js");
+  const { userRepository, CURRENT_CONSENT_VERSION } = await import("../src/db/repositories/userRepository.js");
+  const { db } = await import("../src/db/schema.js");
   const { foodRepository } = await import("../src/db/repositories/foodRepository.js");
   const { validateAssistantResponse } = await import("../src/services/nutrition/numberValidator.js");
 
@@ -175,7 +176,40 @@ try {
     "Arbitrary user ID must be blocked under dev override"
   );
 
-  // 3. canSendPatientContext rules
+  // 3. canCallExternalProvider consent rules (requires active, unrevoked, CURRENT_CONSENT_VERSION)
+  // (a) User with NO consent record in DB -> false
+  const noConsentUserId = "user-no-consent-demo";
+  trackedAssert.equal(
+    canCallExternalProvider(noConsentUserId),
+    false,
+    "canCallExternalProvider must be false when user has no consent record"
+  );
+
+  // (b) User with revoked consent -> false
+  userRepository.setConsent("patient-1", false);
+  trackedAssert.equal(
+    canCallExternalProvider("patient-1"),
+    false,
+    "canCallExternalProvider must be false when consent is revoked"
+  );
+
+  // (c) User with outdated consent version ("0.9") -> false
+  userRepository.setConsent("patient-1", true, "0.9");
+  trackedAssert.equal(
+    canCallExternalProvider("patient-1"),
+    false,
+    "canCallExternalProvider must be false when consent version is outdated"
+  );
+
+  // (d) Re-grant current consent -> restores true
+  userRepository.setConsent("patient-1", true, CURRENT_CONSENT_VERSION);
+  trackedAssert.equal(
+    canCallExternalProvider("patient-1"),
+    true,
+    "canCallExternalProvider restores to true when current consent is granted"
+  );
+
+  // 4. canSendPatientContext rules
   // When AI_ALLOW_PATIENT_CONTEXT is false -> false
   process.env.AI_ALLOW_PATIENT_CONTEXT = "false";
   trackedAssert.equal(canSendPatientContext("patient-1"), false, "canSendPatientContext must be false if AI_ALLOW_PATIENT_CONTEXT is false");
@@ -630,6 +664,65 @@ try {
   });
   trackedAssert.equal(realUserProvider.getLastRequest(), undefined, "Real user ID must NEVER dispatch to external provider under dev override");
   trackedAssert.equal(realUserResp.offlineGuidance, true, "Real user gets offline guidance");
+
+  // (b2) Consent gate lifecycle in orchestrator dispatch:
+  // 1. No consent: provider mock call count 0, offline, trustLabel null, allowContext stays false
+  const consentTestUserId = "patient-consent-test-orch";
+  db.prepare(`
+    INSERT OR REPLACE INTO users (id, email, password, name, role, conditions)
+    VALUES (?, 'orchconsent@test.com', 'hash', 'Consent Test Patient', 'PATIENT', '[]')
+  `).run(consentTestUserId);
+
+  const consentOrchProvider = new FakeProvider({
+    chatResponse: "100g of banana has 105.2 calories and 306 mg potassium.",
+  });
+  const consentOrchestrator = new AssistantOrchestrator(consentOrchProvider);
+
+  // User has no consent row in patient_consent
+  const unconsentedResp = await consentOrchestrator.processMessage({
+    userId: consentTestUserId,
+    message: "Tell me about banana",
+  });
+  trackedAssert.equal(consentOrchProvider.getLastRequest(), undefined, "Orchestrator: no consent -> provider mock call count 0");
+  trackedAssert.equal(unconsentedResp.offlineGuidance, true, "Orchestrator: no consent -> offline guidance is true");
+  trackedAssert.equal(unconsentedResp.trustLabel, null, "Orchestrator: no consent -> trustLabel is null");
+  trackedAssert(unconsentedResp.tags.includes("Offline guidance"), "Orchestrator: no consent -> tags include 'Offline guidance'");
+  trackedAssert.equal(unconsentedResp.replyKind, "OFFLINE", "Orchestrator: no consent -> replyKind is OFFLINE");
+
+  // 2. Granted consent: provider called
+  userRepository.setConsent(consentTestUserId, true, CURRENT_CONSENT_VERSION);
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+  const unconsentedGrantedResp = await consentOrchestrator.processMessage({
+    userId: consentTestUserId,
+    message: "Tell me about banana",
+  });
+  trackedAssert.notEqual(consentOrchProvider.getLastRequest(), undefined, "Orchestrator: granted consent -> provider called");
+  trackedAssert.equal(unconsentedGrantedResp.offlineGuidance, false, "Orchestrator: granted consent -> offlineGuidance is false");
+  trackedAssert.equal(unconsentedGrantedResp.trustLabel, "AI-generated", "Orchestrator: granted consent -> trustLabel is AI-generated");
+
+  // 3. Revoked after grant: offline, provider call count unchanged
+  const callCountBeforeRevoke = consentOrchProvider.getRecordedRequests().length;
+  userRepository.setConsent(consentTestUserId, false, CURRENT_CONSENT_VERSION);
+  const unconsentedRevokedResp = await consentOrchestrator.processMessage({
+    userId: consentTestUserId,
+    message: "Tell me about banana",
+  });
+  trackedAssert.equal(consentOrchProvider.getRecordedRequests().length, callCountBeforeRevoke, "Orchestrator: revoked consent -> provider call count unchanged");
+  trackedAssert.equal(unconsentedRevokedResp.offlineGuidance, true, "Orchestrator: revoked consent -> offline guidance is true");
+  trackedAssert.equal(unconsentedRevokedResp.trustLabel, null, "Orchestrator: revoked consent -> trustLabel is null");
+
+  // 4. Old consent version: offline, provider call count unchanged
+  userRepository.setConsent(consentTestUserId, true, "0.9");
+  const unconsentedOldVerResp = await consentOrchestrator.processMessage({
+    userId: consentTestUserId,
+    message: "Tell me about banana",
+  });
+  trackedAssert.equal(consentOrchProvider.getRecordedRequests().length, callCountBeforeRevoke, "Orchestrator: old consent version -> provider call count unchanged");
+  trackedAssert.equal(unconsentedOldVerResp.offlineGuidance, true, "Orchestrator: old consent version -> offline guidance is true");
+  trackedAssert.equal(unconsentedOldVerResp.trustLabel, null, "Orchestrator: old consent version -> trustLabel is null");
+
+  // Restore env
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "false";
 
   // (c) Unknown tool name: rejected, not executed
   const unknownToolTools = (await import("../src/services/nutrition/nutritionTools.js")).createNutritionTools({

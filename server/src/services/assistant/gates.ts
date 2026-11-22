@@ -10,14 +10,20 @@ export const SYNTHETIC_DEV_USERS = new Set(["patient-1", "patient-2", "patient-3
  * 
  * Rules:
  * 1. Must have AI_ENABLED === "true".
- * 2. Allowed if AI_PROVIDER_TERMS_VERIFIED === "true".
- * 3. OR in NODE_ENV === "development" with AI_DEV_SYNTHETIC_DATA === "true",
+ * 2. Requires active, valid consent record in patient_consent table via userRepository.hasValidConsent(userId)
+ *    (valid, unrevoked, current CURRENT_CONSENT_VERSION).
+ * 3. Allowed if AI_PROVIDER_TERMS_VERIFIED === "true".
+ * 4. OR in NODE_ENV === "development" with AI_DEV_SYNTHETIC_DATA === "true",
  *    strictly whitelisted to synthetic demo accounts (patient-1, patient-2, patient-3).
- * 4. REAL registered user accounts (e.g. Harsh user-4dd1346f...) or any non-demo user
+ * 5. REAL registered user accounts (e.g. Harsh user-4dd1346f...) or any non-demo user
  *    must NEVER be allowed to dispatch to external LLMs under the dev override!
  */
 export function canCallExternalProvider(userId: string): boolean {
   if (process.env.AI_ENABLED !== "true") {
+    return false;
+  }
+
+  if (!userRepository.hasValidConsent(userId)) {
     return false;
   }
 

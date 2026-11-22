@@ -88,6 +88,27 @@ try {
   assert.equal(initRes.data.requiredVersion, CURRENT_CONSENT_VERSION);
   console.log("✓ Initial consent is NOT_GRANTED, requiredVersion is", CURRENT_CONSENT_VERSION);
 
+  // 1b. Ask assistant WITHOUT consent: MUST return offline guidance with 0 provider calls
+  console.log("\n[STEP 1b] Ask assistant without consent: must be offline with 0 provider calls...");
+  const noConsentAskRes = await api("/api/patient/assistant/ask", {
+    method: "POST",
+    body: { message: "How many calories in 100g banana?" },
+  });
+  assert.equal(noConsentAskRes.status, 200);
+  assert.equal(noConsentAskRes.data.offlineGuidance, true, "Without consent, offlineGuidance must be true");
+  assert.equal(noConsentAskRes.data.trustLabel, null, "Without consent, trustLabel must be null");
+  assert.equal(
+    noConsentAskRes.data.tags.includes("Offline guidance"),
+    true,
+    "Without consent, tags must include 'Offline guidance'"
+  );
+  assert.equal(
+    mockProvider.getRecordedRequests().length,
+    0,
+    "Mock provider must NOT be invoked when consent is missing"
+  );
+  console.log("✓ Without consent: offlineGuidance=true, trustLabel=null, mock call count=0");
+
   // 2. Grant consent via POST route
   console.log("\n[STEP 2] Grant consent via POST /api/patient/consent...");
   const grantRes = await api("/api/patient/consent", {
@@ -141,6 +162,73 @@ try {
     "Mock provider must have been invoked"
   );
   console.log("✓ Assistant responded with AI-generated reply; provider was called; NOT offline due to consent");
+
+  // 6. Revoke consent: provider must NOT be called on subsequent ask
+  console.log("\n[STEP 6] Revoke consent via POST /api/patient/consent...");
+  const revokeRes = await api("/api/patient/consent", {
+    method: "POST",
+    body: { action: "revoke" },
+  });
+  assert.equal(revokeRes.status, 200);
+  assert.equal(revokeRes.data.status, "REVOKED");
+  assert.equal(userRepository.hasValidConsent("patient-1"), false);
+
+  const countBeforeRevokedAsk = mockProvider.getRecordedRequests().length;
+  const revokedAskRes = await api("/api/patient/assistant/ask", {
+    method: "POST",
+    body: { message: "How many calories in 100g banana?" },
+  });
+  assert.equal(revokedAskRes.status, 200);
+  assert.equal(revokedAskRes.data.offlineGuidance, true, "Revoked consent must return offlineGuidance=true");
+  assert.equal(revokedAskRes.data.trustLabel, null, "Revoked consent must have trustLabel=null");
+  assert.equal(
+    mockProvider.getRecordedRequests().length,
+    countBeforeRevokedAsk,
+    "Provider call count must not increase after consent revocation"
+  );
+  console.log("✓ Revoked consent: offlineGuidance=true, trustLabel=null, 0 provider calls");
+
+  // 7. Old consent version: must be rejected fail-closed to offline guidance
+  console.log("\n[STEP 7] Set outdated consent version '0.9' directly in DB...");
+  userRepository.setConsent("patient-1", true, "0.9");
+  assert.equal(userRepository.hasValidConsent("patient-1"), false, "Outdated version must not be valid");
+
+  const countBeforeOldVerAsk = mockProvider.getRecordedRequests().length;
+  const oldVerAskRes = await api("/api/patient/assistant/ask", {
+    method: "POST",
+    body: { message: "How many calories in 100g banana?" },
+  });
+  assert.equal(oldVerAskRes.status, 200);
+  assert.equal(oldVerAskRes.data.offlineGuidance, true, "Outdated version must return offlineGuidance=true");
+  assert.equal(oldVerAskRes.data.trustLabel, null, "Outdated version must have trustLabel=null");
+  assert.equal(
+    mockProvider.getRecordedRequests().length,
+    countBeforeOldVerAsk,
+    "Provider call count must not increase for outdated consent version"
+  );
+  console.log("✓ Outdated consent version: offlineGuidance=true, trustLabel=null, 0 provider calls");
+
+  // 8. Re-grant consent via route: provider called again
+  console.log("\n[STEP 8] Re-grant consent via route...");
+  const regrantRes = await api("/api/patient/consent", {
+    method: "POST",
+    body: { action: "grant" },
+  });
+  assert.equal(regrantRes.status, 200);
+  assert.equal(regrantRes.data.status, "GRANTED");
+  assert.equal(regrantRes.data.version, CURRENT_CONSENT_VERSION);
+  assert.equal(userRepository.hasValidConsent("patient-1"), true);
+
+  const countBeforeRegrantAsk = mockProvider.getRecordedRequests().length;
+  const regrantAskRes = await api("/api/patient/assistant/ask", {
+    method: "POST",
+    body: { message: "How many calories in 100g banana?" },
+  });
+  assert.equal(regrantAskRes.status, 200);
+  assert.equal(regrantAskRes.data.trustLabel, "AI-generated");
+  assert.equal(regrantAskRes.data.offlineGuidance, false);
+  assert.ok(mockProvider.getRecordedRequests().length >= countBeforeRegrantAsk + 1);
+  console.log("✓ Re-granting consent via route restored provider calls successfully");
 
   console.log("\n=======================================================");
   console.log("✓ CONSENT ROUTE END-TO-END TEST PASSED SUCCESSFULLY");
