@@ -1007,6 +1007,9 @@ async function runTests() {
   assert(pass2Text.includes("food-018"), "Evidence text contains exact food id food-018");
   assert(pass2Text.includes("105.2"), "Evidence text contains exact calories 105.2");
   assert(pass2Text.includes("100"), "Evidence text contains exact portion grams 100");
+  assert(pass2Text.includes("Do NOT compute totals, cumulative weekly or daily sums"), "Pass 2 forbids totals and sums");
+  assert(pass2Text.includes("Do NOT state general dietary limits"), "Pass 2 forbids unverified general limits");
+  assert(pass2Text.includes("direct, objective clinical tone"), "Pass 2 specifies direct, objective clinical tone");
 
   // Requirement 4.c: No user_id or patient identifiers appear in Pass 2 prompt or contents
   assert(!pass2Text.includes("patient-1"), "No patient-1 identifier in Pass 2 prompt/contents");

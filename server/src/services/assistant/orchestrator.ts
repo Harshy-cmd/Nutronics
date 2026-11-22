@@ -533,11 +533,14 @@ ${toolEvidenceText}
 
 SAFETY AND FORMAT INSTRUCTIONS:
 - Base your final response strictly and solely on the VERIFIED TOOL EVIDENCE provided above.
-- Never invent, estimate, or extrapolate any nutrient numbers not explicitly present in the verified tool evidence.
+- State only nutrient quantities explicitly present in the tool evidence for the requested food portion.
+- Do NOT compute totals, cumulative weekly or daily sums, or percentages of limits (e.g. do not multiply daily portions or calculate % of allowances).
+- Do NOT state general dietary limits, threshold targets, or allowances unless explicitly provided in the evidence.
+- Maintain a direct, objective clinical tone. Do NOT include conversational greetings (e.g. 'Hello', 'Hi', 'Hope you are well').
 - If the requested food was not found or has unverified data, state clearly that nutritional information is not available.
 - Synthesize your final response for the user in strictly valid JSON format matching this schema:
 {
-  "replyText": "your friendly, clinical dietary response",
+  "replyText": "direct, objective clinical dietary response",
   "referencedFoodIds": ["list", "of", "food_ids"],
   "suggestedFollowUps": ["up to 3 follow-up questions"],
   "trustLabel": "AI-generated" | "Needs review"
