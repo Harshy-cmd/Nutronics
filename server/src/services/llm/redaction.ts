@@ -80,9 +80,12 @@ export function redactPII(text: string, knownProfileNames: string[] = []): Redac
   const sortedTokens = Array.from(nameTokens).sort((a, b) => b.length - a.length);
 
   for (const token of sortedTokens) {
-    // Word boundary regex with case-insensitivity
+    // Word boundary regex with case-insensitivity; Unicode-safe boundary for non-ASCII scripts
     const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const nameRegex = new RegExp(`\\b${escaped}\\b`, "gi");
+    const isAscii = /^[\w-]+$/.test(token);
+    const nameRegex = isAscii
+      ? new RegExp(`\\b${escaped}\\b`, "gi")
+      : new RegExp(`(?<=^|[^\\w\\u0900-\\u097F\\u0C80-\\u0CFF])${escaped}(?=[^\\w\\u0900-\\u097F\\u0C80-\\u0CFF]|$)`, "gui");
     redactedText = redactedText.replace(nameRegex, () => {
       nameCount++;
       return "[REDACTED_NAME]";

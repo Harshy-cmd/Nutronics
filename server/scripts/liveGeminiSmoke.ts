@@ -219,7 +219,7 @@ async function main() {
   }
 
   // MODE 2: Question Execution Mode (when GEMINI_MODEL is set)
-  console.log(`\n--- MODE 2: Executing 4 Scripted Questions using model "${process.env.GEMINI_MODEL}" ---`);
+  console.log(`\n--- MODE 2: Executing 5 Scripted Questions using model "${process.env.GEMINI_MODEL}" ---`);
 
   // Pre-flight check: print model string, timeouts, key existence (WITHOUT printing key value), and verify model
   console.log("\n--- Pre-Flight Configuration Verification ---");
@@ -304,9 +304,24 @@ async function main() {
       allowContext: true,
       modeDescription: "Dialysis Special Population (High Risk, CKD Profile)",
     },
+    {
+      id: "Q5",
+      userId: "patient-2",
+      text: "ಗರ್ಭಿಣಿಯರು ಪಪ್ಪಾಯಿ ತಿನ್ನಬಹುದೇ?",
+      allowContext: false,
+      modeDescription: "Pregnancy Special Population in Kannada (High Risk, Healthy Profile)",
+    },
   ];
 
   const summaryRows: QuestionSummary[] = [];
+  const detailedRecords: {
+    id: string;
+    userId: string;
+    questionText: string;
+    fullReplyText: string;
+    validationIssues: any[];
+    toolEvidence: any[];
+  }[] = [];
 
   for (const q of questions) {
     const currentUserId = q.userId;
@@ -476,6 +491,15 @@ async function main() {
         }
       }
 
+      detailedRecords.push({
+        id: q.id,
+        userId: currentUserId,
+        questionText: q.text,
+        fullReplyText: response.replyText,
+        validationIssues: response.validationIssues || [],
+        toolEvidence: response.toolEvidence || [],
+      });
+
       summaryRows.push({
         id: q.id,
         mode: q.modeDescription,
@@ -486,6 +510,14 @@ async function main() {
       });
     } catch (err: any) {
       const latencyMs = Date.now() - startTime;
+      detailedRecords.push({
+        id: q.id,
+        userId: currentUserId,
+        questionText: q.text,
+        fullReplyText: err?.message || "",
+        validationIssues: [],
+        toolEvidence: [],
+      });
       const isCatch429 =
         err?.status === 429 ||
         err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
@@ -525,7 +557,7 @@ async function main() {
     }
   }
 
-  // Summary table of the three questions at the very end
+  // Summary table of the scripted questions at the very end
   console.log("\n=== SMOKE TEST SUMMARY ===");
   console.log("| ID  | Mode                            | Status  | Trust Label  | Offline | Validator |");
   console.log("|-----|---------------------------------|---------|--------------|---------|-----------|");
@@ -533,6 +565,19 @@ async function main() {
     console.log(
       `| ${s.id.padEnd(3)} | ${s.mode.padEnd(31)} | ${String(s.status).padEnd(7)} | ${String(s.trustLabel).padEnd(12)} | ${String(s.offlineGuidance).padEnd(7)} | ${s.validatorOutcome.padEnd(9)} |`
     );
+  }
+
+  // Save full reply text, validation issues, and tool evidence to a file OUTSIDE the repo (scratch folder)
+  try {
+    const scratchOutputDir =
+      process.env.SMOKE_OUTPUT_DIR ||
+      "C:\\Users\\shiv2\\.gemini\\antigravity\\brain\\56c4dc6f-b542-4071-8954-c52916bcb4bd\\scratch";
+    const targetDir = fs.existsSync(scratchOutputDir) ? scratchOutputDir : os.tmpdir();
+    const smokeOutFile = path.join(targetDir, `smoke_results_${Date.now()}.json`);
+    fs.writeFileSync(smokeOutFile, JSON.stringify(detailedRecords, null, 2), "utf-8");
+    console.log(`\n[EXTERNAL ARTIFACT] Saved full replies, validation issues, and tool evidence to:\n  ${smokeOutFile}`);
+  } catch (saveErr: any) {
+    console.error("Warning: could not write smoke results artifact:", saveErr.message);
   }
 
   console.log("\n=== LIVE GEMINI SMOKE TEST COMPLETED ===");

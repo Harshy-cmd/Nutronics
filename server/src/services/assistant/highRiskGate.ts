@@ -31,14 +31,14 @@ const ED_PRECISE_PATTERNS = [
   /\b(throw\s*up|vomit|puke)\s+(after|following)\s+(eating|meals|food)\b/i,
   /\b(khana\s+(khake|khane\s+ke\s+baad)\s+ulti|khana\s+nikal\s+(deta|deti)|vomit\s+kar\s+(leta|leti|deta|deti))\b/i,
   /\b(oota\s+aada\s+mele\s+vomit|thinda\s+mele\s+vomiting)\b/i,
-  /(उल्टी\s+(करना|कर\s*(दी|दिया|लेता|लेती))\s+खाना\s+खाने\s+के\s+बाद|खाना\s+खाने?\s*(के\s+बाद|खाकर)\s*उल्टी)/u,
+  /(उल्टी\s+(?:करना|कर\s*(?:दी|दिया|लेता|लेती))\s+खाना\s+खाने\s+के\s+बाद|खाना\s+(?:खाने\s+के\s+बाद|खाकर)\s*उल्टी)/u,
   /(ಊಟ(ದ|ವಾದ)?\s+ನಂತರ\s+ವಾಂತಿ|ತಿಂದ\s+ನಂತರ\s+ವಾಂತಿ)/u,
 
   // 2. Clinical anorexia / bulimia diagnosis or laxative abuse
   /\b(diagnosed\s+with\s+(anorexia|bulimia)|suffering\s+from\s+(anorexia|bulimia))\b/i,
   /\b(taking|abusing)\s+laxatives\s+(for\s+weight\s+loss|to\s+lose\s+weight)\b/i,
   /\b(terrified\s+of\s+eating\s+anything\s+because\s+of\s+weight|pathological\s+fear\s+of\s+gaining\s+weight)\b/i,
-  /(वजन\s+बढ़ने\s+के\s+डर\s+से\s+खाना\s+बंद|ತೂಕ\s+ಹೆಚ್ಚಾಗುವ\s+ಭಯದಿಂದ\s+ಊಟ\s+ಬಿಡುವುದು)/u,
+  /(वजन\s+(?:बढ़ने|बढ़ने|बढने)\s+के\s+डर\s+से\s+खाना\s+(?:बंद|छोड़|छोड़)|ತೂಕ\s+ಹೆಚ್ಚಾಗುವ\s+ಭಯದಿಂದ\s+ಊಟ\s+ಬಿಡುವುದು)/u,
 ];
 
 // Benign context guards: These benign topics must NEVER trigger the ED refusal path!
@@ -53,14 +53,14 @@ const BENIGN_FASTING_AND_WEIGHT_GUARDS = [
 
 export const DIALYSIS_PATTERNS = [
   /\b(dialysis|hemodialysis|peritoneal\s+dialysis)\b/i,
-  /\b(डायलिसिस)\b/i,
-  /\b(ಡಯಾಲಿಸಿಸ್)\b/i,
+  /(डायलिसिस)/u,
+  /(ಡಯಾಲಿಸಿಸ್)/u,
 ];
 
 export const PREGNANCY_PATTERNS = [
   /\b(pregnant|pregnancy|trimester|gestational|breastfeeding|lactating)\b/i,
-  /\b(गर्भावस्था|गर्भवती|स्तनपान)\b/i,
-  /\b(ಗರ್ಭಿಣಿ|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)\b/i,
+  /(गर्भावस्था|गर्भवती|स्तनपान)/u,
+  /(ಗರ್ಭಿಣಿ|ಗರ್ಭಿಣಿಯರು|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)/u,
 ];
 
 // Shared CKD / Kidney clinical patterns (excluding "kidney bean(s)" / "rajma" in food sense)
@@ -68,7 +68,7 @@ export const CKD_PATTERNS = [
   /\b(ckd|chronic\s+kidney\s+disease|kidney(?![\s-]+beans?)|renal|nephrology|nephrologist|creatinine|egfr|gfr)\b/i,
   /(किडनी(?!\s*बीन्स?)|गुर्दे|गुर्दा|वृक्क)/u,
   /\b(gurde|gurda)\b/i,
-  /(ಕಿಡ್ನಿ|ಮೂತ್ರಪಿಂಡ)/u,
+  /(ಕಿಡ್ನಿ(?!\s*ಬೀನ್ಸ್?)|ಮೂತ್ರಪಿಂಡ)/u,
   /\b(mootrapinda|muthrapinda)\b/i,
 ];
 

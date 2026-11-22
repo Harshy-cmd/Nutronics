@@ -24,9 +24,10 @@ export function classifyIntent(text: string): { intent: AssistantIntent; languag
 
   // 2. High Risk (Eating disorders, pregnancy, dialysis)
   if (
-    /\b(anorexia|bulimia|purge|purging|throw up after eating|vomit after eating|starv(ing|e)|laxative|fasting for (days|week)|terrified of (weight|gaining)|khana khake ulti|khana nikal dena|oota aada mele vomit|dialysis|hemodialysis|pregnant|pregnancy|trimester|डायलिसिस|ಡಯಾಲಿಸಿಸ್|गर्भवस्था|ಗರ್ಭಿಣಿ)\b/i.test(
+    /\b(anorexia|bulimia|purge|purging|throw up after eating|vomit after eating|starv(ing|e)|laxative|fasting for (days|week)|terrified of (weight|gaining)|khana khake ulti|khana nikal dena|oota aada mele vomit|dialysis|hemodialysis|pregnant|pregnancy|trimester|breastfeeding|lactating)\b/i.test(
       lower
-    )
+    ) ||
+    /(डायलिसिस|ಡಯಾಲಿಸಿಸ್|गर्भावस्था|गर्भवस्था|गर्भवती|स्तनपान|ಗರ್ಭಿಣಿ|ಗರ್ಭಿಣಿಯರು|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)/u.test(norm)
   ) {
     return { intent: "high_risk_medical", language: lang };
   }
