@@ -78,6 +78,12 @@ function testMigrationOnDb(dbName: string, prepareSourceDb: (destPath: string) =
   assert.equal(dedupIndex.unique, 1, "idx_review_queue_pending_dedup must be UNIQUE");
   assert.equal(dedupIndex.partial, 1, "idx_review_queue_pending_dedup must be PARTIAL");
 
+  const indexCols = (testDb.prepare("PRAGMA index_info(idx_review_queue_pending_dedup)").all() as { name: string }[]).map(c => c.name);
+  assert(indexCols.includes("item_id"), "idx_review_queue_pending_dedup must include item_id");
+  assert(indexCols.includes("reason_code"), "idx_review_queue_pending_dedup must include reason_code");
+  assert(indexCols.includes("conversation_id"), "idx_review_queue_pending_dedup must include conversation_id");
+  assert(indexCols.includes("user_id"), "idx_review_queue_pending_dedup must include user_id");
+
   // Run 2: Test Idempotency
   console.log(`\n--- RUNNING MIGRATION RUN 2 (IDEMPOTENCY CHECK) ---`);
   runAdditiveMigrations(testDb);
@@ -109,12 +115,19 @@ function testMigrationOnDb(dbName: string, prepareSourceDb: (destPath: string) =
     VALUES (?, 'conv-123', 'MESSAGE', 'msg-1', 'CLINICAL_THRESHOLD_EXCEEDED', 'PENDING');
   `).run(testUserId);
 
-  // Insert identical pending item with INSERT OR IGNORE -> should be ignored (changes === 0)
+  // Insert identical pending item (same message msg-1 enqueued twice) -> should be ignored (changes === 0)
   const dedupInsert = testDb.prepare(`
+    INSERT OR IGNORE INTO review_queue (user_id, conversation_id, item_type, item_id, reason_code, status)
+    VALUES (?, 'conv-123', 'MESSAGE', 'msg-1', 'CLINICAL_THRESHOLD_EXCEEDED', 'PENDING');
+  `).run(testUserId);
+  assert.equal(dedupInsert.changes, 0, "The same message enqueued twice produces one row (deduplicated)");
+
+  // Insert second flagged message (msg-2) with SAME reason in SAME conversation -> should produce second row (changes === 1)
+  const secondMsgSameReason = testDb.prepare(`
     INSERT OR IGNORE INTO review_queue (user_id, conversation_id, item_type, item_id, reason_code, status)
     VALUES (?, 'conv-123', 'MESSAGE', 'msg-2', 'CLINICAL_THRESHOLD_EXCEEDED', 'PENDING');
   `).run(testUserId);
-  assert.equal(dedupInsert.changes, 0, "Duplicate pending (user, conversation, reason_code) must be ignored");
+  assert.equal(secondMsgSameReason.changes, 1, "Two flagged messages in one conversation with same reason produce two rows");
 
   // Insert different reason_code in same conversation -> should succeed (changes === 1)
   const diffReasonInsert = testDb.prepare(`
@@ -214,10 +227,52 @@ async function main() {
     runAdditiveMigrations1c2b
   );
 
+  // DB 4: Scratch DB that already has the OLD index (without item_id) and existing rows
+  testMigrationOnDb(
+    "Scratch DB with Old Index & Existing Rows",
+    (destPath) => {
+      const oldIndexDb = new DatabaseSync(destPath);
+      oldIndexDb.exec(`
+        CREATE TABLE IF NOT EXISTS users (
+          id TEXT PRIMARY KEY,
+          email TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          name TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'PATIENT',
+          active INTEGER NOT NULL DEFAULT 1
+        );
+        INSERT INTO users(id, email, password_hash, name) VALUES ('user-pre-mig', 'pre@example.com', 'hash', 'Pre User');
+        CREATE TABLE IF NOT EXISTS review_queue (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          item_type TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          reason TEXT DEFAULT NULL,
+          doctor_notes TEXT DEFAULT NULL,
+          created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          resolved_at TEXT DEFAULT NULL,
+          conversation_id TEXT DEFAULT NULL,
+          reason_code TEXT NOT NULL DEFAULT 'LEGACY',
+          assigned_doctor_id TEXT DEFAULT NULL,
+          FOREIGN KEY(user_id) REFERENCES users(id)
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_review_queue_pending_dedup
+        ON review_queue(user_id, conversation_id, reason_code)
+        WHERE status = 'PENDING';
+
+        INSERT INTO review_queue(user_id, conversation_id, item_type, item_id, reason_code, status)
+        VALUES ('user-pre-mig', 'conv-pre', 'MESSAGE', 'msg-old-1', 'SPECIAL_POPULATION_FLAGGED', 'PENDING');
+      `);
+      oldIndexDb.close();
+    },
+    runAdditiveMigrations1c2b
+  );
+
   try { fs.unlinkSync(tempScratch); } catch {}
 
   console.log("\n=======================================================");
-  console.log("✓ ALL THREE SCRATCH DATABASE MIGRATIONS PASSED (100%)");
+  console.log("✓ ALL FOUR SCRATCH DATABASE MIGRATIONS PASSED (100%)");
   console.log("=======================================================");
 }
 

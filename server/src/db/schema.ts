@@ -434,11 +434,15 @@ export function runAdditiveMigrations1c2b(targetDb: typeof db = db) {
     targetDb.exec("ALTER TABLE review_queue ADD COLUMN assigned_doctor_id TEXT DEFAULT NULL;");
   }
 
-  targetDb.exec(`
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_review_queue_pending_dedup
-    ON review_queue(user_id, conversation_id, reason_code)
-    WHERE status = 'PENDING';
-  `);
+  const indexCols = (targetDb.prepare("PRAGMA index_info(idx_review_queue_pending_dedup)").all() as { name: string }[]).map(c => c.name);
+  if (!indexCols.includes("item_id")) {
+    targetDb.exec(`
+      DROP INDEX IF EXISTS idx_review_queue_pending_dedup;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_review_queue_pending_dedup
+      ON review_queue(user_id, conversation_id, item_id, reason_code)
+      WHERE status = 'PENDING';
+    `);
+  }
 
   const messagesCols = (targetDb.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).map(c => c.name);
   if (!messagesCols.includes("reply_kind")) {

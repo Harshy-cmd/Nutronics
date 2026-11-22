@@ -477,17 +477,17 @@ async function runRouteTests() {
     });
     tracked.equal(inserted1, true, "First review row for ALLERGEN_INTERCEPTION is inserted");
 
-    // Second risky event with SAME reason in SAME conversation
+    // Re-enqueuing SAME message with SAME reason in SAME conversation (deduplicated)
     const inserted2 = chatRepository.enqueueReview({
       userId: patientAId,
       conversationId: testConvId,
       itemType: "MESSAGE",
-      itemId: "102",
+      itemId: "101",
       reasonCode: "ALLERGEN_INTERCEPTION",
       flaggedReason: "Second dairy allergy conflict",
       assignedDoctorId: doctorId,
     });
-    tracked.equal(inserted2, false, "Second review row with SAME reason in SAME conversation is deduplicated (ignored)");
+    tracked.equal(inserted2, false, "Same message (101) with SAME reason in SAME conversation is deduplicated (ignored)");
 
     // Different reason in SAME conversation: DIAGNOSIS_CLAIM_INTERCEPTED
     const inserted3 = chatRepository.enqueueReview({
@@ -519,7 +519,7 @@ async function runRouteTests() {
     tracked.equal(msgReviewRow1.reason_code, "CLINICAL_THRESHOLD_EXCEEDED", "reason_code is primary reason code");
     tracked.equal(msgReviewRow1.reason, "CLINICAL_THRESHOLD_EXCEEDED, HIGH_RISK_FOOD_ADVICE", "all reasons joined in flaggedReason (reason column)");
 
-    // Test second flagged message in same conversation with SAME reason code (Item 2 test requirement):
+    // Test second flagged message in same conversation with SAME reason code (Item 1 requirement: produces second row):
     const msgReviewResult2 = chatRepository.enqueueMessageReview({
       userId: patientAId,
       conversationId: testConvId2,
@@ -527,7 +527,17 @@ async function runRouteTests() {
       reviewReasons: ["CLINICAL_THRESHOLD_EXCEEDED"],
       assignedDoctorId: doctorId,
     });
-    tracked.equal(msgReviewResult2, false, "Second flagged message with SAME reason code in SAME conversation is deduplicated/ignored by current partial index");
+    tracked.equal(msgReviewResult2, true, "Two flagged messages in one conversation with SAME reason produce two rows");
+
+    // Test the same message enqueued twice produces ONE row (deduplicated):
+    const msgReviewResultDup = chatRepository.enqueueMessageReview({
+      userId: patientAId,
+      conversationId: testConvId2,
+      messageId: "202",
+      reviewReasons: ["CLINICAL_THRESHOLD_EXCEEDED"],
+      assignedDoctorId: doctorId,
+    });
+    tracked.equal(msgReviewResultDup, false, "The same message enqueued twice produces one row (deduplicated)");
 
     // Test second flagged message with DIFFERENT reason code in same conversation:
     const msgReviewResult3 = chatRepository.enqueueMessageReview({
