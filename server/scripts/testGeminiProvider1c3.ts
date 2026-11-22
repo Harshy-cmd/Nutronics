@@ -1187,8 +1187,13 @@ async function runTests() {
   }
   assert(nonDemoUserRefused, "liveGeminiSmoke.ts refuses execution for non-demo users");
 
-  // Check 5: Scratch Database Cleanup on Failure Lifecycle
-  let cleanupVerified = false;
+  // Check 5: Scratch Database Cleanup on Failure Lifecycle (Assert 122)
+  let scratchFileExistedDuringRun = false;
+  let scratchFileGoneAfterExit = false;
+  let exitCodeWas1 = false;
+  let walGone = false;
+  let shmGone = false;
+
   try {
     const smokeEnv = { ...process.env };
     delete smokeEnv.DATABASE_PATH;
@@ -1200,21 +1205,51 @@ async function runTests() {
         AI_DEV_SYNTHETIC_DATA: "true",
         AI_ENABLED: "true",
         SMOKE_USER: "patient-1",
-        GEMINI_MODEL: "", // triggers Mode 1 listModels failure with invalid key
-        GEMINI_API_KEY: "mock_invalid_key_for_cleanup_test",
+        GEMINI_MODEL: "",
+        SMOKE_FORCE_FAIL_MODE1: "1",
       },
       stdio: "pipe",
     }).toString();
   } catch (err: any) {
+    exitCodeWas1 = err.status === 1;
     const fullOut = (err.stdout?.toString() || "") + (err.stderr?.toString() || "");
     const match = fullOut.match(/\[SCRATCH DB\] Creating isolated scratch database via read-only VACUUM INTO:\s*(.+)/);
     if (match && match[1]) {
       const createdScratchPath = match[1].trim();
-      // Verify cleanup occurred and database file was unlinked
-      cleanupVerified = !fs.existsSync(createdScratchPath) && fullOut.includes("[SCRATCH DB] Cleaned up temporary database");
+      scratchFileExistedDuringRun = createdScratchPath.length > 0;
+      // Physical filesystem check: verify scratch file no longer exists on disk
+      scratchFileGoneAfterExit = !fs.existsSync(createdScratchPath);
+      walGone = !fs.existsSync(`${createdScratchPath}-wal`);
+      shmGone = !fs.existsSync(`${createdScratchPath}-shm`);
     }
   }
-  assert(cleanupVerified, "liveGeminiSmoke.ts strictly cleans up scratch database in finally block on failure");
+  assert(
+    exitCodeWas1 && scratchFileExistedDuringRun && scratchFileGoneAfterExit && walGone && shmGone,
+    "liveGeminiSmoke.ts strictly cleans up scratch database on failure (physical scratch file unlinked and gone from disk)"
+  );
+
+  // Check 6: User Setup INSERT branch when patient is missing (explicit params)
+  const { ensureSmokePatientProfile } = await import("./liveGeminiSmoke.js");
+  // Delete patient-1 from test scratch DB to test insertion branch (disable FK checks during delete)
+  db.exec("PRAGMA foreign_keys = OFF;");
+  db.prepare("DELETE FROM users WHERE id = 'patient-1'").run();
+  db.exec("PRAGMA foreign_keys = ON;");
+
+  ensureSmokePatientProfile(db, "patient-1");
+
+  const insertedUser = db.prepare(
+    "SELECT id, name, email, role, conditions, clinical_limits, allergies FROM users WHERE id = 'patient-1'"
+  ).get() as any;
+  const insertValid =
+    insertedUser !== undefined &&
+    insertedUser.email === "patient-1@example.com" &&
+    insertedUser.conditions === '["CKD"]' &&
+    JSON.parse(insertedUser.clinical_limits).maxPotassiumMg === 2000 &&
+    insertedUser.allergies === "[]";
+  assert(
+    insertValid,
+    "liveGeminiSmoke.ts user setup correctly executes INSERT branch with explicit params when patient-1 is missing"
+  );
 
   console.log(`\n=======================================================`);
   console.log(`✓ ALL 1c-iii GEMINI PROVIDER TESTS PASSED (${assertCount} ASSERTIONS)`);

@@ -427,6 +427,7 @@ Important:
           referencedFoodIds: Array.from(referencedFoodIds),
           requiresDoctorReview: false,
           executionStatus: "UNGROUNDED_REJECTED",
+          toolEvidence: toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value })),
         };
       }
 
@@ -495,6 +496,7 @@ Important:
         reviewReasons: requiresDoctorReview ? Array.from(new Set(reviewReasons)) : undefined,
         executionStatus: "SUCCESS",
         safetyRuleId,
+        toolEvidence: toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value })),
       };
     } catch (err: any) {
       // Step 6 / Provider error handling (timeout, 5xx, 429, budget limit, global limiter) -> graceful offline fallback
@@ -512,6 +514,9 @@ Important:
           : isGlobalRateLimited
           ? "GLOBAL_RPM_LIMIT_EXCEEDED"
           : "PROVIDER_ERROR",
+        toolEvidence: toolGroundTruths.length > 0
+          ? toolGroundTruths.map((gt) => ({ foodId: gt.foodId, nutrient: gt.nutrient, value: gt.value }))
+          : undefined,
       };
     }
   }

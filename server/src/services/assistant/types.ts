@@ -55,6 +55,12 @@ export interface AssistantRequest {
   provider?: LLMProvider;
 }
 
+export interface ToolEvidenceItem {
+  foodId?: string;
+  nutrient: string;
+  value: number;
+}
+
 /**
  * Exact Assistant Response Shape
  * Only the 3 approved trust labels ('AI-generated' | 'Needs review' | null from orchestrator; 'Doctor approved' from reviews).
@@ -73,4 +79,5 @@ export interface AssistantResponse {
   reviewReasons?: ReviewReasonCode[];
   executionStatus?: ExecutionStatus;
   safetyRuleId?: string | null;
+  toolEvidence?: ToolEvidenceItem[];
 }

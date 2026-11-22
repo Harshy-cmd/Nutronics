@@ -113,19 +113,22 @@ function matchesPrecision(claimed: number, gt: number): boolean {
   return false;
 }
 
-export function validateNutrientNumbers(
-  text: string,
-  context: ValidatorContext
-): ValidationResult {
-  // Strip untrusted tags first so they do not interrupt boundaries or prefixes
+export interface ExtractedNutrientClaim {
+  rawNum: number;
+  unit: string;
+  trailingWord?: string;
+  fullClaim: string;
+  displayClaim: string;
+  nutrient: string | null;
+  isPercentage: boolean;
+}
+
+export function extractNutrientClaims(text: string): ExtractedNutrientClaim[] {
   const cleanText = text.replace(/<\/?untrusted_content>/gi, "");
   const normalizedText = normalizeDigits(cleanText);
-  const issues: ValidationIssue[] = [];
-
-  // Patterns to match:
-  // Units: kcal, calories, g, gram, grams, mg, milligrams, %, कैलोरी, ग्राम, मिलीग्राम, ಕ್ಯಾಲೊರಿ, ಕ್ಯಾಲೋರಿ, ಗ್ರಾಂ, ಮಿಲಿಗ್ರಾಂ
   const claimRegex = /(\d+(?:\.\d+)?)\s*(kcal|calories|g|gram|grams|mg|milligrams|%|कैलोरी|ग्राम|मिलीग्राम|ಕ್ಯಾಲೊರಿ|ಕ್ಯಾಲೋರಿ|ಗ್ರಾಂ|ಮಿಲಿಗ್ರಾಂ)\s*(?:of\s*)?([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)?/gi;
 
+  const claims: ExtractedNutrientClaim[] = [];
   let match: RegExpExecArray | null;
   while ((match = claimRegex.exec(normalizedText)) !== null) {
     const rawNum = parseFloat(match[1]);
@@ -143,10 +146,8 @@ export function validateNutrientNumbers(
     // Check if this is a range like "20-30 g"
     const rangePrefix = normalizedText.slice(Math.max(0, matchIndex - 6), matchIndex);
     if (/-\s*$/i.test(rangePrefix)) {
-      // part of range, let's check if trailing word has a nutrient
       const maybeNutrient = canonicalizeNutrient(trailingWord);
       if (!maybeNutrient) {
-        // e.g. "20-30 g" without nutrient is a non-nutrient portion range
         continue;
       }
     }
@@ -168,8 +169,44 @@ export function validateNutrientNumbers(
       }
     }
 
+    const isPercentage = unit === "%";
+
+    // If unit is not percentage and not a recognized nutrient, it is a non-nutrient number
+    // (e.g. "150 g banana", "2 bananas", "15 minutes")
+    if (!isPercentage && !nutrient) {
+      continue;
+    }
+
+    claims.push({
+      rawNum,
+      unit,
+      trailingWord,
+      fullClaim,
+      displayClaim: `${match[1]} ${match[2]}`,
+      nutrient,
+      isPercentage,
+    });
+  }
+
+  return claims;
+}
+
+export function validateNutrientNumbers(
+  text: string,
+  context: ValidatorContext
+): ValidationResult {
+  // Strip untrusted tags first so they do not interrupt boundaries or prefixes
+  const cleanText = text.replace(/<\/?untrusted_content>/gi, "");
+  const normalizedText = normalizeDigits(cleanText);
+  const issues: ValidationIssue[] = [];
+
+  const claims = extractNutrientClaims(text);
+
+  for (const claim of claims) {
+    const { rawNum, unit, fullClaim, nutrient, isPercentage } = claim;
+
     // If unit is percentage "%", handle derived percentage
-    if (unit === "%") {
+    if (isPercentage) {
       const matchedDerived = (context.derivedGroundTruths || []).find((d) => {
         return d.metricType === "percentage_of_limit" && Math.abs(d.value - rawNum) <= 1.0;
       });
@@ -184,7 +221,6 @@ export function validateNutrientNumbers(
       continue;
     }
 
-    // If still not a recognized nutrient, it is a non-nutrient number (e.g. "150 g banana", "2 bananas", "15 minutes")
     if (!nutrient) {
       continue;
     }

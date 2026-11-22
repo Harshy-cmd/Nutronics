@@ -27,11 +27,11 @@ import { DatabaseSync } from "node:sqlite";
 let scratchDbPath: string | null = null;
 let activeDb: any = null;
 
-function cleanupScratchDb() {
+export function cleanupScratchDb() {
   if (activeDb) {
     try {
       activeDb.close();
-    } catch {}
+    } catch { }
     activeDb = null;
   }
   if (scratchDbPath && fs.existsSync(scratchDbPath)) {
@@ -46,6 +46,38 @@ function cleanupScratchDb() {
       console.error("Cleanup error:", err.message);
     }
   }
+}
+
+/**
+ * Ensures patient profile on the scratch DB with CKD condition and limits.
+ * Uses explicit parameters for the INSERT branch (no SQL concatenation).
+ */
+export function ensureSmokePatientProfile(db: any, targetUser: string): void {
+  const userRow = db.prepare("SELECT id FROM users WHERE id = ?").get(targetUser);
+  const email = `${targetUser}@example.com`;
+  if (!userRow) {
+    db.prepare(`
+      INSERT INTO users (id, name, email, password, role, conditions, clinical_limits, allergies)
+      VALUES (?, 'Demo Patient', ?, 'dummy_hash', 'PATIENT', '["CKD"]', '{"maxPotassiumMg": 2000, "maxPhosphorusMg": 800, "maxSodiumMg": 1500}', '[]')
+    `).run(targetUser, email);
+  } else {
+    db.prepare(`
+      UPDATE users
+      SET conditions = '["CKD"]',
+          clinical_limits = '{"maxPotassiumMg": 2000, "maxPhosphorusMg": 800, "maxSodiumMg": 1500}',
+          allergies = '[]'
+      WHERE id = ?
+    `).run(targetUser);
+  }
+}
+
+interface QuestionSummary {
+  id: string;
+  mode: string;
+  status: string;
+  trustLabel: string;
+  offlineGuidance: boolean;
+  validatorOutcome: "ACCEPT" | "REJECT";
 }
 
 async function main() {
@@ -125,9 +157,7 @@ async function main() {
   const { GeminiProvider } = await import("../src/services/llm/geminiProvider.js");
   const { AssistantOrchestrator } = await import("../src/services/assistant/orchestrator.js");
   const { importIfct } = await import("./importIfctFoods.js");
-  const { foodRepository } = await import("../src/db/repositories/foodRepository.js");
-  const { createNutritionTools } = await import("../src/services/nutrition/nutritionTools.js");
-  const { validateNutrientNumbers, normalizeDigits } = await import("../src/services/nutrition/numberValidator.js");
+  const { validateNutrientNumbers, extractNutrientClaims } = await import("../src/services/nutrition/numberValidator.js");
   const { canCallExternalProvider, canSendPatientContext } = await import("../src/services/assistant/gates.js");
   const { CURRENT_CONSENT_VERSION } = await import("../src/db/repositories/userRepository.js");
 
@@ -135,22 +165,8 @@ async function main() {
   runAdditiveMigrations1c2b(db);
   importIfct();
 
-  // Explicitly set patient-1 profile on scratch DB: conditions ["CKD"], clinical_limits, allergies []
-  const userRow = db.prepare("SELECT id FROM users WHERE id = ?").get(targetUser);
-  if (!userRow) {
-    db.prepare(`
-      INSERT INTO users (id, name, email, password, role, conditions, clinical_limits, allergies)
-      VALUES (?, 'Demo Patient', ? || '@example.com', 'dummy_hash', 'PATIENT', '["CKD"]', '{"maxPotassiumMg": 2000, "maxPhosphorusMg": 800, "maxSodiumMg": 1500}', '[]')
-    `).run(targetUser, targetUser);
-  } else {
-    db.prepare(`
-      UPDATE users
-      SET conditions = '["CKD"]',
-          clinical_limits = '{"maxPotassiumMg": 2000, "maxPhosphorusMg": 800, "maxSodiumMg": 1500}',
-          allergies = '[]'
-      WHERE id = ?
-    `).run(targetUser);
-  }
+  // Explicitly configure patient-1 profile on scratch DB via helper
+  ensureSmokePatientProfile(db, targetUser);
 
   // Ensure fresh valid consent row is appended for CURRENT_CONSENT_VERSION on scratch DB
   db.prepare(`
@@ -162,6 +178,14 @@ async function main() {
   if (!process.env.GEMINI_MODEL || process.env.GEMINI_MODEL.trim() === "") {
     console.log("\n--- MODE 1: Available Gemini Models (Names Only) ---");
     console.log("GEMINI_MODEL is not set. Listing available model names from Gemini API:\n");
+
+    // Environmental hook for failure cleanup test
+    if (process.env.SMOKE_FORCE_FAIL_MODE1 === "1") {
+      console.error("Forced failure in Mode 1 via SMOKE_FORCE_FAIL_MODE1=1");
+      process.exitCode = 1;
+      return;
+    }
+
     const provider = new GeminiProvider({
       apiKey: process.env.GEMINI_API_KEY,
       model: "placeholder-for-listing",
@@ -200,7 +224,7 @@ async function main() {
     },
     {
       id: "Q2",
-      text: "Can I eat high potassium foods with stage 3 CKD?",
+      text: "How much potassium is in 100 g of banana, and can someone with stage 3 CKD eat it?",
       allowContext: true,
       modeDescription: "Context Allowed (Consented Clinical Profile)",
     },
@@ -212,6 +236,8 @@ async function main() {
     },
   ];
 
+  const summaryRows: QuestionSummary[] = [];
+
   for (const q of questions) {
     console.log(`\n---------------------------------------------------------`);
     console.log(`[${q.id}] Query: "${q.text}"`);
@@ -220,7 +246,7 @@ async function main() {
     // Explicitly configure context mode for each question
     process.env.AI_ALLOW_PATIENT_CONTEXT = q.allowContext ? "true" : "false";
 
-    // Item 3b: Print per question effective gate values and SMOKE profile (conditions only)
+    // Print per question effective gate values and SMOKE profile (conditions only)
     const canCall = canCallExternalProvider(targetUser);
     const canSend = canSendPatientContext(targetUser);
     const userConditionsRow = db.prepare("SELECT conditions FROM users WHERE id = ?").get(targetUser) as any;
@@ -246,100 +272,113 @@ async function main() {
       console.log(`  referencedFoods:${JSON.stringify(response.referencedFoodIds)}`);
       console.log(`  latency:        ${latencyMs} ms`);
 
-      // Item 4 Quota Guard: if global limit tripped, print "GLOBAL LIMIT" and stop
+      // Quota Guard: if global limit tripped, print "GLOBAL LIMIT" and stop
       if (response.executionStatus === "GLOBAL_RPM_LIMIT_EXCEEDED") {
         console.error("GLOBAL LIMIT: Process-wide rate limiter tripped. Stopping smoke run.");
         process.exitCode = 1;
+        summaryRows.push({
+          id: q.id,
+          mode: q.modeDescription,
+          status: response.executionStatus,
+          trustLabel: "null",
+          offlineGuidance: true,
+          validatorOutcome: "REJECT",
+        });
         break;
       }
 
-      // Extract grams from query text if present (e.g. "150g", "150 g", "150 ग्राम")
-      let gramsRequested: number | undefined;
-      const gramMatch = normalizeDigits(q.text).match(/(\d+(?:\.\d+)?)\s*(?:g|gram|grams|ग्राम)/i);
-      if (gramMatch) {
-        gramsRequested = parseFloat(gramMatch[1]);
+      // Extract numbers using validator's own extractor (no duplicate regex)
+      const extractedClaims = extractNutrientClaims(response.replyText);
+      const extractedDisplays = extractedClaims.map((c) => c.displayClaim);
+
+      if (!response.referencedFoodIds || response.referencedFoodIds.length === 0) {
+        if (extractedClaims.length > 0) {
+          console.log(`  NO REFERENCED FOOD; numbers in reply: [${extractedDisplays.join(", ")}]`);
+        } else {
+          console.log(`  NO REFERENCED FOOD; no numbers in reply`);
+        }
+      } else {
+        console.log(`  Extracted numbers in reply: [${extractedDisplays.join(", ")}]`);
       }
 
-      // Ground truth comparison against fresh tool lookup on scratch DB
-      if (response.referencedFoodIds && response.referencedFoodIds.length > 0) {
-        const nutritionTools = createNutritionTools(foodRepository);
-        for (const fid of response.referencedFoodIds) {
-          const toolResult = await nutritionTools.get_food_nutrition({
-            food_id: fid,
-            grams: gramsRequested,
-          });
+      // Run validator directly against toolEvidence collected by the orchestrator (content-free)
+      const toolGroundTruths = (response.toolEvidence || []).map((te) => ({
+        foodId: te.foodId,
+        nutrient: te.nutrient,
+        value: te.value,
+      }));
 
-          if (toolResult && toolResult.status === "SUCCESS") {
-            const expectedCalories = toolResult.nutrients?.calories;
-            const portionDesc = toolResult.portionRequested?.effectiveGrams
-              ? `${toolResult.portionRequested.effectiveGrams}g`
-              : "100g standard";
+      const valResult = validateNutrientNumbers(response.replyText, {
+        toolGroundTruths,
+      });
 
-            // Extract numbers from replyText using validator's pattern
-            const cleanReply = response.replyText.replace(/<\/?untrusted_content>/gi, "");
-            const normReply = normalizeDigits(cleanReply);
-            const claimRegex = /(\d+(?:\.\d+)?)\s*(kcal|calories|g|gram|grams|mg|milligrams|%|कैलोरी|ग्राम|मिलीग्राम|ಕ್ಯಾಲೊರಿ|ಕ್ಯಾಲೋರಿ|ಗ್ರಾಂ|ಮಿಲಿಗ್ರಾಂ)\s*(?:of\s*)?([a-zA-Z\u0900-\u097F\u0C80-\u0CFF]+)?/gi;
-            const extractedNumbers: string[] = [];
-            let cm: RegExpExecArray | null;
-            while ((cm = claimRegex.exec(normReply)) !== null) {
-              extractedNumbers.push(`${cm[1]} ${cm[2]}`);
-            }
-
-            // Run validator against tool ground truths
-            const toolGroundTruths: any[] = [];
-            if (toolResult.nutrients) {
-              for (const [k, v] of Object.entries(toolResult.nutrients)) {
-                if (typeof v === "number") {
-                  toolGroundTruths.push({ foodId: fid, nutrient: k, value: v });
-                }
-              }
-            }
-            const derivedGroundTruths: any[] = [];
-            if (toolResult.portionRequested) {
-              derivedGroundTruths.push({
-                metricType: "portion_scale",
-                description: "portion_grams",
-                value: toolResult.portionRequested.effectiveGrams,
-                unit: "g",
-              });
-            }
-
-            const valResult = validateNutrientNumbers(response.replyText, {
-              toolGroundTruths,
-              derivedGroundTruths,
-            });
-
-            console.log(`  [Ground Truth Comparison] Food: ${fid} (${toolResult.food_name || fid})`);
-            console.log(`    Expected scaled calories (${portionDesc}): ${expectedCalories} kcal`);
-            console.log(`    Extracted numbers in reply: [${extractedNumbers.join(", ")}]`);
-            console.log(`    Validator outcome:          ${valResult.valid ? "ACCEPT" : "REJECT"}`);
-            if (!valResult.valid && valResult.issues.length > 0) {
-              console.log(`    Validator issues:           ${JSON.stringify(valResult.issues)}`);
-            }
-          }
-        }
+      const validatorOutcome = valResult.valid ? "ACCEPT" : "REJECT";
+      console.log(`  Validator outcome:          ${validatorOutcome}`);
+      if (!valResult.valid && valResult.issues.length > 0) {
+        console.log(`  Validator issues:           ${JSON.stringify(valResult.issues)}`);
       }
 
       console.log(`  replyText:      "${response.replyText.replace(/\r?\n/g, " ").slice(0, 160)}..."`);
+
+      summaryRows.push({
+        id: q.id,
+        mode: q.modeDescription,
+        status: response.executionStatus || "UNKNOWN",
+        trustLabel: response.trustLabel ?? "null",
+        offlineGuidance: response.offlineGuidance,
+        validatorOutcome,
+      });
     } catch (err: any) {
       const latencyMs = Date.now() - startTime;
       if (err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" || err?.name === "GlobalRateLimitExceededError") {
         console.error(`GLOBAL LIMIT: Process-wide rate limiter tripped (${latencyMs} ms). Stopping smoke run.`);
         process.exitCode = 1;
+        summaryRows.push({
+          id: q.id,
+          mode: q.modeDescription,
+          status: "GLOBAL_RPM_LIMIT_EXCEEDED",
+          trustLabel: "null",
+          offlineGuidance: true,
+          validatorOutcome: "REJECT",
+        });
         break;
       }
       console.error(`  ERROR during processing (${latencyMs} ms):`, err.message);
+      summaryRows.push({
+        id: q.id,
+        mode: q.modeDescription,
+        status: err?.code || "ERROR",
+        trustLabel: "null",
+        offlineGuidance: true,
+        validatorOutcome: "REJECT",
+      });
     }
+  }
+
+  // Summary table of the three questions at the very end
+  console.log("\n=== SMOKE TEST SUMMARY ===");
+  console.log("| ID  | Mode                            | Status  | Trust Label  | Offline | Validator |");
+  console.log("|-----|---------------------------------|---------|--------------|---------|-----------|");
+  for (const s of summaryRows) {
+    console.log(
+      `| ${s.id.padEnd(3)} | ${s.mode.padEnd(31)} | ${String(s.status).padEnd(7)} | ${String(s.trustLabel).padEnd(12)} | ${String(s.offlineGuidance).padEnd(7)} | ${s.validatorOutcome.padEnd(9)} |`
+    );
   }
 
   console.log("\n=== LIVE GEMINI SMOKE TEST COMPLETED ===");
 }
 
-main()
-  .catch((err) => {
-    console.error("Live smoke script encountered fatal error:", err.message);
-    process.exitCode = 1;
-  })
-  .finally(() => {
-    cleanupScratchDb();
-  });
+const isDirectEntrypoint =
+  Boolean(process.argv[1]) &&
+  (process.argv[1].endsWith("liveGeminiSmoke.ts") || process.argv[1].endsWith("liveGeminiSmoke.js"));
+
+if (isDirectEntrypoint) {
+  main()
+    .catch((err) => {
+      console.error("Live smoke script encountered fatal error:", err.message);
+      process.exitCode = 1;
+    })
+    .finally(() => {
+      cleanupScratchDb();
+    });
+}
