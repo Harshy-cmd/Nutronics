@@ -18,6 +18,11 @@ class TrackedAssertions {
     if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
     assert.deepEqual(actual, expected, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
   }
+  notEqual<T>(actual: T, expected: T, msg?: string) {
+    this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
+    assert.notEqual(actual, expected, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
+  }
   ok(value: unknown, msg?: string) {
     this.count++;
     if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
@@ -793,6 +798,162 @@ async function runRouteTests() {
     tracked.ok(Boolean(newPair.question), "New message pair has question property");
     tracked.ok(Boolean(newPair.answer), "New message pair has answer property");
     tracked.ok(["PENDING", "NEEDS_REVIEW"].includes(newPair.status), "New message pair status is PENDING or NEEDS_REVIEW");
+
+    // ------------------------------------------------------------------------
+    // SECTION 14: Checkpoint 1d Contract Verification (Allowlists, Approvals, Offline Review & Isolation)
+    // ------------------------------------------------------------------------
+    console.log("\n--- SECTION 14: Checkpoint 1d Contract Verification ---");
+
+    // Dedicated patient for Section 14 to have a fresh rate limit bucket
+    const patient1dId = "user-patient-1d";
+    db.prepare(`
+      INSERT INTO users(id, role, name, email, password, active, conditions, allergies, clinical_limits)
+      VALUES(?, 'PATIENT', 'Patient 1D', 'patient1d@example.com', 'hash', 1, '[]', '[]', '{}')
+    `).run(patient1dId);
+    userRepository.setConsent(patient1dId, true, CURRENT_CONSENT_VERSION);
+    const tokenPatient1d = jwt.sign({ id: patient1dId, role: "PATIENT", v: 2 }, config.jwtSecret);
+
+    // 1. Unauthenticated GET /api/patient/assistant/history returns 401
+    const unauthHist = await api("/api/patient/assistant/history");
+    tracked.equal(unauthHist.status, 401, "Unauthenticated GET /api/patient/assistant/history must return 401");
+
+    // 2. Doctor token on GET /api/patient/assistant/history returns 403
+    const doctorHist = await api("/api/patient/assistant/history", { token: tokenDoctor });
+    tracked.equal(doctorHist.status, 403, "Doctor token on GET /api/patient/assistant/history must return 403");
+
+    // 3. Ask response exact key allowlist
+    const askRes = await api("/api/patient/assistant/ask", {
+      method: "POST",
+      token: tokenPatient1d,
+      body: { message: "How many calories in an apple?" },
+    });
+    tracked.equal(askRes.status, 200, "Ask request succeeds with 200");
+    const ASK_ALLOWED_KEYS = [
+      "reply", "answer", "verificationStatus", "food", "conversationId",
+      "trustLabel", "tags", "offlineGuidance", "requiresDoctorReview",
+      "intent", "language", "replyKind"
+    ].sort();
+    const actualAskKeys = Object.keys(askRes.data).sort();
+    tracked.deepEqual(actualAskKeys, ASK_ALLOWED_KEYS, "Ask response keys match exact allowlist");
+    tracked.equal(typeof askRes.data.offlineGuidance, "boolean", "offlineGuidance is top-level boolean");
+
+    // Check forbidden fields in ask response
+    const ASK_FORBIDDEN_FIELDS = [
+      "reviewReasons", "errorDetail", "errorStatus", "toolEvidence",
+      "validationIssues", "suggestedFollowUps", "assistantMsgId", "rowId"
+    ];
+    for (const f of ASK_FORBIDDEN_FIELDS) {
+      tracked.equal(f in askRes.data, false, `Forbidden field '${f}' absent from ask response`);
+    }
+
+    // 4. History item exact key allowlist & forbidden fields absent
+    const histResPatient1d = await api("/api/patient/assistant/history", { token: tokenPatient1d });
+    tracked.equal(histResPatient1d.status, 200, "Patient 1D history returns 200");
+    tracked.ok(histResPatient1d.data.messages.length > 0, "Patient 1D history contains messages");
+
+    const HIST_ALLOWED_KEYS = [
+      "id", "question", "answer", "status", "trustLabel", "tags",
+      "replyKind", "offlineGuidance", "reviewState", "requiresDoctorReview"
+    ].sort();
+
+    const HIST_FORBIDDEN_FIELDS = [
+      "reviewReasons", "reason_code", "reason", "reviewQueueId",
+      "assignedDoctorId", "doctorId", "doctorNotes", "doctor_notes",
+      "errorDetail", "errorStatus", "toolEvidence", "validationIssues", "suggestedFollowUps"
+    ];
+
+    for (const item of histResPatient1d.data.messages) {
+      const itemKeys = Object.keys(item).sort();
+      tracked.deepEqual(itemKeys, HIST_ALLOWED_KEYS, `History item ${item.id} keys match exact allowlist`);
+      for (const f of HIST_FORBIDDEN_FIELDS) {
+        tracked.equal(f in item, false, `Forbidden field '${f}' absent from history item ${item.id}`);
+      }
+    }
+
+    // 5. Doctor approved only with an approval record for that exact message
+    const targetMsg = histResPatient1d.data.messages.find((m: any) => m.id.startsWith("msg-"));
+    tracked.ok(Boolean(targetMsg), "Found message pair to test doctor approval");
+    const rawTargetId = targetMsg.id.replace("msg-", "");
+
+    // Initially, no approval record exists -> trustLabel must NOT be 'Doctor approved'
+    tracked.notEqual(targetMsg.trustLabel, "Doctor approved", "Without approval record, trustLabel is NOT 'Doctor approved'");
+    tracked.notEqual(targetMsg.reviewState, "APPROVED", "Without approval record, reviewState is NOT 'APPROVED'");
+
+    // Record doctor approval
+    chatRepository.recordDoctorApproval({
+      doctorId: doctorId,
+      targetType: "MESSAGE",
+      targetId: rawTargetId,
+      clinicalNotes: "Clinically reviewed and approved",
+    });
+
+    // Re-fetch history: target message MUST now show 'Doctor approved' and reviewState 'APPROVED'
+    const histResAfterApproval = await api("/api/patient/assistant/history", { token: tokenPatient1d });
+    const approvedMsg = histResAfterApproval.data.messages.find((m: any) => m.id === targetMsg.id);
+    tracked.equal(approvedMsg.trustLabel, "Doctor approved", "Message with real doctor approval has trustLabel 'Doctor approved'");
+    tracked.equal(approvedMsg.reviewState, "APPROVED", "Message with real doctor approval has reviewState 'APPROVED'");
+
+    // Another message without approval record must still NOT show 'Doctor approved'
+    const otherMsg = histResAfterApproval.data.messages.find((m: any) => m.id !== targetMsg.id);
+    if (otherMsg) {
+      tracked.notEqual(otherMsg.trustLabel, "Doctor approved", "Unapproved message does not show 'Doctor approved'");
+    }
+
+    // Revoke doctor approval -> trustLabel reverts from 'Doctor approved'
+    chatRepository.revokeDoctorApproval("MESSAGE", rawTargetId);
+    const histResAfterRevoke = await api("/api/patient/assistant/history", { token: tokenPatient1d });
+    const revokedMsg = histResAfterRevoke.data.messages.find((m: any) => m.id === targetMsg.id);
+    tracked.notEqual(revokedMsg.trustLabel, "Doctor approved", "Revoked message no longer shows 'Doctor approved'");
+
+    // 6. Offline reply with a pending review returns trustLabel null with reviewState PENDING
+    // Insert a user query and an offline fallback message flagged for review (e.g. dialysis query)
+    const convOfflineId = chatRepository.createConversation(patient1dId);
+    chatRepository.addMessage({
+      conversationId: convOfflineId,
+      userId: patient1dId,
+      role: "user",
+      content: "Can I drink 3L water on dialysis?",
+    });
+    const offlineAssistantMsgId = chatRepository.addMessage({
+      conversationId: convOfflineId,
+      userId: patient1dId,
+      role: "assistant",
+      content: "Please consult your nephrologist regarding strict fluid restrictions on dialysis.",
+      intent: "high_risk_medical",
+      trustLabel: null,
+      isOfflineGuidance: true,
+      replyKind: "SPECIAL_POPULATION",
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patient1dId,
+      conversationId: convOfflineId,
+      messageId: offlineAssistantMsgId,
+      reviewReasons: ["SPECIAL_POPULATION_FLAGGED"],
+      assignedDoctorId: doctorId,
+    });
+
+    const histResOffline = await api("/api/patient/assistant/history", { token: tokenPatient1d });
+    tracked.equal(histResOffline.status, 200, "Patient 1D history returns 200 after offline review message");
+    const offlinePendingItem = histResOffline.data.messages.find(
+      (m: any) => m.id === `msg-${offlineAssistantMsgId}`
+    );
+    tracked.ok(Boolean(offlinePendingItem), "Found offline message in history");
+    tracked.equal(offlinePendingItem.trustLabel, null, "Offline reply with pending review has trustLabel null");
+    tracked.equal(offlinePendingItem.reviewState, "PENDING", "Offline reply with pending review has reviewState PENDING");
+    tracked.equal(offlinePendingItem.requiresDoctorReview, true, "Offline reply with pending review has requiresDoctorReview true");
+    tracked.equal(offlinePendingItem.offlineGuidance, true, "Offline reply with pending review has offlineGuidance true");
+
+    // 7. A patient cannot read another patient's history (isolation)
+    const histResCkd = await api("/api/patient/assistant/history", { token: tokenPatientCkd });
+    tracked.equal(histResCkd.status, 200, "Patient CKD history returns 200");
+    const patient1dMessageIds = new Set(histResOffline.data.messages.map((m: any) => m.id));
+    const patientCkdMessageIds = new Set(histResCkd.data.messages.map((m: any) => m.id));
+    for (const id of patient1dMessageIds) {
+      tracked.equal(patientCkdMessageIds.has(id), false, `Patient CKD history must not contain Patient 1D message ${id}`);
+    }
+    for (const id of patientCkdMessageIds) {
+      tracked.equal(patient1dMessageIds.has(id), false, `Patient 1D history must not contain Patient CKD message ${id}`);
+    }
 
     // Allow any pending async stream flushes to drain before printing the final pass banner
     await new Promise((r) => setTimeout(r, 50));

@@ -106,6 +106,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
             conversationId: requestedConvId || null,
             trustLabel: null,
             tags: ["Safety guidance"],
+            offlineGuidance: true,
             requiresDoctorReview: false,
             intent: "high_risk_medical",
             language: emergency.language,
@@ -234,6 +235,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         conversationId,
         trustLabel: safeTrustLabel,
         tags: response.tags,
+        offlineGuidance: response.offlineGuidance,
         requiresDoctorReview: response.requiresDoctorReview,
         intent: response.intent,
         language: response.language,
@@ -250,16 +252,54 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
   router.get("/history", (req: Request, res: Response) => {
     try {
       const userId = req.user!.id;
+
+      const checkLegacyApproval = db.prepare(
+        "SELECT 1 FROM doctor_approvals WHERE target_type = 'LEGACY_CHAT' AND target_id = ? LIMIT 1"
+      );
+      const checkLegacyQueue = db.prepare(
+        "SELECT status FROM review_queue WHERE item_type = 'CHAT' AND item_id = ? ORDER BY id DESC LIMIT 1"
+      );
+
+      const checkMessageApproval = db.prepare(
+        "SELECT 1 FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ? LIMIT 1"
+      );
+      const checkMessageQueue = db.prepare(
+        "SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? ORDER BY id DESC LIMIT 1"
+      );
+
       const legacyRows = (db.prepare("SELECT id, question, answer, status FROM chat WHERE user_id = ? ORDER BY id ASC").all(userId) as any[])
-        .map(r => ({
-          id: `legacy-${r.id}`,
-          question: r.question,
-          answer: r.answer,
-          status: r.status === "VERIFIED" ? "PENDING" : r.status,
-        }));
+        .map(r => {
+          const hasApproval = Boolean(checkLegacyApproval.get(String(r.id)));
+          const queueItem = checkLegacyQueue.get(String(r.id)) as any;
+
+          let reviewState: "NONE" | "PENDING" | "APPROVED" | "REVOKED" = "NONE";
+          if (hasApproval) {
+            reviewState = "APPROVED";
+          } else if (queueItem) {
+            if (queueItem.status === "PENDING") reviewState = "PENDING";
+            else if (queueItem.status === "APPROVED") reviewState = "APPROVED";
+            else if (queueItem.status === "REJECTED") reviewState = "REVOKED";
+          }
+
+          const trustLabel = hasApproval ? "Doctor approved" : null;
+          const requiresDoctorReview = reviewState === "PENDING";
+
+          return {
+            id: `legacy-${r.id}`,
+            question: r.question,
+            answer: r.answer,
+            status: r.status === "VERIFIED" ? "PENDING" : r.status,
+            trustLabel,
+            tags: [] as string[],
+            replyKind: null,
+            offlineGuidance: false,
+            reviewState,
+            requiresDoctorReview,
+          };
+        });
 
       const messages = db.prepare(`
-        SELECT id, role, content, trust_label, is_offline_guidance 
+        SELECT id, role, content, intent, trust_label, is_offline_guidance, reply_kind, escalation_status 
         FROM messages WHERE user_id = ? ORDER BY id ASC
       `).all(userId) as any[];
 
@@ -268,11 +308,41 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         if (messages[i].role === "user" && messages[i + 1]?.role === "assistant") {
           const u = messages[i];
           const a = messages[i + 1];
+
+          const hasApproval = Boolean(checkMessageApproval.get(String(a.id)));
+          const queueItem = checkMessageQueue.get(String(a.id)) as any;
+
+          let reviewState: "NONE" | "PENDING" | "APPROVED" | "REVOKED" = "NONE";
+          if (hasApproval) {
+            reviewState = "APPROVED";
+          } else if (queueItem) {
+            if (queueItem.status === "PENDING") reviewState = "PENDING";
+            else if (queueItem.status === "APPROVED") reviewState = "APPROVED";
+            else if (queueItem.status === "REJECTED") reviewState = "REVOKED";
+          }
+
+          const trustLabel = hasApproval ? "Doctor approved" : (a.trust_label ?? null);
+          const requiresDoctorReview = reviewState === "PENDING";
+
+          const tags: string[] = [];
+          if (Boolean(a.is_offline_guidance)) {
+            tags.push("Offline guidance");
+          }
+          if (a.reply_kind === "EMERGENCY" || a.intent === "high_risk_medical") {
+            tags.push("Safety guidance");
+          }
+
           paired.push({
             id: `msg-${a.id}`,
             question: u.content,
             answer: a.content,
             status: a.trust_label === "Needs review" ? "NEEDS_REVIEW" : "PENDING",
+            trustLabel,
+            tags,
+            replyKind: a.reply_kind ?? null,
+            offlineGuidance: Boolean(a.is_offline_guidance),
+            reviewState,
+            requiresDoctorReview,
           });
           i++;
         }
