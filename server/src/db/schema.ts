@@ -100,6 +100,7 @@ CREATE TABLE IF NOT EXISTS messages (
   content TEXT NOT NULL,
   intent TEXT DEFAULT NULL,
   trust_label TEXT DEFAULT NULL,
+  original_trust_label TEXT DEFAULT NULL,
   is_offline_guidance INTEGER NOT NULL DEFAULT 0,
   related_plan_id TEXT DEFAULT NULL,
   escalation_status TEXT NOT NULL DEFAULT 'NONE',
@@ -415,6 +416,7 @@ export function runAdditiveMigrations1c2b(targetDb: typeof db = db) {
         content TEXT NOT NULL,
         intent TEXT DEFAULT NULL,
         trust_label TEXT DEFAULT NULL,
+  original_trust_label TEXT DEFAULT NULL,
         is_offline_guidance INTEGER NOT NULL DEFAULT 0,
         related_plan_id TEXT DEFAULT NULL,
         escalation_status TEXT NOT NULL DEFAULT 'NONE',
@@ -493,6 +495,12 @@ export function runAdditiveMigrationsStep6(targetDb: typeof db = db) {
   const reviewQueueCols = (targetDb.prepare("PRAGMA table_info(review_queue)").all() as { name: string }[]).map(c => c.name);
   if (!reviewQueueCols.includes("question_message_id")) {
     targetDb.exec("ALTER TABLE review_queue ADD COLUMN question_message_id INTEGER DEFAULT NULL;");
+  }
+
+  const messageCols = (targetDb.prepare("PRAGMA table_info(messages)").all() as { name: string }[]).map(c => c.name);
+  if (!messageCols.includes("original_trust_label")) {
+    targetDb.exec("ALTER TABLE messages ADD COLUMN original_trust_label TEXT DEFAULT NULL;");
+    targetDb.exec("UPDATE messages SET original_trust_label = trust_label WHERE original_trust_label IS NULL AND (trust_label IS NULL OR trust_label != 'Doctor approved');");
   }
 }
 

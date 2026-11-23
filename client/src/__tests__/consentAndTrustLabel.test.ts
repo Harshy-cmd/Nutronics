@@ -126,4 +126,13 @@ describe("Language Resolver & i18n Fallback", () => {
     const fallback = getAssistantStrings("de");
     expect(fallback.agreeButton).toBe("I agree");
   });
+
+  it("ensures careTeamRejectedNotice contains no literal [REVIEW] placeholder", () => {
+    const en = getAssistantStrings("en");
+    const hi = getAssistantStrings("hi");
+    const kn = getAssistantStrings("kn");
+    expect(en.careTeamRejectedNotice.includes("[REVIEW]")).toBe(false);
+    expect(hi.careTeamRejectedNotice.includes("[REVIEW]")).toBe(false);
+    expect(kn.careTeamRejectedNotice.includes("[REVIEW]")).toBe(false);
+  });
 });

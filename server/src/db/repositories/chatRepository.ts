@@ -107,24 +107,50 @@ export const chatRepository = {
     relatedPlanId?: string | null;
     escalationStatus?: string;
   }): number {
-    const info = db.prepare(`
-      INSERT INTO messages(
-        conversation_id, user_id, role, content, 
-        intent, trust_label, is_offline_guidance, reply_kind,
-        related_plan_id, escalation_status
-      ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      params.conversationId,
-      params.userId,
-      params.role,
-      params.content,
-      params.intent ?? null,
-      params.trustLabel ?? null,
-      params.isOfflineGuidance ? 1 : 0,
-      params.replyKind ?? null,
-      params.relatedPlanId ?? null,
-      params.escalationStatus ?? "NONE"
-    );
+    const hasOriginalTrustLabel = (db.prepare("PRAGMA table_info(messages)").all() as { name: string }[])
+      .some(c => c.name === "original_trust_label");
+
+    let info: { lastInsertRowid: number | bigint };
+    if (hasOriginalTrustLabel) {
+      info = db.prepare(`
+        INSERT INTO messages(
+          conversation_id, user_id, role, content, 
+          intent, trust_label, original_trust_label, is_offline_guidance, reply_kind,
+          related_plan_id, escalation_status
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        params.conversationId,
+        params.userId,
+        params.role,
+        params.content,
+        params.intent ?? null,
+        params.trustLabel ?? null,
+        params.trustLabel ?? null,
+        params.isOfflineGuidance ? 1 : 0,
+        params.replyKind ?? null,
+        params.relatedPlanId ?? null,
+        params.escalationStatus ?? "NONE"
+      );
+    } else {
+      info = db.prepare(`
+        INSERT INTO messages(
+          conversation_id, user_id, role, content, 
+          intent, trust_label, is_offline_guidance, reply_kind,
+          related_plan_id, escalation_status
+        ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        params.conversationId,
+        params.userId,
+        params.role,
+        params.content,
+        params.intent ?? null,
+        params.trustLabel ?? null,
+        params.isOfflineGuidance ? 1 : 0,
+        params.replyKind ?? null,
+        params.relatedPlanId ?? null,
+        params.escalationStatus ?? "NONE"
+      );
+    }
 
     db.prepare(`
       UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = ?
@@ -535,6 +561,16 @@ export const chatRepository = {
         WHERE item_type = 'MESSAGE' AND item_id = ?
       `).run(cleanNote, String(messageId));
 
+      const hasOriginalTrustLabel = (db.prepare("PRAGMA table_info(messages)").all() as { name: string }[])
+        .some(c => c.name === "original_trust_label");
+      if (hasOriginalTrustLabel) {
+        db.prepare(`
+          UPDATE messages 
+          SET original_trust_label = trust_label 
+          WHERE id = ? AND original_trust_label IS NULL AND (trust_label IS NULL OR trust_label != 'Doctor approved')
+        `).run(messageId);
+      }
+
       db.prepare(`
         UPDATE messages SET trust_label = 'Doctor approved' WHERE id = ?
       `).run(messageId);
@@ -749,8 +785,8 @@ export const chatRepository = {
       `).get(messageId) as any;
 
       const hasLegacyApproval = db.prepare(`
-        SELECT 1 FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?
-      `).get(String(messageId));
+        SELECT * FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?
+      `).get(String(messageId)) as any;
 
       const isPending = (latestEvent?.action === "REVOKE" || (!latestEvent && primaryRow.status === "PENDING")) && !hasLegacyApproval;
 
@@ -758,6 +794,24 @@ export const chatRepository = {
         const err = new Error("Item is already pending review.") as any;
         err.status = 409;
         throw err;
+      }
+
+      // If legacy approval exists without any prior APPROVE event, record an APPROVE event first
+      const hasApproveEvent = db.prepare(`
+        SELECT 1 FROM review_events WHERE message_id = ? AND action = 'APPROVE' LIMIT 1
+      `).get(messageId);
+
+      if (hasLegacyApproval && !hasApproveEvent) {
+        db.prepare(`
+          INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note)
+          VALUES(?, ?, ?, ?, 'APPROVE', ?)
+        `).run(
+          primaryRow?.id ?? null,
+          messageId,
+          patientId,
+          hasLegacyApproval.doctor_id || params.doctorId,
+          hasLegacyApproval.clinical_notes || "Legacy doctor approval"
+        );
       }
 
       db.prepare(`
@@ -771,9 +825,22 @@ export const chatRepository = {
         WHERE item_type = 'MESSAGE' AND item_id = ?
       `).run(String(messageId));
 
+      const hasOriginalTrustLabel = (db.prepare("PRAGMA table_info(messages)").all() as { name: string }[])
+        .some(c => c.name === "original_trust_label");
+
+      let restoredLabel: string | null = null;
+      if (hasOriginalTrustLabel) {
+        const msgRow = db.prepare(`
+          SELECT original_trust_label FROM messages WHERE id = ?
+        `).get(messageId) as any;
+        restoredLabel = msgRow?.original_trust_label ?? null;
+      } else {
+        restoredLabel = primaryRow?.reason_code && primaryRow.reason_code !== "LEGACY" ? "Needs review" : null;
+      }
+
       db.prepare(`
-        UPDATE messages SET trust_label = 'Needs review' WHERE id = ?
-      `).run(messageId);
+        UPDATE messages SET trust_label = ? WHERE id = ?
+      `).run(restoredLabel, messageId);
 
       db.prepare(`
         DELETE FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?

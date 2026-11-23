@@ -141,7 +141,7 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     careTeamPendingReviewNotice: "समीक्षा के लिए आपकी देखभाल टीम को भेजा गया।",
     careTeamOfflineAiOffNotice: "एआई उत्तर बंद हैं, इसलिए यह सामान्य मार्गदर्शन है।",
     careTeamRejectedNotice:
-      "[REVIEW] एक चिकित्सक ने इस उत्तर की समीक्षा की और इसकी पुष्टि नहीं कर सके। कृपया अपनी देखभाल टीम से संपर्क करें।",
+      "एक चिकित्सक ने इस उत्तर की समीक्षा की और इसकी पुष्टि नहीं कर सके। कृपया अपनी देखभाल टीम से संपर्क करें।",
     emergencyTitle: "आपातकालीन चिकित्सा मार्गदर्शन",
     emergencySubtitle: "तत्काल चिकित्सा सहायता की आवश्यकता हो सकती है",
     emergencyCallAction: "कॉल करें",
@@ -191,7 +191,7 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
     careTeamPendingReviewNotice: "ಪರಿಶೀಲನೆಗಾಗಿ ನಿಮ್ಮ ಆರೈಕೆ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಲಾಗಿದೆ.",
     careTeamOfflineAiOffNotice: "ಎಐ ಉತ್ತರಗಳು ಆಫ್ ಆಗಿವೆ, ಆದ್ದರಿಂದ ಇದು ಸಾಮಾನ್ಯ ಮಾರ್ಗದರ್ಶನವಾಗಿದೆ.",
     careTeamRejectedNotice:
-      "[REVIEW] ಒಬ್ಬ ವೈದ್ಯರು ಈ ಉತ್ತರವನ್ನು ಪರಿಶೀಲಿಸಿದ್ದಾರೆ ಮತ್ತು ದೃಢೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಆರೈಕೆ ತಂಡವನ್ನು ಸಂಪರ್ಕಿಸಿ.",
+      "ಒಬ್ಬ ವೈದ್ಯರು ಈ ಉತ್ತರವನ್ನು ಪರಿಶೀಲಿಸಿದ್ದಾರೆ ಮತ್ತು ದೃಢೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಆರೈಕೆ ತಂಡವನ್ನು ಸಂಪರ್ಕಿಸಿ.",
     emergencyTitle: "ತುರ್ತು ವೈದ್ಯಕೀಯ ಮಾರ್ಗದರ್ಶನ",
     emergencySubtitle: "ತಕ್ಷಣದ ವೈದ್ಯಕೀಯ ಕ್ರಮದ ಅಗತ್ಯವಿರಬಹುದು",
     emergencyCallAction: "ಕರೆ ಮಾಡಿ",

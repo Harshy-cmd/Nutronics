@@ -642,6 +642,12 @@ async function runTestSuite() {
     tracked.ok(legacyEventsAfterRevoke, "review_events row created after revoking legacy item");
     tracked.equal(legacyEventsAfterRevoke.action, "REVOKE", "Latest event action is REVOKE");
 
+    // Audit trail: verify APPROVE was written before REVOKE for legacy row
+    const allLegacyEvents = db.prepare("SELECT action, note FROM review_events WHERE message_id = ? ORDER BY id ASC").all(aMsgLegacy) as any[];
+    tracked.equal(allLegacyEvents.length, 2, "review_events has exactly 2 events (APPROVE, REVOKE) for legacy item");
+    tracked.equal(allLegacyEvents[0].action, "APPROVE", "First event is APPROVE for the legacy approval");
+    tracked.equal(allLegacyEvents[1].action, "REVOKE", "Second event is REVOKE");
+
     const stateAfterRevoke = chatRepository.getMessageReviewState(aMsgLegacy);
     tracked.equal(stateAfterRevoke, "PENDING", "State after revoke is PENDING");
     tracked.equal(chatRepository.isMessageDoctorApproved(aMsgLegacy), false, "isMessageDoctorApproved is false after revoke");
@@ -702,6 +708,70 @@ async function runTestSuite() {
     tracked.equal(msgLegacyReFlaggedHist.reviewState, "PENDING", "A message re-flagged after approval returns to PENDING in history");
     tracked.equal(msgLegacyReFlaggedHist.trustLabel, "Needs review", "Re-flagged message trustLabel returns to 'Needs review'");
     console.log("✓ Legacy doctor_approvals lifecycle (approve, revoke, re-approve, re-flag) verified 100%");
+
+    // --- SECTION 11: Null Trust Label Preservation (Null stays null on revoke) ---
+    console.log("\n--- SECTION 11: Null Trust Label Preservation (Null stays null on revoke) ---");
+    const uMsgNull = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "user",
+      content: "General query with offline guidance",
+    });
+    const aMsgNull = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "General offline nutrition guidance with no claims.",
+      trustLabel: null,
+      intent: "general_nutrition",
+      isOfflineGuidance: true,
+    });
+
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgNull,
+      questionMessageId: uMsgNull,
+      reviewReasons: ["CLINICAL_DISCRETION"],
+      assignedDoctorId: docAId,
+    });
+
+    // Verify initial trust_label is null
+    const initialMsgNull = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgNull) as any;
+    tracked.equal(initialMsgNull.trust_label, null, "Initial message trust_label is null");
+
+    // Approve via route
+    const resApproveNull = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgNull}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Approved null label item" }),
+    });
+    tracked.equal(resApproveNull.status, 200, "Approve null label item succeeds with 200");
+
+    const msgNullApproved = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgNull) as any;
+    tracked.equal(msgNullApproved.trust_label, "Doctor approved", "Approved message trust_label updated to 'Doctor approved'");
+
+    // Revoke approval
+    const resRevokeNull = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgNull}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Revoked null label item" }),
+    });
+    tracked.equal(resRevokeNull.status, 200, "Revoke null label item succeeds with 200");
+
+    // Message trust_label MUST restore to original null (null stays null)
+    const msgNullRevoked = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgNull) as any;
+    tracked.equal(msgNullRevoked.trust_label, null, "Revoking approval restores original null trust_label (null stays null)");
+
+    // Patient history must reflect trustLabel: null
+    const resPatHistoryNullRevoked = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    const patHistoryNullRevoked = await resPatHistoryNullRevoked.json();
+    const msgNullHist = patHistoryNullRevoked.messages.find((m: any) => m.id === `msg-${aMsgNull}`);
+    tracked.equal(msgNullHist.trustLabel, null, "Patient history reflects null trustLabel after revoke");
+    tracked.equal(msgNullHist.reviewState, "PENDING", "Patient history reflects reviewState PENDING after revoke");
+    console.log("✓ Null trust label preservation verified (null stays null on revoke)");
 
   } finally {
     server.close();
