@@ -57,3 +57,24 @@ export interface ConsentResponse {
     kn?: string;
   };
 }
+
+export interface DoctorReviewEvent {
+  id: number;
+  action: "APPROVE" | "REJECT" | "REVOKE";
+  note: string | null;
+  createdAt: string;
+}
+
+export interface DoctorReviewItem {
+  id: number;
+  messageId: number;
+  patientId: string;
+  patientName: string;
+  question: string;
+  answer: string;
+  primaryReason: string;
+  joinedReasons: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  createdAt: string;
+  latestEvent: DoctorReviewEvent | null;
+}
