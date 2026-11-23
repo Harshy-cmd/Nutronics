@@ -450,4 +450,51 @@ export function runAdditiveMigrations1c2b(targetDb: typeof db = db) {
   }
 }
 
+// --------------------------------------------------------------------------
+// Step 6 Additive Migrations: review_events table & question_message_id
+// --------------------------------------------------------------------------
+export function runAdditiveMigrationsStep6(targetDb: typeof db = db) {
+  const tables = (targetDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(t => t.name);
+
+  if (!tables.includes("review_events")) {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS review_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        queue_item_id INTEGER DEFAULT NULL,
+        message_id INTEGER NOT NULL,
+        patient_id TEXT NOT NULL,
+        doctor_id TEXT NOT NULL,
+        action TEXT NOT NULL, -- 'APPROVE' | 'REJECT' | 'REVOKE'
+        note TEXT DEFAULT NULL, -- max 1000 chars
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(patient_id) REFERENCES users(id),
+        FOREIGN KEY(doctor_id) REFERENCES users(id)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_review_events_message ON review_events(message_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_review_events_queue_item ON review_events(queue_item_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_review_events_patient ON review_events(patient_id);
+      CREATE INDEX IF NOT EXISTS idx_review_events_doctor ON review_events(doctor_id);
+
+      CREATE TRIGGER IF NOT EXISTS prevent_review_events_update
+      BEFORE UPDATE ON review_events
+      BEGIN
+        SELECT RAISE(FAIL, 'review_events is append-only and cannot be updated');
+      END;
+
+      CREATE TRIGGER IF NOT EXISTS prevent_review_events_delete
+      BEFORE DELETE ON review_events
+      BEGIN
+        SELECT RAISE(FAIL, 'review_events is append-only and cannot be deleted');
+      END;
+    `);
+  }
+
+  const reviewQueueCols = (targetDb.prepare("PRAGMA table_info(review_queue)").all() as { name: string }[]).map(c => c.name);
+  if (!reviewQueueCols.includes("question_message_id")) {
+    targetDb.exec("ALTER TABLE review_queue ADD COLUMN question_message_id INTEGER DEFAULT NULL;");
+  }
+}
+
 runAdditiveMigrations1c2b(db);
+runAdditiveMigrationsStep6(db);

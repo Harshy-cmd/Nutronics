@@ -148,7 +148,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
       }
 
       // 6. Persist user message
-      chatRepository.addMessage({
+      const userMsgId = chatRepository.addMessage({
         conversationId,
         userId,
         role: "user",
@@ -191,6 +191,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
           userId,
           conversationId,
           messageId: assistantMsgId,
+          questionMessageId: userMsgId,
           reviewReasons: response.reviewReasons,
           assignedDoctorId,
         });

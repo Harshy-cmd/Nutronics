@@ -148,10 +148,34 @@ export const chatRepository = {
     conversationId?: string | null;
     itemType: "CHAT" | "DIET_PLAN" | "MESSAGE";
     itemId: string;
+    questionMessageId?: number | null;
     reasonCode: string;
     flaggedReason?: string | null;
     assignedDoctorId?: string | null;
   }): boolean {
+    const hasQuestionMsgCol = (db.prepare("PRAGMA table_info(review_queue)").all() as { name: string }[])
+      .some(c => c.name === "question_message_id");
+
+    if (hasQuestionMsgCol) {
+      const res = db.prepare(`
+        INSERT OR IGNORE INTO review_queue(
+          user_id, conversation_id, item_type, item_id, 
+          question_message_id,
+          status, reason_code, reason, assigned_doctor_id
+        ) VALUES(?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)
+      `).run(
+        params.userId,
+        params.conversationId ?? null,
+        params.itemType,
+        params.itemId,
+        params.questionMessageId ?? null,
+        params.reasonCode,
+        params.flaggedReason ?? null,
+        params.assignedDoctorId ?? null
+      );
+      return res.changes > 0;
+    }
+
     const res = db.prepare(`
       INSERT OR IGNORE INTO review_queue(
         user_id, conversation_id, item_type, item_id, 
@@ -173,6 +197,7 @@ export const chatRepository = {
     userId: string;
     conversationId?: string | null;
     messageId: string | number;
+    questionMessageId?: number | null;
     reviewReasons: string[];
     assignedDoctorId?: string | null;
   }): boolean {
@@ -190,6 +215,7 @@ export const chatRepository = {
       conversationId: params.conversationId,
       itemType: "MESSAGE",
       itemId: String(params.messageId),
+      questionMessageId: params.questionMessageId,
       reasonCode: primaryReason,
       flaggedReason: joinedReasons,
       assignedDoctorId: params.assignedDoctorId,
