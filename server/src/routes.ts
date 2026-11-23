@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { db } from "./db/schema.js";
 import { auth, roles } from "./middleware/auth.js";
 import { chatRepository } from "./db/repositories/chatRepository.js";
+import { escapeCsvCell } from "./utils/csv.js";
 
 const all = (sql: string, ...args: any[]) => db.prepare(sql).all(...args);
 const get = (sql: string, ...args: any[]) =>
@@ -112,13 +113,12 @@ export function attachRoutes(app: Express) {
       "patient",
       patient.id,
     );
-    const escapeCell = (v: unknown) => `"${String(v ?? '').replaceAll('"', '""')}"`;
     const lines = ['section,record_json'];
-    lines.push(`"patient",${escapeCell(JSON.stringify(patient))}`);
-    for (const l of logs) lines.push(`"log",${escapeCell(JSON.stringify(l))}`);
-    for (const m of meals) lines.push(`"meal",${escapeCell(JSON.stringify(m))}`);
-    for (const r of records) lines.push(`"record",${escapeCell(JSON.stringify(r))}`);
-    for (const s of sos) lines.push(`"sos",${escapeCell(JSON.stringify(s))}`);
+    lines.push(`${escapeCsvCell("patient")},${escapeCsvCell(JSON.stringify(patient))}`);
+    for (const l of logs) lines.push(`${escapeCsvCell("log")},${escapeCsvCell(JSON.stringify(l))}`);
+    for (const m of meals) lines.push(`${escapeCsvCell("meal")},${escapeCsvCell(JSON.stringify(m))}`);
+    for (const r of records) lines.push(`${escapeCsvCell("record")},${escapeCsvCell(JSON.stringify(r))}`);
+    for (const s of sos) lines.push(`${escapeCsvCell("sos")},${escapeCsvCell(JSON.stringify(s))}`);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="patient-${patient.id}-export.csv"`);
     res.send(lines.join('\r\n'));

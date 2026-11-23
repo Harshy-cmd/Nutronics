@@ -24,6 +24,7 @@ import { createAssistantRouter, type AssistantRouterOptions } from './routes/ass
 import { GeminiProvider } from './services/llm/geminiProvider.js';
 import { consentRouter } from './routes/consent.js';
 import { downloadRecordObject } from './services/recordStorageService.js';
+import { escapeCsvCell } from './utils/csv.js';
 
 fs.mkdirSync(config.uploadsPath, { recursive: true });
 
@@ -318,12 +319,11 @@ app.get('/api/patient/export.csv', (req, res) => {
     rows('SELECT id,created_at FROM sos WHERE user_id=? ORDER BY id', userId),
     rows('SELECT id,message,read,created_at FROM notifications WHERE user_id=? ORDER BY id', userId),
   ];
-  const escapeCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
   const lines = ['section,record_json'];
   const names = ['profile', 'logs', 'reminders', 'meals', 'conversations', 'records', 'contacts', 'sos', 'notifications'];
   for (const [index, recs] of sections.entries()) {
     for (const record of (recs as any[])) {
-      lines.push(`${escapeCell(names[index])},${escapeCell(JSON.stringify(record))}`);
+      lines.push(`${escapeCsvCell(names[index])},${escapeCsvCell(JSON.stringify(record))}`);
     }
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
