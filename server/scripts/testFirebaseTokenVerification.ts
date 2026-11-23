@@ -92,9 +92,34 @@ async function runTest() {
     /Malformed Firebase token|Unsupported Firebase token signature/,
     "Expected rejection for malformed token"
   );
-  console.log("✓ Malformed / unsigned token rejected");
+  console.log("✓ Malformed token rejected");
 
-  // 7. Invalid signature (tampered payload) -> throws 'Invalid Firebase token signature'
+  // 7. Unsigned token with alg: 'none' -> throws 'Unsupported Firebase token signature'
+  const algNoneHeader = { alg: "none" };
+  const encNoneHeader = Buffer.from(JSON.stringify(algNoneHeader)).toString("base64url");
+  const encNoneClaims = Buffer.from(JSON.stringify(baseValidClaims)).toString("base64url");
+  const algNoneToken = `${encNoneHeader}.${encNoneClaims}.`;
+  await assert.rejects(
+    () => verifyFirebaseIdToken(algNoneToken, testProjectId),
+    /Unsupported Firebase token signature/,
+    "Expected rejection for unsigned token with alg none"
+  );
+  console.log("✓ Unsigned token (alg none) rejected with 'Unsupported Firebase token signature'");
+
+  // 8. Token signed with non-RS256 algorithm (e.g. HS256) -> throws 'Unsupported Firebase token signature'
+  const hs256Header = { alg: "HS256", kid: testKid };
+  const encHs256Header = Buffer.from(JSON.stringify(hs256Header)).toString("base64url");
+  const encHs256Claims = Buffer.from(JSON.stringify(baseValidClaims)).toString("base64url");
+  const hs256Signature = crypto.createHmac("sha256", "secret-key").update(`${encHs256Header}.${encHs256Claims}`).digest("base64url");
+  const hs256Token = `${encHs256Header}.${encHs256Claims}.${hs256Signature}`;
+  await assert.rejects(
+    () => verifyFirebaseIdToken(hs256Token, testProjectId),
+    /Unsupported Firebase token signature/,
+    "Expected rejection for token signed with non-RS256 algorithm"
+  );
+  console.log("✓ Non-RS256 algorithm (HS256) rejected with 'Unsupported Firebase token signature'");
+
+  // 9. Invalid signature (tampered payload) -> throws 'Invalid Firebase token signature'
   const tamperedToken = `${validToken.split(".")[0]}.${Buffer.from(JSON.stringify({ ...baseValidClaims, sub: "attacker-id" })).toString("base64url")}.${validToken.split(".")[2]}`;
   await assert.rejects(
     () => verifyFirebaseIdToken(tamperedToken, testProjectId),
@@ -102,6 +127,31 @@ async function runTest() {
     "Expected rejection for tampered signature"
   );
   console.log("✓ Tampered signature rejected with 'Invalid Firebase token signature'");
+
+  // 10. Production guard on test-only setter
+  const prevEnv = process.env.NODE_ENV;
+  try {
+    process.env.NODE_ENV = "production";
+    assert.throws(
+      () => setFirebaseSigningKeysForTesting([jwkPublic]),
+      /setFirebaseSigningKeysForTesting cannot be called in production/,
+      "Expected error when calling test setter in production"
+    );
+    console.log("✓ setFirebaseSigningKeysForTesting is strictly blocked under NODE_ENV=production");
+  } finally {
+    process.env.NODE_ENV = prevEnv;
+  }
+
+  // 11. Key cache expiry
+  // Re-seed with a past TTL (already expired)
+  setFirebaseSigningKeysForTesting([jwkPublic], -1);
+  // An expired cache causes getSigningKeys to re-fetch from Google (where testKid is absent or network fails offline)
+  await assert.rejects(
+    () => verifyFirebaseIdToken(validToken, testProjectId),
+    /Firebase token signing key was not found|Could not retrieve Firebase signing keys|fetch failed/,
+    "Expected cache miss and network re-fetch attempt when cached keys are expired"
+  );
+  console.log("✓ Cached signing keys strictly expire and trigger re-fetch");
 
   console.log("\n=======================================================");
   console.log("✓ ALL OFFLINE FIREBASE/GOOGLE TOKEN TESTS PASSED (100%)");

@@ -18,6 +18,9 @@ let cachedKeys: FirebaseJwk[] = [];
 let cacheExpiresAt = 0;
 
 export function setFirebaseSigningKeysForTesting(keys: FirebaseJwk[], expiresInSeconds = 3600) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('setFirebaseSigningKeysForTesting cannot be called in production');
+  }
   cachedKeys = keys;
   cacheExpiresAt = Date.now() + expiresInSeconds * 1000;
 }
