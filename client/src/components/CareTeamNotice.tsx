@@ -36,7 +36,12 @@ export function CareTeamNotice({
   let message: string | null = null;
   let variantKey: string | null = null;
 
-  if (parsedLabel === "Needs review") {
+  if (reviewState === "REJECTED") {
+    message =
+      strings.careTeamRejectedNotice ||
+      "A clinician reviewed this answer and could not confirm it. Please contact your care team.";
+    variantKey = "rejected";
+  } else if (parsedLabel === "Needs review") {
     message =
       strings.careTeamNeedsReviewNotice ||
       "A clinician may review this answer. Please check with your care team before changing your diet or medicines.";
@@ -62,9 +67,9 @@ export function CareTeamNotice({
       role="note"
       className={`care-team-notice text-xs rounded-lg p-3 leading-relaxed border ${className}`.trim()}
       style={{
-        backgroundColor: "#f8fafc",
-        color: "#334155",
-        borderColor: "#e2e8f0",
+        backgroundColor: variantKey === "rejected" ? "#fef2f2" : "#f8fafc",
+        color: variantKey === "rejected" ? "#991b1b" : "#334155",
+        borderColor: variantKey === "rejected" ? "#fecaca" : "#e2e8f0",
       }}
       data-testid={`care-team-notice-${variantKey}`}
     >

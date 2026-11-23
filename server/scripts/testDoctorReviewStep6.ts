@@ -580,6 +580,129 @@ async function runTestSuite() {
     }
     console.log("✓ Content-free protection verified: zero clinical notes or doctor IDs leaked in patient history");
 
+    // --------------------------------------------------------------------------
+    // SECTION 10: Legacy doctor_approvals Row Lifecycle & Re-flagging
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 10: Legacy doctor_approvals Row Lifecycle & Re-flagging ---");
+
+    // 1. Create a pair of user/assistant messages for Patient A
+    const qMsgLegacy = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "user",
+      content: "Is brown rice safe for CKD stage 3?",
+    });
+
+    const aMsgLegacy = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Brown rice contains higher phosphorus than white rice; monitor portion size.",
+      trustLabel: "Needs review",
+      intent: "food_nutrition",
+    });
+
+    // 2. Insert ONLY a legacy doctor_approvals row (zero review_events, zero review_queue rows)
+    db.prepare(`
+      INSERT INTO doctor_approvals(doctor_id, target_type, target_id, clinical_notes)
+      VALUES(?, 'MESSAGE', ?, 'Legacy doctor approval')
+    `).run(docAId, String(aMsgLegacy));
+
+    // Verify 0 review_events rows for this message
+    const initialEvents = db.prepare("SELECT COUNT(*) as cnt FROM review_events WHERE message_id = ?").get(aMsgLegacy) as any;
+    tracked.equal(initialEvents.cnt, 0, "Initial review_events count is 0");
+
+    // State must be APPROVED via legacy doctor_approvals
+    const stateLegacy = chatRepository.getMessageReviewState(aMsgLegacy);
+    tracked.equal(stateLegacy, "APPROVED", "Message with only legacy doctor_approvals has state APPROVED");
+    tracked.ok(chatRepository.isMessageDoctorApproved(aMsgLegacy), "isMessageDoctorApproved returns true for legacy approval");
+
+    // Check in patient history
+    const resPatHistoryLegacy = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    const patHistoryLegacy = await resPatHistoryLegacy.json();
+    const msgLegacyHist = patHistoryLegacy.messages.find((m: any) => m.id === `msg-${aMsgLegacy}`);
+    tracked.ok(msgLegacyHist, "Legacy message found in patient history");
+    tracked.equal(msgLegacyHist.trustLabel, "Doctor approved", "Patient history reflects 'Doctor approved' for legacy row");
+    tracked.equal(msgLegacyHist.reviewState, "APPROVED", "Patient history reflects reviewState APPROVED");
+
+    // 3. Revoke via new route POST /api/doctor/reviews/:id/revoke
+    const resRevokeLegacy = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgLegacy}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Revoking legacy approval" }),
+    });
+    tracked.equal(resRevokeLegacy.status, 200, "POST /api/doctor/reviews/:id/revoke succeeds with 200");
+    const revokeJson = await resRevokeLegacy.json();
+    tracked.equal(revokeJson.status, "PENDING", "Revoke returns status PENDING");
+
+    // Ends in PENDING with a REVOKE event
+    const legacyEventsAfterRevoke = db.prepare("SELECT action, note FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1").get(aMsgLegacy) as any;
+    tracked.ok(legacyEventsAfterRevoke, "review_events row created after revoking legacy item");
+    tracked.equal(legacyEventsAfterRevoke.action, "REVOKE", "Latest event action is REVOKE");
+
+    const stateAfterRevoke = chatRepository.getMessageReviewState(aMsgLegacy);
+    tracked.equal(stateAfterRevoke, "PENDING", "State after revoke is PENDING");
+    tracked.equal(chatRepository.isMessageDoctorApproved(aMsgLegacy), false, "isMessageDoctorApproved is false after revoke");
+
+    // History reflects PENDING and stored label ("Needs review")
+    const resPatHistoryAfterRevoke = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    const patHistoryAfterRevoke = await resPatHistoryAfterRevoke.json();
+    const msgLegacyRevokedHist = patHistoryAfterRevoke.messages.find((m: any) => m.id === `msg-${aMsgLegacy}`);
+    tracked.equal(msgLegacyRevokedHist.reviewState, "PENDING", "Patient history reflects reviewState PENDING after revoke");
+    tracked.equal(msgLegacyRevokedHist.trustLabel, "Needs review", "Patient history reflects trustLabel 'Needs review' after revoke");
+
+    // 4. Re-approve works via new route POST /api/doctor/reviews/:id/approve
+    const legacyResReApprove = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgLegacy}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Re-approved after clarification" }),
+    });
+    tracked.equal(legacyResReApprove.status, 200, "POST /api/doctor/reviews/:id/approve succeeds with 200");
+    const reApproveJson = await legacyResReApprove.json();
+    tracked.equal(reApproveJson.status, "APPROVED", "Re-approve returns status APPROVED");
+
+    const legacyEventsAfterReApprove = db.prepare("SELECT action, note FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1").get(aMsgLegacy) as any;
+    tracked.equal(legacyEventsAfterReApprove.action, "APPROVE", "Latest event action is APPROVE after re-approval");
+
+    const stateAfterReApprove = chatRepository.getMessageReviewState(aMsgLegacy);
+    tracked.equal(stateAfterReApprove, "APPROVED", "State after re-approve is APPROVED");
+
+    const resPatHistoryReApproved = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    const patHistoryReApproved = await resPatHistoryReApproved.json();
+    const msgLegacyReApprovedHist = patHistoryReApproved.messages.find((m: any) => m.id === `msg-${aMsgLegacy}`);
+    tracked.equal(msgLegacyReApprovedHist.reviewState, "APPROVED", "Patient history reflects reviewState APPROVED after re-approve");
+    tracked.equal(msgLegacyReApprovedHist.trustLabel, "Doctor approved", "Patient history reflects trustLabel 'Doctor approved' after re-approve");
+
+    // 5. Message re-flagged after approval returns to PENDING in history
+    const enqueueResult = chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgLegacy,
+      questionMessageId: qMsgLegacy,
+      reviewReasons: ["CKD_LIMIT_EXCEEDED", "POTASSIUM_HIGH"],
+      assignedDoctorId: docAId,
+    });
+    tracked.ok(enqueueResult, "enqueueMessageReview returned true for re-flagging");
+
+    const stateAfterReFlag = chatRepository.getMessageReviewState(aMsgLegacy);
+    tracked.equal(stateAfterReFlag, "PENDING", "State after re-flagging is PENDING");
+    tracked.equal(chatRepository.isMessageDoctorApproved(aMsgLegacy), false, "isMessageDoctorApproved is false after re-flagging");
+
+    const resPatHistoryReFlagged = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    const patHistoryReFlagged = await resPatHistoryReFlagged.json();
+    const msgLegacyReFlaggedHist = patHistoryReFlagged.messages.find((m: any) => m.id === `msg-${aMsgLegacy}`);
+    tracked.equal(msgLegacyReFlaggedHist.reviewState, "PENDING", "A message re-flagged after approval returns to PENDING in history");
+    tracked.equal(msgLegacyReFlaggedHist.trustLabel, "Needs review", "Re-flagged message trustLabel returns to 'Needs review'");
+    console.log("✓ Legacy doctor_approvals lifecycle (approve, revoke, re-approve, re-flag) verified 100%");
+
   } finally {
     server.close();
   }

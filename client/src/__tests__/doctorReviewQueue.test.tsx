@@ -560,4 +560,80 @@ describe("Doctor Review Queue Component (Step 7)", () => {
       "Unable to complete this review action right now. Please try again."
     );
   });
+
+  it("10. verifies Older items tab calls PATCH /api/doctor/verification-queue/:id for legacy approve and reject", async () => {
+    let legacyCalls: { url: string; method: string; body: any }[] = [];
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = url.toString();
+      if (urlStr.includes("/api/doctor/verification-queue/")) {
+        legacyCalls.push({
+          url: urlStr,
+          method: init?.method || "GET",
+          body: init?.body ? JSON.parse(init.body as string) : undefined,
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, status: "VERIFIED" }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ items: [] }) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const refreshMock = vi.fn();
+    const notifyMock = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <DoctorQueue
+          data={sampleLegacyData}
+          refresh={refreshMock}
+          notify={notifyMock}
+        />
+      );
+    });
+
+    // Switch to Older items tab
+    const legacyTab = container.querySelector("#tab-legacy") as HTMLButtonElement;
+    await act(async () => {
+      legacyTab.click();
+    });
+
+    expect(container.textContent).toContain("Kabir Verma");
+    expect(container.textContent).toContain("Keep sodium under 2000mg per day.");
+
+    // Find legacy Approve button
+    const approveBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Approve"
+    );
+    expect(approveBtn).toBeTruthy();
+
+    await act(async () => {
+      approveBtn?.click();
+    });
+
+    expect(legacyCalls).toHaveLength(1);
+    expect(legacyCalls[0].url).toContain("/api/doctor/verification-queue/legacy-1");
+    expect(legacyCalls[0].method).toBe("PATCH");
+    expect(legacyCalls[0].body).toEqual({ status: "VERIFIED" });
+    expect(notifyMock).toHaveBeenCalledWith("Saved successfully");
+    expect(refreshMock).toHaveBeenCalled();
+
+    // Find legacy Reject button
+    const rejectBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Reject"
+    );
+    expect(rejectBtn).toBeTruthy();
+
+    await act(async () => {
+      rejectBtn?.click();
+    });
+
+    expect(legacyCalls).toHaveLength(2);
+    expect(legacyCalls[1].url).toContain("/api/doctor/verification-queue/legacy-1");
+    expect(legacyCalls[1].method).toBe("PATCH");
+    expect(legacyCalls[1].body).toEqual({ status: "REJECTED" });
+    expect(notifyMock).toHaveBeenCalledWith("Saved successfully");
+  });
 });

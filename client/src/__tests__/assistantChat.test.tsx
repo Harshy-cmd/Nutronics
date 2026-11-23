@@ -523,4 +523,44 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     expect(assistantBubble!.querySelector(".trust-badge")).toBeNull();
     expect(assistantBubble!.querySelector(".trust-badge-doctor-approved")).toBeNull();
   });
+
+  it("renders plain-text notice and no trust badge when reviewState is REJECTED without leaking doctor notes", async () => {
+    setupFetchMock({
+      history: [
+        {
+          id: "msg-rejected-1",
+          question: "Can I drink whole milk with CKD?",
+          answer: "Whole milk is high in phosphorus and should be limited in renal diets.",
+          status: "NEEDS_REVIEW",
+          trustLabel: "Needs review",
+          tags: ["Safety guidance"],
+          replyKind: null,
+          offlineGuidance: false,
+          reviewState: "REJECTED",
+          requiresDoctorReview: false,
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // Check that the plain-text notice is rendered
+    expect(container.textContent).toContain(
+      "A clinician reviewed this answer and could not confirm it. Please contact your care team."
+    );
+
+    // Verify TrustBadge is NOT rendered
+    const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(assistantBubble).not.toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge")).toBeNull();
+
+    // Verify no doctor note is leaked
+    expect(container.textContent).not.toContain("doctor_notes");
+    expect(container.textContent).not.toContain("doctorNotes");
+  });
 });

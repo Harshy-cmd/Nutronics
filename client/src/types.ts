@@ -17,7 +17,7 @@ export function parseTrustLabel(value: unknown): TrustLabel | null {
   return null;
 }
 
-export type ReviewState = "NONE" | "PENDING" | "APPROVED" | "REVOKED";
+export type ReviewState = "NONE" | "PENDING" | "APPROVED" | "REJECTED" | "REVOKED";
 
 export interface AssistantAskResponse {
   reply: string;

@@ -343,7 +343,9 @@ export function Assistant({
                   {/* Trust Badge & Neutral Tags */}
                   {(m.trustLabel || (m.tags && m.tags.length > 0)) && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <TrustBadge label={m.trustLabel} lang={userLang} />
+                      {m.reviewState !== "REJECTED" && (
+                        <TrustBadge label={m.trustLabel} lang={userLang} />
+                      )}
                       {m.tags.map((tag) => (
                         <TagPill key={tag} tag={tag} lang={userLang} />
                       ))}

@@ -40,6 +40,7 @@ export interface AssistantStrings {
   careTeamNeedsReviewNotice: string;
   careTeamPendingReviewNotice: string;
   careTeamOfflineAiOffNotice: string;
+  careTeamRejectedNotice: string;
   emergencyTitle: string;
   emergencySubtitle: string;
   emergencyCallAction: string;
@@ -89,6 +90,8 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
       "A clinician may review this answer. Please check with your care team before changing your diet or medicines.",
     careTeamPendingReviewNotice: "Sent to your care team for review.",
     careTeamOfflineAiOffNotice: "AI answers are off, so this is general guidance.",
+    careTeamRejectedNotice:
+      "A clinician reviewed this answer and could not confirm it. Please contact your care team.",
     emergencyTitle: "Emergency Clinical Guidance",
     emergencySubtitle: "Immediate medical action may be required",
     emergencyCallAction: "Call",
@@ -137,6 +140,8 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
       "एक चिकित्सक इस उत्तर की समीक्षा कर सकते हैं। अपने आहार या दवाओं में बदलाव करने से पहले कृपया अपनी देखभाल टीम से परामर्श लें।",
     careTeamPendingReviewNotice: "समीक्षा के लिए आपकी देखभाल टीम को भेजा गया।",
     careTeamOfflineAiOffNotice: "एआई उत्तर बंद हैं, इसलिए यह सामान्य मार्गदर्शन है।",
+    careTeamRejectedNotice:
+      "[REVIEW] एक चिकित्सक ने इस उत्तर की समीक्षा की और इसकी पुष्टि नहीं कर सके। कृपया अपनी देखभाल टीम से संपर्क करें।",
     emergencyTitle: "आपातकालीन चिकित्सा मार्गदर्शन",
     emergencySubtitle: "तत्काल चिकित्सा सहायता की आवश्यकता हो सकती है",
     emergencyCallAction: "कॉल करें",
@@ -185,6 +190,8 @@ export const stringsByLanguage: Record<SupportedLanguage, AssistantStrings> = {
       "ವೈದ್ಯರು ಈ ಉತ್ತರವನ್ನು ಪರಿಶೀಲಿಸಬಹುದು. ನಿಮ್ಮ ಆಹಾರ ಅಥವಾ ಔಷಧಿಗಳನ್ನು ಬದಲಾಯಿಸುವ ಮೊದಲು ದಯವಿಟ್ಟು ನಿಮ್ಮ ಆರೈಕೆ ತಂಡವನ್ನು ಸಂಪರ್ಕಿಸಿ.",
     careTeamPendingReviewNotice: "ಪರಿಶೀಲನೆಗಾಗಿ ನಿಮ್ಮ ಆರೈಕೆ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಲಾಗಿದೆ.",
     careTeamOfflineAiOffNotice: "ಎಐ ಉತ್ತರಗಳು ಆಫ್ ಆಗಿವೆ, ಆದ್ದರಿಂದ ಇದು ಸಾಮಾನ್ಯ ಮಾರ್ಗದರ್ಶನವಾಗಿದೆ.",
+    careTeamRejectedNotice:
+      "[REVIEW] ಒಬ್ಬ ವೈದ್ಯರು ಈ ಉತ್ತರವನ್ನು ಪರಿಶೀಲಿಸಿದ್ದಾರೆ ಮತ್ತು ದೃಢೀಕರಿಸಲು ಸಾಧ್ಯವಾಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ನಿಮ್ಮ ಆರೈಕೆ ತಂಡವನ್ನು ಸಂಪರ್ಕಿಸಿ.",
     emergencyTitle: "ತುರ್ತು ವೈದ್ಯಕೀಯ ಮಾರ್ಗದರ್ಶನ",
     emergencySubtitle: "ತಕ್ಷಣದ ವೈದ್ಯಕೀಯ ಕ್ರಮದ ಅಗತ್ಯವಿರಬಹುದು",
     emergencyCallAction: "ಕರೆ ಮಾಡಿ",

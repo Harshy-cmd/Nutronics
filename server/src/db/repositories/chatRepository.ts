@@ -153,6 +153,34 @@ export const chatRepository = {
     flaggedReason?: string | null;
     assignedDoctorId?: string | null;
   }): boolean {
+    // If a MESSAGE review_queue row already exists and was resolved (not PENDING), update it back to PENDING (re-flagging)
+    if (params.itemType === "MESSAGE") {
+      const existing = db.prepare(`
+        SELECT id, status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ?
+      `).get(params.itemId) as any;
+
+      if (existing && existing.status !== "PENDING") {
+        db.prepare(`
+          UPDATE review_queue 
+          SET status = 'PENDING',
+              resolved_at = NULL,
+              doctor_notes = NULL,
+              reason_code = ?,
+              reason = ?,
+              assigned_doctor_id = COALESCE(?, assigned_doctor_id)
+          WHERE id = ?
+        `).run(params.reasonCode, params.flaggedReason ?? null, params.assignedDoctorId ?? null, existing.id);
+
+        db.prepare(`
+          UPDATE messages 
+          SET trust_label = 'Needs review' 
+          WHERE id = ? AND trust_label = 'Doctor approved'
+        `).run(Number(params.itemId));
+
+        return true;
+      }
+    }
+
     const hasQuestionMsgCol = (db.prepare("PRAGMA table_info(review_queue)").all() as { name: string }[])
       .some(c => c.name === "question_message_id");
 
@@ -432,15 +460,42 @@ export const chatRepository = {
       WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
     `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
 
-    if (!targetRows || targetRows.length === 0) {
-      const err = new Error("Review item not found") as any;
-      err.status = 404;
-      throw err;
-    }
+    let primaryRow = targetRows[0];
+    let messageId: number;
+    let patientId: string;
 
-    const primaryRow = targetRows[0];
-    const messageId = Number(primaryRow.item_id);
-    const patientId = primaryRow.user_id;
+    if (!primaryRow) {
+      const msgRow = db.prepare(`
+        SELECT id, user_id, conversation_id FROM messages WHERE id = ?
+      `).get(Number(params.targetId) || -1) as any;
+
+      if (!msgRow) {
+        const err = new Error("Review item not found") as any;
+        err.status = 404;
+        throw err;
+      }
+
+      messageId = msgRow.id;
+      patientId = msgRow.user_id;
+
+      const queueInsert = db.prepare(`
+        INSERT INTO review_queue(
+          user_id, conversation_id, item_type, item_id, status, reason_code, reason
+        ) VALUES(?, ?, 'MESSAGE', ?, 'PENDING', 'LEGACY', 'Legacy message review')
+      `).run(patientId, msgRow.conversation_id, String(messageId));
+
+      primaryRow = {
+        id: queueInsert.lastInsertRowid,
+        user_id: patientId,
+        conversation_id: msgRow.conversation_id,
+        item_type: "MESSAGE",
+        item_id: String(messageId),
+        status: "PENDING",
+      };
+    } else {
+      messageId = Number(primaryRow.item_id);
+      patientId = primaryRow.user_id;
+    }
 
     const assignment = db.prepare(`
       SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
@@ -536,15 +591,42 @@ export const chatRepository = {
       WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
     `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
 
-    if (!targetRows || targetRows.length === 0) {
-      const err = new Error("Review item not found") as any;
-      err.status = 404;
-      throw err;
-    }
+    let primaryRow = targetRows[0];
+    let messageId: number;
+    let patientId: string;
 
-    const primaryRow = targetRows[0];
-    const messageId = Number(primaryRow.item_id);
-    const patientId = primaryRow.user_id;
+    if (!primaryRow) {
+      const msgRow = db.prepare(`
+        SELECT id, user_id, conversation_id FROM messages WHERE id = ?
+      `).get(Number(params.targetId) || -1) as any;
+
+      if (!msgRow) {
+        const err = new Error("Review item not found") as any;
+        err.status = 404;
+        throw err;
+      }
+
+      messageId = msgRow.id;
+      patientId = msgRow.user_id;
+
+      const queueInsert = db.prepare(`
+        INSERT INTO review_queue(
+          user_id, conversation_id, item_type, item_id, status, reason_code, reason
+        ) VALUES(?, ?, 'MESSAGE', ?, 'PENDING', 'LEGACY', 'Legacy message review')
+      `).run(patientId, msgRow.conversation_id, String(messageId));
+
+      primaryRow = {
+        id: queueInsert.lastInsertRowid,
+        user_id: patientId,
+        conversation_id: msgRow.conversation_id,
+        item_type: "MESSAGE",
+        item_id: String(messageId),
+        status: "PENDING",
+      };
+    } else {
+      messageId = Number(primaryRow.item_id);
+      patientId = primaryRow.user_id;
+    }
 
     const assignment = db.prepare(`
       SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
@@ -613,15 +695,42 @@ export const chatRepository = {
       WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
     `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
 
-    if (!targetRows || targetRows.length === 0) {
-      const err = new Error("Review item not found") as any;
-      err.status = 404;
-      throw err;
-    }
+    let primaryRow = targetRows[0];
+    let messageId: number;
+    let patientId: string;
 
-    const primaryRow = targetRows[0];
-    const messageId = Number(primaryRow.item_id);
-    const patientId = primaryRow.user_id;
+    if (!primaryRow) {
+      const msgRow = db.prepare(`
+        SELECT id, user_id, conversation_id FROM messages WHERE id = ?
+      `).get(Number(params.targetId) || -1) as any;
+
+      if (!msgRow) {
+        const err = new Error("Review item not found") as any;
+        err.status = 404;
+        throw err;
+      }
+
+      messageId = msgRow.id;
+      patientId = msgRow.user_id;
+
+      const queueInsert = db.prepare(`
+        INSERT INTO review_queue(
+          user_id, conversation_id, item_type, item_id, status, reason_code, reason
+        ) VALUES(?, ?, 'MESSAGE', ?, 'PENDING', 'LEGACY', 'Legacy message review')
+      `).run(patientId, msgRow.conversation_id, String(messageId));
+
+      primaryRow = {
+        id: queueInsert.lastInsertRowid,
+        user_id: patientId,
+        conversation_id: msgRow.conversation_id,
+        item_type: "MESSAGE",
+        item_id: String(messageId),
+        status: "PENDING",
+      };
+    } else {
+      messageId = Number(primaryRow.item_id);
+      patientId = primaryRow.user_id;
+    }
 
     const assignment = db.prepare(`
       SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
@@ -639,7 +748,13 @@ export const chatRepository = {
         SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
       `).get(messageId) as any;
 
-      if (!latestEvent || latestEvent.action === "REVOKE" || primaryRow.status === "PENDING") {
+      const hasLegacyApproval = db.prepare(`
+        SELECT 1 FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?
+      `).get(String(messageId));
+
+      const isPending = (latestEvent?.action === "REVOKE" || (!latestEvent && primaryRow.status === "PENDING")) && !hasLegacyApproval;
+
+      if (isPending) {
         const err = new Error("Item is already pending review.") as any;
         err.status = 409;
         throw err;
@@ -660,6 +775,10 @@ export const chatRepository = {
         UPDATE messages SET trust_label = 'Needs review' WHERE id = ?
       `).run(messageId);
 
+      db.prepare(`
+        DELETE FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?
+      `).run(String(messageId));
+
       db.exec("COMMIT;");
       return { ok: true, status: "PENDING" };
     } catch (e) {
@@ -669,6 +788,13 @@ export const chatRepository = {
   },
 
   isMessageDoctorApproved(messageId: number): boolean {
+    const queueRow = db.prepare(`
+      SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? ORDER BY id DESC LIMIT 1
+    `).get(String(messageId)) as any;
+    if (queueRow && queueRow.status === "PENDING") {
+      return false;
+    }
+
     const latestEvent = db.prepare(`
       SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
     `).get(messageId) as any;
@@ -684,6 +810,14 @@ export const chatRepository = {
   },
 
   getMessageReviewState(messageId: number): "NONE" | "PENDING" | "APPROVED" | "REJECTED" {
+    const queueRow = db.prepare(`
+      SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? ORDER BY id DESC LIMIT 1
+    `).get(String(messageId)) as any;
+
+    if (queueRow && queueRow.status === "PENDING") {
+      return "PENDING";
+    }
+
     const latestEvent = db.prepare(`
       SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
     `).get(messageId) as any;
@@ -701,12 +835,7 @@ export const chatRepository = {
       return "APPROVED";
     }
 
-    const queueRow = db.prepare(`
-      SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? LIMIT 1
-    `).get(String(messageId)) as any;
-
     if (queueRow) {
-      if (queueRow.status === "PENDING") return "PENDING";
       if (queueRow.status === "APPROVED") return "APPROVED";
       if (queueRow.status === "REJECTED") return "REJECTED";
     }
