@@ -347,17 +347,33 @@ export function attachRoutes(app: Express) {
   });
 
   app.put("/api/admin/assignments/:patientId", (req, res) => {
-    const doctorIds = Array.isArray(req.body.doctorIds) ? req.body.doctorIds : [];
-    change("DELETE FROM doctor_patient_assignments WHERE patient_id=?", req.params.patientId);
+    const patientId = String(req.params.patientId);
+    const patient = get("SELECT id FROM users WHERE id=? AND role='PATIENT'", patientId);
+    if (!patient) {
+      return res.status(400).json({ error: "Invalid patient ID: patient does not exist or does not have role PATIENT" });
+    }
+
+    if (!Array.isArray(req.body.doctorIds)) {
+      return res.status(400).json({ error: "doctorIds must be an array" });
+    }
+    const doctorIds: string[] = req.body.doctorIds;
     for (const docId of doctorIds) {
-      change("INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id,patient_id) VALUES(?,?)", docId, req.params.patientId);
+      const doctor = get("SELECT id FROM users WHERE id=? AND role='DOCTOR' AND active=1", String(docId));
+      if (!doctor) {
+        return res.status(400).json({ error: `Invalid doctor ID: ${docId} does not exist with role DOCTOR or is not active` });
+      }
+    }
+
+    change("DELETE FROM doctor_patient_assignments WHERE patient_id=?", patientId);
+    for (const docId of doctorIds) {
+      change("INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id,patient_id) VALUES(?,?)", String(docId), patientId);
     }
     change(
       "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
       req.user!.id,
       "assignments_updated",
       "patient",
-      String(req.params.patientId),
+      patientId,
       JSON.stringify({ doctorIds }),
     );
     res.json({ ok: true });
