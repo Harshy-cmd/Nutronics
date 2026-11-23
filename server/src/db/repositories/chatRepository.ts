@@ -829,13 +829,30 @@ export const chatRepository = {
         .some(c => c.name === "original_trust_label");
 
       let restoredLabel: string | null = null;
+      let isUnknown = false;
+
       if (hasOriginalTrustLabel) {
         const msgRow = db.prepare(`
-          SELECT original_trust_label FROM messages WHERE id = ?
+          SELECT original_trust_label, is_offline_guidance, trust_label FROM messages WHERE id = ?
         `).get(messageId) as any;
-        restoredLabel = msgRow?.original_trust_label ?? null;
+        if (msgRow?.original_trust_label === "UNKNOWN" || (msgRow?.original_trust_label === null && msgRow?.trust_label === "Doctor approved" && !hasApproveEvent)) {
+          isUnknown = true;
+        } else {
+          restoredLabel = msgRow?.original_trust_label ?? null;
+        }
       } else {
-        restoredLabel = primaryRow?.reason_code && primaryRow.reason_code !== "LEGACY" ? "Needs review" : null;
+        isUnknown = true;
+      }
+
+      // Safe default for messages approved before original_trust_label existed:
+      // Restores 'Needs review' so clinical review is required; never produces 'Doctor approved' or 'AI-generated'
+      if (isUnknown) {
+        restoredLabel = "Needs review";
+      }
+
+      // Clinical safety invariant: Revoking an approval can NEVER produce 'Doctor approved' or 'AI-generated'
+      if (restoredLabel === "Doctor approved" || restoredLabel === "AI-generated") {
+        restoredLabel = "Needs review";
       }
 
       db.prepare(`

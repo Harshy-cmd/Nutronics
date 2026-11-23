@@ -501,6 +501,7 @@ export function runAdditiveMigrationsStep6(targetDb: typeof db = db) {
   if (!messageCols.includes("original_trust_label")) {
     targetDb.exec("ALTER TABLE messages ADD COLUMN original_trust_label TEXT DEFAULT NULL;");
     targetDb.exec("UPDATE messages SET original_trust_label = trust_label WHERE original_trust_label IS NULL AND (trust_label IS NULL OR trust_label != 'Doctor approved');");
+    targetDb.exec("UPDATE messages SET original_trust_label = 'UNKNOWN' WHERE original_trust_label IS NULL AND trust_label = 'Doctor approved';");
   }
 }
 

@@ -773,6 +773,89 @@ async function runTestSuite() {
     tracked.equal(msgNullHist.reviewState, "PENDING", "Patient history reflects reviewState PENDING after revoke");
     console.log("✓ Null trust label preservation verified (null stays null on revoke)");
 
+    // --- SECTION 12: Pre-Migration Revoke Safe Defaults & Invariants ---
+    console.log("\n--- SECTION 12: Pre-Migration Revoke Safe Defaults & Invariants ---");
+    // 1. Message approved before original_trust_label existed (original_trust_label is NULL, trust_label was Doctor approved)
+    const uMsgPre = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "user",
+      content: "Query flagged before migration",
+    });
+    const aMsgPre = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Dietary response flagged before migration.",
+      trustLabel: "Needs review",
+      intent: "food_nutrition",
+    });
+
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgPre,
+      questionMessageId: uMsgPre,
+      reviewReasons: ["HIGH_RISK_FOOD_ADVICE"],
+      assignedDoctorId: docAId,
+    });
+
+    // Simulate pre-migration state: approve it and force original_trust_label to NULL
+    db.prepare("UPDATE messages SET trust_label = 'Doctor approved', original_trust_label = NULL WHERE id = ?").run(aMsgPre);
+    db.prepare("INSERT OR REPLACE INTO doctor_approvals(doctor_id, target_type, target_id, clinical_notes) VALUES(?, 'MESSAGE', ?, 'Pre-migration approval')").run(docAId, String(aMsgPre));
+
+    // Revoke approval
+    const resRevokePre = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgPre}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Revoked pre-migration approved item" }),
+    });
+    tracked.equal(resRevokePre.status, 200, "Revoking pre-migration item succeeds with 200");
+
+    const msgPreRevoked = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgPre) as any;
+    tracked.equal(msgPreRevoked.trust_label, "Needs review", "Pre-migration item with review reasons restores safe default 'Needs review'");
+    tracked.ok(msgPreRevoked.trust_label !== "Doctor approved", "Revoke never produces 'Doctor approved'");
+    tracked.ok(msgPreRevoked.trust_label !== "AI-generated", "Revoke never produces 'AI-generated'");
+
+    // 2. Invariant test: If original_trust_label was somehow 'AI-generated', revoke must NOT produce 'AI-generated'
+    const aMsgAiGen = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Response with AI-generated label.",
+      trustLabel: "AI-generated",
+      intent: "general_nutrition",
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgAiGen,
+      questionMessageId: uMsgPre,
+      reviewReasons: ["CLINICAL_DISCRETION"],
+      assignedDoctorId: docAId,
+    });
+    // Approve it
+    await fetch(`${baseUrl}/api/doctor/reviews/${aMsgAiGen}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Approved" }),
+    });
+    // Ensure original_trust_label is AI-generated
+    db.prepare("UPDATE messages SET original_trust_label = 'AI-generated' WHERE id = ?").run(aMsgAiGen);
+
+    // Revoke it
+    const resRevokeAiGen = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgAiGen}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Revoked" }),
+    });
+    tracked.equal(resRevokeAiGen.status, 200, "Revoke succeeds");
+
+    const msgAiGenRevoked = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgAiGen) as any;
+    tracked.equal(msgAiGenRevoked.trust_label, "Needs review", "Revoking item never produces 'AI-generated'; safely yields 'Needs review'");
+    tracked.ok(msgAiGenRevoked.trust_label !== "Doctor approved", "Revoking item never produces 'Doctor approved'");
+    console.log("✓ Pre-migration revoke safe defaults and non-'AI-generated' invariants verified 100%");
+
   } finally {
     server.close();
   }
