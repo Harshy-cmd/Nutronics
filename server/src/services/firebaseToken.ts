@@ -17,6 +17,11 @@ type FirebaseClaims = {
 let cachedKeys: FirebaseJwk[] = [];
 let cacheExpiresAt = 0;
 
+export function setFirebaseSigningKeysForTesting(keys: FirebaseJwk[], expiresInSeconds = 3600) {
+  cachedKeys = keys;
+  cacheExpiresAt = Date.now() + expiresInSeconds * 1000;
+}
+
 async function getSigningKeys(forceRefresh = false): Promise<FirebaseJwk[]> {
   if (!forceRefresh && cachedKeys.length && Date.now() < cacheExpiresAt) return cachedKeys;
   const response = await fetch('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com', {
@@ -49,8 +54,13 @@ export async function verifyFirebaseIdToken(token: string, projectId: string): P
   const parts = token.split('.');
   if (parts.length !== 3 || token.length > 16_384) throw new Error('Malformed Firebase token');
   const [encodedHeader, encodedClaims, encodedSignature] = parts;
-  const header = decodeJsonSegment<{ alg?: string; kid?: string }>(encodedHeader);
-  if (header.alg !== 'RS256' || !header.kid) throw new Error('Unsupported Firebase token signature');
+  let header: { alg?: string; kid?: string };
+  try {
+    header = decodeJsonSegment<{ alg?: string; kid?: string }>(encodedHeader);
+  } catch {
+    throw new Error('Malformed Firebase token');
+  }
+  if (!header || header.alg !== 'RS256' || !header.kid) throw new Error('Unsupported Firebase token signature');
 
   let keys = await getSigningKeys();
   let jwk = keys.find((key) => key.kid === header.kid && key.kty === 'RSA');
@@ -68,7 +78,12 @@ export async function verifyFirebaseIdToken(token: string, projectId: string): P
   );
   if (!verified) throw new Error('Invalid Firebase token signature');
 
-  const claims = decodeJsonSegment<FirebaseClaims>(encodedClaims);
+  let claims: FirebaseClaims;
+  try {
+    claims = decodeJsonSegment<FirebaseClaims>(encodedClaims);
+  } catch {
+    throw new Error('Malformed Firebase token claims');
+  }
   const now = Math.floor(Date.now() / 1000);
   if (claims.aud !== projectId) throw new Error('Firebase token belongs to a different project');
   if (claims.iss !== `https://securetoken.google.com/${projectId}`) throw new Error('Invalid Firebase token issuer');
