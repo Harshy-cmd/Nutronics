@@ -1,0 +1,595 @@
+/// <reference path="../src/types.d.ts" />
+import assert from "node:assert/strict";
+import path from "node:path";
+import os from "node:os";
+import fs from "node:fs";
+import jwt from "jsonwebtoken";
+import type { AddressInfo } from "node:net";
+import { DatabaseSync } from "node:sqlite";
+
+class TrackedAssertions {
+  private count = 0;
+  equal<T>(actual: T, expected: T, msg?: string) {
+    this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
+    assert.equal(actual, expected, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
+  }
+  deepEqual<T>(actual: T, expected: T, msg?: string) {
+    this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
+    assert.deepEqual(actual, expected, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
+  }
+  notEqual<T>(actual: T, expected: T, msg?: string) {
+    this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
+    assert.notEqual(actual, expected, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
+  }
+  ok(value: unknown, msg?: string) {
+    this.count++;
+    if (msg) console.log(`  [ASSERT ${this.count}] ${msg}`);
+    assert.ok(value, msg ? `[Assert #${this.count}] ${msg}` : `[Assert #${this.count}]`);
+  }
+  getCount() {
+    return this.count;
+  }
+}
+
+const tracked = new TrackedAssertions();
+
+async function runTestSuite() {
+  console.log("=== RUNNING STEP 6 DOCTOR REVIEW & EVENT AUDIT TEST SUITE ===");
+
+  const devDbPath = path.resolve(import.meta.dirname, "../data/nutronics.sqlite");
+  const tempDbPath = path.join(os.tmpdir(), `nutronics_step6_test_${Date.now()}_${Math.random().toString(36).slice(2)}.sqlite`);
+
+  // Snapshot dev DB into scratch DB
+  const devDb = new DatabaseSync(devDbPath, { readOnly: true });
+  devDb.exec(`VACUUM INTO '${tempDbPath.replace(/'/g, "''")}';`);
+  devDb.close();
+
+  process.env.DATABASE_PATH = tempDbPath;
+  assert(process.env.DATABASE_PATH.startsWith(os.tmpdir()), "CRITICAL: DATABASE_PATH must reside inside os.tmpdir()!");
+  process.env.NODE_ENV = "test";
+  console.log(`[SCRATCH DB] Isolated database: ${process.env.DATABASE_PATH}`);
+
+  const { db, runAdditiveMigrationsStep6 } = await import("../src/db/schema.js");
+  const { config } = await import("../src/config.js");
+  const { createApp } = await import("../src/index.js");
+  const { chatRepository } = await import("../src/db/repositories/chatRepository.js");
+
+  // --------------------------------------------------------------------------
+  // SECTION 1: Migration Idempotency & Append-Only Triggers
+  // --------------------------------------------------------------------------
+  console.log("\n--- SECTION 1: Migration Idempotency & Append-Only Triggers ---");
+  runAdditiveMigrationsStep6(db);
+  runAdditiveMigrationsStep6(db);
+  runAdditiveMigrationsStep6(db);
+
+  const evCols = (db.prepare("PRAGMA table_info(review_events)").all() as { name: string }[]).map(c => c.name);
+  tracked.ok(evCols.includes("id"), "review_events has id column");
+  tracked.ok(evCols.includes("queue_item_id"), "review_events has queue_item_id column");
+  tracked.ok(evCols.includes("message_id"), "review_events has message_id column");
+  tracked.ok(evCols.includes("patient_id"), "review_events has patient_id column");
+  tracked.ok(evCols.includes("doctor_id"), "review_events has doctor_id column");
+  tracked.ok(evCols.includes("action"), "review_events has action column");
+  tracked.ok(evCols.includes("note"), "review_events has note column");
+  tracked.ok(evCols.includes("created_at"), "review_events has created_at column");
+
+  const rqCols = (db.prepare("PRAGMA table_info(review_queue)").all() as { name: string }[]).map(c => c.name);
+  tracked.ok(rqCols.includes("question_message_id"), "review_queue has question_message_id column");
+
+  // Trigger test
+  db.prepare(`
+    INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note)
+    VALUES(999, 9999, 'patient-1', 'doctor-1', 'APPROVE', 'Initial note')
+  `).run();
+
+  let updateBlocked = false;
+  try {
+    db.prepare("UPDATE review_events SET note = 'tampered' WHERE id = 1").run();
+  } catch (err: any) {
+    if (/append-only and cannot be updated/.test(err.message)) updateBlocked = true;
+  }
+  tracked.equal(updateBlocked, true, "UPDATE on review_events is blocked by append-only trigger");
+
+  let deleteBlocked = false;
+  try {
+    db.prepare("DELETE FROM review_events WHERE id = 1").run();
+  } catch (err: any) {
+    if (/append-only and cannot be deleted/.test(err.message)) deleteBlocked = true;
+  }
+  tracked.equal(deleteBlocked, true, "DELETE on review_events is blocked by append-only trigger");
+
+  // --------------------------------------------------------------------------
+  // Setup Test Users, Assignments & Express Server
+  // --------------------------------------------------------------------------
+  console.log("\n--- Setting up Test Users and Express App ---");
+  const docAId = "doctor-a-step6";
+  const docBId = "doctor-b-step6";
+  const patAId = "patient-a-step6";
+  const patBId = "patient-b-step6";
+  const adminId = "admin-step6";
+
+  db.prepare("INSERT OR REPLACE INTO users(id, role, name, email, password, active) VALUES(?, 'DOCTOR', 'Doctor A', 'docA@example.com', 'h', 1)").run(docAId);
+  db.prepare("INSERT OR REPLACE INTO users(id, role, name, email, password, active) VALUES(?, 'DOCTOR', 'Doctor B', 'docB@example.com', 'h', 1)").run(docBId);
+  db.prepare("INSERT OR REPLACE INTO users(id, role, name, email, password, active) VALUES(?, 'PATIENT', 'Patient A', 'patA@example.com', 'h', 1)").run(patAId);
+  db.prepare("INSERT OR REPLACE INTO users(id, role, name, email, password, active) VALUES(?, 'PATIENT', 'Patient B', 'patB@example.com', 'h', 1)").run(patBId);
+  db.prepare("INSERT OR REPLACE INTO users(id, role, name, email, password, active) VALUES(?, 'ADMIN', 'Admin User', 'admin@example.com', 'h', 1)").run(adminId);
+
+  // Assign Doctor A -> Patient A, Doctor B -> Patient B
+  db.prepare("INSERT OR REPLACE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?, ?)").run(docAId, patAId);
+  db.prepare("INSERT OR REPLACE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?, ?)").run(docBId, patBId);
+
+  // Grant AI Consent for Patient A and B
+  db.prepare("INSERT OR REPLACE INTO patient_consent(user_id, consented, version, consented_at) VALUES(?, 1, '1.0.0', CURRENT_TIMESTAMP)").run(patAId);
+  db.prepare("INSERT OR REPLACE INTO patient_consent(user_id, consented, version, consented_at) VALUES(?, 1, '1.0.0', CURRENT_TIMESTAMP)").run(patBId);
+
+  // Create JWT tokens with version claim v: 2
+  const signToken = (id: string, role: string, email: string) => jwt.sign({ id, role, email, v: 2 }, config.jwtSecret, { expiresIn: "1h" });
+  const tokenDocA = signToken(docAId, "DOCTOR", "docA@example.com");
+  const tokenDocB = signToken(docBId, "DOCTOR", "docB@example.com");
+  const tokenPatA = signToken(patAId, "PATIENT", "patA@example.com");
+  const tokenAdmin = signToken(adminId, "ADMIN", "admin@example.com");
+
+  const app = createApp();
+  const server = app.listen(0);
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // --------------------------------------------------------------------------
+    // SECTION 2: Seed Messages & Question Fallback / Grouping
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 2: Question Retrieval & Deduplication ---");
+    const convA = chatRepository.createConversation(patAId, "Consultation A");
+    const uMsgA1 = chatRepository.addMessage({ conversationId: convA, userId: patAId, role: "user", content: "Can I have dried figs with diabetes?" });
+    const aMsgA1 = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Dried figs are concentrated in sugar. Portion control is essential.",
+      trustLabel: "Needs review",
+    });
+
+    // Enqueue review with questionMessageId
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgA1,
+      questionMessageId: uMsgA1,
+      reviewReasons: ["DIABETES_MEDICATION_QUERY", "HIGH_RISK_QUERY"],
+      assignedDoctorId: docAId,
+    });
+
+    // Enqueue duplicate row for same message (e.g. secondary reason code)
+    db.prepare(`
+      INSERT INTO review_queue(user_id, conversation_id, item_type, item_id, question_message_id, reason_code, reason, status, assigned_doctor_id)
+      VALUES(?, ?, 'MESSAGE', ?, ?, 'SECONDARY_RISK', 'DIABETES_MEDICATION_QUERY, HIGH_RISK_QUERY', 'PENDING', ?)
+    `).run(patAId, convA, String(aMsgA1), uMsgA1, docAId);
+
+    // Old-row fallback test: message without questionMessageId
+    const uMsgA2 = chatRepository.addMessage({ conversationId: convA, userId: patAId, role: "user", content: "What about soaked almonds?" });
+    const aMsgA2 = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Soaked almonds provide healthy fats and low glycemic index.",
+      trustLabel: "Needs review",
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgA2,
+      questionMessageId: null, // explicit null for old row fallback test
+      reviewReasons: ["HIGH_RISK_QUERY"],
+      assignedDoctorId: docAId,
+    });
+
+    // Query queue for Doctor A
+    const resDocAQueue = await fetch(`${baseUrl}/api/doctor/reviews`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    tracked.equal(resDocAQueue.status, 200, "GET /api/doctor/reviews returns 200 OK");
+    const docAQueue = await resDocAQueue.json();
+    tracked.equal(docAQueue.items.length, 2, "Duplicate review_queue rows grouped into exactly 2 logical items");
+
+    const item1 = docAQueue.items.find((x: any) => x.messageId === aMsgA1);
+    tracked.ok(item1, "Item 1 found in queue");
+    tracked.equal(item1.patientName, "Patient A", "Item 1 patient name matches");
+    tracked.equal(item1.question, "Can I have dried figs with diabetes?", "Item 1 question matches question_message_id");
+    tracked.equal(item1.answer, "Dried figs are concentrated in sugar. Portion control is essential.", "Item 1 answer matches message content");
+    tracked.equal(item1.primaryReason, "DIABETES_MEDICATION_QUERY", "Item 1 primary reason matches");
+    tracked.equal(item1.status, "PENDING", "Item 1 initial status is PENDING");
+    tracked.equal(item1.latestEvent, null, "Item 1 initial latestEvent is null");
+
+    const item2 = docAQueue.items.find((x: any) => x.messageId === aMsgA2);
+    tracked.ok(item2, "Item 2 found in queue");
+    tracked.equal(item2.question, "What about soaked almonds?", "Item 2 fallback matches preceding user message when question_message_id is null");
+
+    // --------------------------------------------------------------------------
+    // SECTION 3: Scoping & Doctor Authorization (403)
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 3: Scoping & Authorization (403) ---");
+    // Seed an item for Patient B (assigned to Doctor B)
+    const convB = chatRepository.createConversation(patBId, "Consultation B");
+    const uMsgB1 = chatRepository.addMessage({ conversationId: convB, userId: patBId, role: "user", content: "Is spinach safe with kidney stones?" });
+    const aMsgB1 = chatRepository.addMessage({
+      conversationId: convB,
+      userId: patBId,
+      role: "assistant",
+      content: "Spinach is high in oxalates; limit portion size.",
+      trustLabel: "Needs review",
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patBId,
+      conversationId: convB,
+      messageId: aMsgB1,
+      questionMessageId: uMsgB1,
+      reviewReasons: ["KIDNEY_DISEASE_QUERY"],
+      assignedDoctorId: docBId,
+    });
+
+    // Doctor A sees only Patient A items (0 items of Patient B)
+    const resDocAScoped = await fetch(`${baseUrl}/api/doctor/reviews`, { headers: { Authorization: `Bearer ${tokenDocA}` } });
+    const dataDocAScoped = await resDocAScoped.json();
+    tracked.equal(dataDocAScoped.items.some((x: any) => x.patientId === patBId), false, "Doctor A cannot see Patient B queue items");
+
+    // Doctor B sees only Patient B items
+    const resDocBScoped = await fetch(`${baseUrl}/api/doctor/reviews`, { headers: { Authorization: `Bearer ${tokenDocB}` } });
+    const dataDocBScoped = await resDocBScoped.json();
+    tracked.equal(dataDocBScoped.items.some((x: any) => x.patientId === patAId), false, "Doctor B cannot see Patient A queue items");
+    tracked.equal(dataDocBScoped.items.some((x: any) => x.patientId === patBId), true, "Doctor B sees Patient B queue items");
+
+    // Doctor A attempts to approve Patient B item -> 403 Forbidden
+    const resDocAApproveB = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgB1}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Unauthorized approval attempt" }),
+    });
+    tracked.equal(resDocAApproveB.status, 403, "Doctor A approve on Patient B returns 403 Forbidden");
+
+    // Doctor A attempts to reject Patient B item -> 403 Forbidden
+    const resDocARejectB = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgB1}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Unauthorized rejection attempt" }),
+    });
+    tracked.equal(resDocARejectB.status, 403, "Doctor A reject on Patient B returns 403 Forbidden");
+
+    // Doctor A attempts to revoke Patient B item -> 403 Forbidden
+    const resDocARevokeB = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgB1}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Unauthorized revoke attempt" }),
+    });
+    tracked.equal(resDocARevokeB.status, 403, "Doctor A revoke on Patient B returns 403 Forbidden");
+
+    // --------------------------------------------------------------------------
+    // SECTION 4: Role Boundaries (401 & 403)
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 4: Role Boundaries (401 & 403) ---");
+    const resUnauth = await fetch(`${baseUrl}/api/doctor/reviews`);
+    tracked.equal(resUnauth.status, 401, "Unauthenticated request to GET /api/doctor/reviews returns 401");
+
+    const resPatientGet = await fetch(`${baseUrl}/api/doctor/reviews`, { headers: { Authorization: `Bearer ${tokenPatA}` } });
+    tracked.equal(resPatientGet.status, 403, "Patient request to GET /api/doctor/reviews returns 403 Forbidden");
+
+    const resAdminGet = await fetch(`${baseUrl}/api/doctor/reviews`, { headers: { Authorization: `Bearer ${tokenAdmin}` } });
+    tracked.equal(resAdminGet.status, 403, "Admin request to GET /api/doctor/reviews returns 403 Forbidden");
+
+    const resPatientPost = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenPatA}` },
+    });
+    tracked.equal(resPatientPost.status, 403, "Patient request to POST /approve returns 403 Forbidden");
+
+    const resAdminPost = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenAdmin}` },
+    });
+    tracked.equal(resAdminPost.status, 403, "Admin request to POST /approve returns 403 Forbidden");
+
+    // --------------------------------------------------------------------------
+    // SECTION 5: Approve -> Revoke -> Re-Approve Lifecycle & Event History
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 5: Approve -> Revoke -> Re-Approve Lifecycle ---");
+    // 1. Initial Approve
+    const resApprove = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Clinically sound portion guidance." }),
+    });
+    tracked.equal(resApprove.status, 200, "Doctor A approves assigned item -> 200 OK");
+    const approveData = await resApprove.json();
+    tracked.equal(approveData.status, "APPROVED", "Status is APPROVED");
+
+    // Verify DB state
+    const msgA1Row = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgA1) as any;
+    tracked.equal(msgA1Row.trust_label, "Doctor approved", "Message trust_label updated to 'Doctor approved'");
+    const approvalRow = db.prepare("SELECT * FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?").get(String(aMsgA1)) as any;
+    tracked.ok(approvalRow, "doctor_approvals record created");
+    tracked.equal(approvalRow.doctor_id, docAId, "doctor_approvals doctor_id matches Doctor A");
+
+    const eventsAfterApprove = db.prepare("SELECT * FROM review_events WHERE message_id = ?").all(aMsgA1) as any[];
+    tracked.equal(eventsAfterApprove.length, 1, "Exactly 1 review_events row recorded on initial approve");
+    tracked.equal(eventsAfterApprove[0].action, "APPROVE", "Event action is APPROVE");
+    tracked.equal(eventsAfterApprove[0].doctor_id, docAId, "Event doctor_id is Doctor A");
+
+    // 2. Idempotent Double Approve
+    const resDoubleApprove = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Redundant approval attempt." }),
+    });
+    tracked.equal(resDoubleApprove.status, 200, "Double approve returns idempotent 200 OK");
+    const doubleApproveData = await resDoubleApprove.json();
+    tracked.equal(doubleApproveData.idempotent, true, "Response indicates idempotent success");
+    const eventsAfterDouble = db.prepare("SELECT * FROM review_events WHERE message_id = ?").all(aMsgA1) as any[];
+    tracked.equal(eventsAfterDouble.length, 1, "Double approve does not append duplicate review_events row");
+
+    // 3. Revoke
+    const resRevoke = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Patient reported new blood sugar spike; revoking approval." }),
+    });
+    tracked.equal(resRevoke.status, 200, "Doctor A revokes approval -> 200 OK");
+    const revokeData = await resRevoke.json();
+    tracked.equal(revokeData.status, "PENDING", "Revoked item status returns to PENDING");
+
+    // Message trust label reverts to 'Needs review'
+    const msgA1Revoked = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgA1) as any;
+    tracked.equal(msgA1Revoked.trust_label, "Needs review", "Message trust_label reverts to 'Needs review' on revoke");
+
+    // Review queue status returns to PENDING
+    const rqA1Revoked = db.prepare("SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ?").all(String(aMsgA1)) as any[];
+    tracked.ok(rqA1Revoked.every((r: any) => r.status === "PENDING"), "All review_queue rows for message revert to PENDING");
+
+    const eventsAfterRevoke = db.prepare("SELECT * FROM review_events WHERE message_id = ? ORDER BY id ASC").all(aMsgA1) as any[];
+    tracked.equal(eventsAfterRevoke.length, 2, "Full event history preserved: exactly 2 events (APPROVE, REVOKE)");
+    tracked.equal(eventsAfterRevoke[1].action, "REVOKE", "Second event is REVOKE");
+
+    // Double Revoke returns 409 Conflict
+    const resDoubleRevoke = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+    });
+    tracked.equal(resDoubleRevoke.status, 409, "Double revoke on already PENDING item returns 409 Conflict");
+
+    // 4. Re-Approve
+    const resReApprove = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Re-approved after adjusted medication dosage." }),
+    });
+    tracked.equal(resReApprove.status, 200, "Doctor A re-approves item -> 200 OK");
+    const msgA1ReApproved = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgA1) as any;
+    tracked.equal(msgA1ReApproved.trust_label, "Doctor approved", "Message trust_label returns to 'Doctor approved'");
+
+    const eventsAfterReApprove = db.prepare("SELECT * FROM review_events WHERE message_id = ? ORDER BY id ASC").all(aMsgA1) as any[];
+    tracked.equal(eventsAfterReApprove.length, 3, "Full audit history preserved: 3 events (APPROVE, REVOKE, APPROVE)");
+    tracked.equal(eventsAfterReApprove[2].action, "APPROVE", "Third event is APPROVE");
+
+    // --------------------------------------------------------------------------
+    // SECTION 6: Reject State Machine & Rule: Reject -> Direct Approve is 409
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 6: Reject State Machine & Rule: Reject -> Direct Approve is 409 ---");
+    // Reject Item 2
+    const resReject = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA2}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Unsuitable for current patient caloric plan." }),
+    });
+    tracked.equal(resReject.status, 200, "Doctor A rejects item -> 200 OK");
+    const rejectData = await resReject.json();
+    tracked.equal(rejectData.status, "REJECTED", "Status is REJECTED");
+
+    // Message trust label stays 'Needs review'
+    const msgA2Rejected = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgA2) as any;
+    tracked.equal(msgA2Rejected.trust_label, "Needs review", "Message trust_label remains 'Needs review' after rejection");
+
+    // Idempotent Double Reject
+    const resDoubleReject = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA2}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Repeated rejection." }),
+    });
+    tracked.equal(resDoubleReject.status, 200, "Double reject returns idempotent 200 OK");
+    const doubleRejectData = await resDoubleReject.json();
+    tracked.equal(doubleRejectData.idempotent, true, "Double reject marked idempotent");
+
+    // RULE VERIFICATION: Reject -> Direct Approve returns 409 Conflict
+    const resRejectDirectApprove = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA2}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Direct approval without revocation" }),
+    });
+    tracked.equal(resRejectDirectApprove.status, 409, "Direct approve on REJECTED item returns 409 Conflict");
+    const conflictErr = await resRejectDirectApprove.json();
+    tracked.ok(/Revoke rejection before approving/.test(conflictErr.error), "Conflict message instructs doctor to revoke rejection first");
+
+    // Revoke rejection -> returns to PENDING
+    const resRevokeRejection = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA2}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Revoking rejection for clinical re-assessment." }),
+    });
+    tracked.equal(resRevokeRejection.status, 200, "Revoke on rejected item returns 200 OK");
+
+    // Now approve succeeds
+    const resApproveAfterRevoke = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA2}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Approved upon re-assessment." }),
+    });
+    tracked.equal(resApproveAfterRevoke.status, 200, "Approve succeeds once item returned to PENDING");
+
+    // --------------------------------------------------------------------------
+    // SECTION 7: Notes Validation & Plain-Text Rendering
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 7: Notes Validation & Plain-Text Rendering ---");
+    // Seed new item for notes testing
+    const uMsgA3 = chatRepository.addMessage({ conversationId: convA, userId: patAId, role: "user", content: "Can I drink coconut water?" });
+    const aMsgA3 = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Coconut water is high in potassium.",
+      trustLabel: "Needs review",
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgA3,
+      questionMessageId: uMsgA3,
+      reviewReasons: ["HIGH_RISK_QUERY"],
+      assignedDoctorId: docAId,
+    });
+
+    // 1. Rejection without note -> 400 Bad Request
+    const resRejectNoNote = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA3}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "" }),
+    });
+    tracked.equal(resRejectNoNote.status, 400, "Rejection without note returns 400 Bad Request");
+
+    // 2. Note > 1000 characters -> 400 Bad Request
+    const longNote = "A".repeat(1001);
+    const resNoteTooLong = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA3}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: longNote }),
+    });
+    tracked.equal(resNoteTooLong.status, 400, "Note > 1000 characters returns 400 Bad Request");
+
+    // 3. HTML in note stored and returned as plain text
+    const htmlNote = "Clinical caution: <script>alert('xss')</script><b>Check potassium</b> levels < 4.5 mEq/L.";
+    const resHtmlReject = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA3}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: htmlNote }),
+    });
+    tracked.equal(resHtmlReject.status, 200, "Reject with HTML in note returns 200 OK");
+
+    const savedEvent = db.prepare("SELECT note FROM review_events WHERE message_id = ? AND action = 'REJECT'").get(aMsgA3) as any;
+    tracked.ok(savedEvent, "Event saved");
+    tracked.equal(savedEvent.note.includes("<script>"), false, "Script tag stripped from stored note");
+    tracked.equal(savedEvent.note.includes("<b>"), false, "Bold tag stripped from stored note");
+    tracked.ok(savedEvent.note.includes("Check potassium"), "Inner plain text content preserved");
+
+    // Verify GET /api/doctor/reviews?status=REJECTED returns the plain text note
+    const resRejectedList = await fetch(`${baseUrl}/api/doctor/reviews?status=REJECTED`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    const rejectedList = await resRejectedList.json();
+    const item3 = rejectedList.items.find((x: any) => x.messageId === aMsgA3);
+    tracked.ok(item3, "Rejected item returned in list");
+    tracked.equal(item3.latestEvent.note.includes("<script>"), false, "API returns plain text note without HTML tags");
+
+    // --------------------------------------------------------------------------
+    // SECTION 8: Concurrent Double Submit (Race Condition Protection)
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 8: Concurrent Double Submit ---");
+    const uMsgA4 = chatRepository.addMessage({ conversationId: convA, userId: patAId, role: "user", content: "Can I have bitter gourd?" });
+    const aMsgA4 = chatRepository.addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Bitter gourd has hypoglycemic properties; monitor blood sugar.",
+      trustLabel: "Needs review",
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgA4,
+      questionMessageId: uMsgA4,
+      reviewReasons: ["HIGH_RISK_QUERY"],
+      assignedDoctorId: docAId,
+    });
+
+    const [raceRes1, raceRes2] = await Promise.all([
+      fetch(`${baseUrl}/api/doctor/reviews/${aMsgA4}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+        body: JSON.stringify({ note: "Concurrent approval 1" }),
+      }),
+      fetch(`${baseUrl}/api/doctor/reviews/${aMsgA4}/approve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+        body: JSON.stringify({ note: "Concurrent approval 2" }),
+      }),
+    ]);
+
+    tracked.equal(raceRes1.status, 200, "Concurrent request 1 returns 200 OK");
+    tracked.equal(raceRes2.status, 200, "Concurrent request 2 returns 200 OK");
+
+    const eventsRace = db.prepare("SELECT * FROM review_events WHERE message_id = ?").all(aMsgA4) as any[];
+    tracked.equal(eventsRace.length, 1, "Exactly 1 review_events row created despite concurrent requests (idempotent write lock)");
+
+    const msgRace = db.prepare("SELECT trust_label FROM messages WHERE id = ?").get(aMsgA4) as any;
+    tracked.equal(msgRace.trust_label, "Doctor approved", "State is consistently 'Doctor approved'");
+
+    // --------------------------------------------------------------------------
+    // SECTION 9: Patient History View & Content-Free Protection
+    // --------------------------------------------------------------------------
+    console.log("\n--- SECTION 9: Patient History View & Content-Free Protection ---");
+    // Query Patient A history
+    const resPatHistory = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    tracked.equal(resPatHistory.status, 200, "GET /api/patient/assistant/history returns 200 OK");
+    const patHistory = await resPatHistory.json();
+
+    // Check Message A1 (which is currently approved)
+    const msgA1Hist = patHistory.messages.find((m: any) => m.id === `msg-${aMsgA1}`);
+    tracked.ok(msgA1Hist, "Message A1 found in patient history");
+    tracked.equal(msgA1Hist.trustLabel, "Doctor approved", "Active approval reflects 'Doctor approved' in patient history");
+    tracked.equal(msgA1Hist.reviewState, "APPROVED", "Message A1 reviewState is APPROVED");
+
+    // Check Message A3 (which was rejected)
+    const msgA3Hist = patHistory.messages.find((m: any) => m.id === `msg-${aMsgA3}`);
+    tracked.ok(msgA3Hist, "Message A3 found in patient history");
+    tracked.equal(msgA3Hist.trustLabel, "Needs review", "Rejected message trustLabel remains 'Needs review'");
+    tracked.equal(msgA3Hist.reviewState, "REJECTED", "Message A3 reviewState is REJECTED");
+
+    // Revoke Message A1 and re-check history
+    await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Temporary revocation" }),
+    });
+
+    const resPatHistoryRevoked = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    const patHistoryRevoked = await resPatHistoryRevoked.json();
+    const msgA1RevokedHist = patHistoryRevoked.messages.find((m: any) => m.id === `msg-${aMsgA1}`);
+    tracked.equal(msgA1RevokedHist.trustLabel, "Needs review", "Immediately following revoke, patient history loses 'Doctor approved' and returns 'Needs review'");
+    tracked.equal(msgA1RevokedHist.reviewState, "PENDING", "Message A1 reviewState returns to PENDING");
+
+    // CONTENT-FREE PROTECTION: Patient history must NEVER leak notes, doctor ids, or internal events
+    for (const msg of patHistoryRevoked.messages) {
+      tracked.equal(msg.doctor_notes, undefined, `Message ${msg.id} does not leak doctor_notes`);
+      tracked.equal(msg.doctorNotes, undefined, `Message ${msg.id} does not leak doctorNotes`);
+      tracked.equal(msg.doctor_id, undefined, `Message ${msg.id} does not leak doctor_id`);
+      tracked.equal(msg.doctorId, undefined, `Message ${msg.id} does not leak doctorId`);
+      tracked.equal(msg.note, undefined, `Message ${msg.id} does not leak note`);
+      tracked.equal(msg.events, undefined, `Message ${msg.id} does not leak events`);
+      tracked.equal(msg.reviewEvents, undefined, `Message ${msg.id} does not leak reviewEvents`);
+    }
+    console.log("✓ Content-free protection verified: zero clinical notes or doctor IDs leaked in patient history");
+
+  } finally {
+    server.close();
+  }
+
+  console.log("\n=======================================================");
+  console.log(`✓ ALL STEP 6 DOCTOR REVIEW ASSERTIONS PASSED (${tracked.getCount()}/${tracked.getCount()})`);
+  console.log("=======================================================");
+}
+
+runTestSuite().catch(err => {
+  console.error("FATAL ERROR in testDoctorReviewStep6:", err);
+  process.exit(1);
+});
