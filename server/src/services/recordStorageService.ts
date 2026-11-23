@@ -81,12 +81,20 @@ export async function uploadRecordObject(key: string, bytes: Uint8Array, content
 }
 
 export async function downloadRecordObject(key: string) {
+  if (key.includes('..') || path.isAbsolute(key)) {
+    throw new Error(`Path traversal detected: ${key}`);
+  }
   if (!hasSupabaseStorage()) {
     const localPath = getLocalFilePath(key);
     const directPath = path.join(config.uploadsPath, key);
     const targetPath = fs.existsSync(localPath) ? localPath : fs.existsSync(directPath) ? directPath : null;
     if (!targetPath) {
       throw new Error(`File not found: ${key}`);
+    }
+    const resolvedTarget = path.resolve(targetPath);
+    const resolvedBase = path.resolve(config.uploadsPath);
+    if (!resolvedTarget.startsWith(resolvedBase + path.sep) && resolvedTarget !== resolvedBase) {
+      throw new Error(`Path traversal detected: ${key}`);
     }
     const ext = path.extname(targetPath).toLowerCase();
     const mimeByExt: Record<string, string> = {

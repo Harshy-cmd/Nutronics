@@ -451,21 +451,45 @@ app.post('/api/patient/sos', (req, res) => {
 attachRoutes(app);
 
 app.get('/api/doctor/patients/:patientId/records/:recordId/download', auth, roles('DOCTOR'), async (req, res) => {
+  const patientId = String(req.params.patientId);
+  const assignment = one(
+    'SELECT 1 FROM doctor_patient_assignments WHERE doctor_id=? AND patient_id=?',
+    req.user!.id,
+    patientId
+  );
+  if (!assignment) {
+    return res.status(403).json({ error: 'Doctor is not assigned to this patient' });
+  }
+
+  const recordIdStr = String(req.params.recordId);
+  if (recordIdStr.includes('..') || !/^\d+$/.test(recordIdStr)) {
+    return res.status(400).json({ error: 'Invalid record ID: path traversal or invalid format rejected' });
+  }
+  const recordId = Number(recordIdStr);
+
   const record = one(
     `SELECT r.id,r.name,r.file_path FROM records r
-     JOIN doctor_patient_assignments a ON a.patient_id=r.user_id
      JOIN users p ON p.id=r.user_id AND p.role='PATIENT' AND p.active=1
-     WHERE r.id=? AND r.user_id=? AND a.doctor_id=?`,
-    Number(req.params.recordId), String(req.params.patientId), req.user!.id,
+     WHERE r.id=? AND r.user_id=?`,
+    recordId,
+    patientId
   );
-  if (!record) return res.status(404).json({ error: 'Record not found for an assigned patient' });
-  run("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id) VALUES(?,?,?,?)", req.user!.id, 'assigned_patient_record_downloaded', 'record', String(record.id));
+  if (!record) return res.status(404).json({ error: 'Record not found' });
+
+  if (record.file_path.includes('..') || path.isAbsolute(record.file_path)) {
+    return res.status(400).json({ error: 'Invalid record file path: path traversal rejected' });
+  }
+
   try {
     const file = await downloadRecordObject(record.file_path);
+    run("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id) VALUES(?,?,?,?)", req.user!.id, 'assigned_patient_record_downloaded', 'record', String(record.id));
     res.setHeader('Content-Type', file.contentType);
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`);
     res.send(Buffer.from(file.bytes));
   } catch (err: any) {
+    if (err.message && err.message.includes('Path traversal')) {
+      return res.status(400).json({ error: err.message });
+    }
     res.status(404).json({ error: err.message || 'File not found' });
   }
 });
