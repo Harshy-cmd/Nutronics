@@ -136,6 +136,65 @@ export function attachRoutes(app: Express) {
 
     res.json({ ok: true });
   });
+
+  // --------------------------------------------------------------------------
+  // Step 6 Assistant Message Reviews (/api/doctor/reviews)
+  // --------------------------------------------------------------------------
+  app.get("/api/doctor/reviews", (req, res) => {
+    const doctorId = req.user?.id;
+    if (!doctorId) return res.status(401).json({ error: "Authentication required" });
+    const status = typeof req.query.status === "string" ? req.query.status : "PENDING";
+    const items = chatRepository.getDoctorReviews(doctorId, status);
+    res.json({ items });
+  });
+
+  app.post("/api/doctor/reviews/:id/approve", (req, res) => {
+    const doctorId = req.user?.id;
+    if (!doctorId) return res.status(401).json({ error: "Authentication required" });
+    try {
+      const result = chatRepository.approveDoctorReview({
+        doctorId,
+        targetId: req.params.id,
+        note: req.body?.note,
+      });
+      res.json(result);
+    } catch (err: any) {
+      const status = err.status || 500;
+      res.status(status).json({ error: err.message || "Failed to approve review" });
+    }
+  });
+
+  app.post("/api/doctor/reviews/:id/reject", (req, res) => {
+    const doctorId = req.user?.id;
+    if (!doctorId) return res.status(401).json({ error: "Authentication required" });
+    try {
+      const result = chatRepository.rejectDoctorReview({
+        doctorId,
+        targetId: req.params.id,
+        note: req.body?.note,
+      });
+      res.json(result);
+    } catch (err: any) {
+      const status = err.status || 500;
+      res.status(status).json({ error: err.message || "Failed to reject review" });
+    }
+  });
+
+  app.post("/api/doctor/reviews/:id/revoke", (req, res) => {
+    const doctorId = req.user?.id;
+    if (!doctorId) return res.status(401).json({ error: "Authentication required" });
+    try {
+      const result = chatRepository.revokeDoctorReview({
+        doctorId,
+        targetId: req.params.id,
+        note: req.body?.note,
+      });
+      res.json(result);
+    } catch (err: any) {
+      const status = err.status || 500;
+      res.status(status).json({ error: err.message || "Failed to revoke review" });
+    }
+  });
   app.get("/api/doctor/guidelines", (_req, res) =>
     res.json({
       guidelines: all("SELECT * FROM guidelines").map((g: any) =>

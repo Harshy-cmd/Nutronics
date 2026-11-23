@@ -338,6 +338,382 @@ export const chatRepository = {
     return Boolean(row);
   },
 
+  getDoctorReviews(doctorId: string, statusFilter = "PENDING"): any[] {
+    let statusClause = "";
+    const params: any[] = [doctorId];
+    const upperFilter = statusFilter.toUpperCase();
+    if (upperFilter !== "ALL") {
+      statusClause = "AND rq.status = ?";
+      params.push(upperFilter);
+    }
+
+    const rows = db.prepare(`
+      SELECT 
+        MIN(rq.id) as id,
+        CAST(rq.item_id AS INTEGER) as message_id,
+        rq.user_id as patient_id,
+        u.name as patient_name,
+        rq.conversation_id,
+        rq.question_message_id,
+        rq.reason_code as primary_reason,
+        rq.reason as joined_reasons,
+        rq.status,
+        MIN(rq.created_at) as created_at
+      FROM review_queue rq
+      JOIN users u ON u.id = rq.user_id
+      JOIN doctor_patient_assignments dpa ON dpa.patient_id = rq.user_id
+      WHERE dpa.doctor_id = ? AND rq.item_type = 'MESSAGE' ${statusClause}
+      GROUP BY rq.item_id
+      ORDER BY MIN(rq.created_at) DESC
+    `).all(...params) as any[];
+
+    return rows.map(r => {
+      const aRow = db.prepare("SELECT content FROM messages WHERE id = ?").get(r.message_id) as any;
+      const answer = aRow?.content || "";
+
+      let question = "";
+      if (r.question_message_id) {
+        const qRow = db.prepare("SELECT content FROM messages WHERE id = ?").get(r.question_message_id) as any;
+        if (qRow?.content) question = qRow.content;
+      }
+      if (!question && r.conversation_id) {
+        const fbRow = db.prepare(`
+          SELECT content FROM messages 
+          WHERE conversation_id = ? AND role = 'user' AND id < ?
+          ORDER BY id DESC LIMIT 1
+        `).get(r.conversation_id, r.message_id) as any;
+        if (fbRow?.content) question = fbRow.content;
+      }
+
+      const latestEventRow = db.prepare(`
+        SELECT id, action, note, created_at 
+        FROM review_events 
+        WHERE message_id = ? 
+        ORDER BY id DESC LIMIT 1
+      `).get(r.message_id) as any;
+
+      const latestEvent = latestEventRow ? {
+        id: latestEventRow.id,
+        action: latestEventRow.action,
+        note: latestEventRow.note,
+        createdAt: latestEventRow.created_at,
+      } : null;
+
+      return {
+        id: r.id,
+        messageId: r.message_id,
+        patientId: r.patient_id,
+        patientName: r.patient_name,
+        question,
+        answer,
+        primaryReason: r.primary_reason,
+        joinedReasons: r.joined_reasons,
+        status: r.status,
+        createdAt: r.created_at,
+        latestEvent,
+      };
+    });
+  },
+
+  approveDoctorReview(params: {
+    doctorId: string;
+    targetId: string | number;
+    note?: string;
+  }): { ok: boolean; status: "APPROVED"; idempotent?: boolean } {
+    if (params.note && params.note.length > 1000) {
+      const err = new Error("Clinical note exceeds 1000 characters maximum") as any;
+      err.status = 400;
+      throw err;
+    }
+    const cleanNote = params.note ? params.note.replace(/<[^>]*>/g, "").trim() : null;
+
+    const targetRows = db.prepare(`
+      SELECT * FROM review_queue 
+      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
+    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+
+    if (!targetRows || targetRows.length === 0) {
+      const err = new Error("Review item not found") as any;
+      err.status = 404;
+      throw err;
+    }
+
+    const primaryRow = targetRows[0];
+    const messageId = Number(primaryRow.item_id);
+    const patientId = primaryRow.user_id;
+
+    const assignment = db.prepare(`
+      SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
+    `).get(params.doctorId, patientId);
+
+    if (!assignment) {
+      const err = new Error("Doctor is not assigned to this patient") as any;
+      err.status = 403;
+      throw err;
+    }
+
+    db.exec("BEGIN IMMEDIATE TRANSACTION;");
+    try {
+      const latestEvent = db.prepare(`
+        SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
+      `).get(messageId) as any;
+
+      if (latestEvent?.action === "APPROVE") {
+        db.exec("COMMIT;");
+        return { ok: true, status: "APPROVED", idempotent: true };
+      }
+
+      if (latestEvent?.action === "REJECT" || primaryRow.status === "REJECTED") {
+        const err = new Error("Item is rejected. Revoke rejection before approving.") as any;
+        err.status = 409;
+        throw err;
+      }
+
+      db.prepare(`
+        INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note)
+        VALUES(?, ?, ?, ?, 'APPROVE', ?)
+      `).run(primaryRow.id, messageId, patientId, params.doctorId, cleanNote);
+
+      db.prepare(`
+        UPDATE review_queue 
+        SET status = 'APPROVED', resolved_at = CURRENT_TIMESTAMP, doctor_notes = ?
+        WHERE item_type = 'MESSAGE' AND item_id = ?
+      `).run(cleanNote, String(messageId));
+
+      db.prepare(`
+        UPDATE messages SET trust_label = 'Doctor approved' WHERE id = ?
+      `).run(messageId);
+
+      const existingApproval = db.prepare(`
+        SELECT id FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?
+      `).get(String(messageId)) as any;
+
+      if (existingApproval) {
+        db.prepare(`
+          UPDATE doctor_approvals 
+          SET doctor_id = ?, approved_at = CURRENT_TIMESTAMP, clinical_notes = ?
+          WHERE id = ?
+        `).run(params.doctorId, cleanNote, existingApproval.id);
+      } else {
+        db.prepare(`
+          INSERT INTO doctor_approvals(doctor_id, target_type, target_id, clinical_notes)
+          VALUES(?, 'MESSAGE', ?, ?)
+        `).run(params.doctorId, String(messageId), cleanNote);
+      }
+
+      db.exec("COMMIT;");
+      return { ok: true, status: "APPROVED" };
+    } catch (e) {
+      db.exec("ROLLBACK;");
+      throw e;
+    }
+  },
+
+  rejectDoctorReview(params: {
+    doctorId: string;
+    targetId: string | number;
+    note: string;
+  }): { ok: boolean; status: "REJECTED"; idempotent?: boolean } {
+    if (!params.note || typeof params.note !== "string" || params.note.trim().length === 0) {
+      const err = new Error("Clinical note is required for rejection") as any;
+      err.status = 400;
+      throw err;
+    }
+    if (params.note.length > 1000) {
+      const err = new Error("Clinical note exceeds 1000 characters maximum") as any;
+      err.status = 400;
+      throw err;
+    }
+    const cleanNote = params.note.replace(/<[^>]*>/g, "").trim();
+    if (cleanNote.length === 0) {
+      const err = new Error("Clinical note is required for rejection") as any;
+      err.status = 400;
+      throw err;
+    }
+
+    const targetRows = db.prepare(`
+      SELECT * FROM review_queue 
+      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
+    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+
+    if (!targetRows || targetRows.length === 0) {
+      const err = new Error("Review item not found") as any;
+      err.status = 404;
+      throw err;
+    }
+
+    const primaryRow = targetRows[0];
+    const messageId = Number(primaryRow.item_id);
+    const patientId = primaryRow.user_id;
+
+    const assignment = db.prepare(`
+      SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
+    `).get(params.doctorId, patientId);
+
+    if (!assignment) {
+      const err = new Error("Doctor is not assigned to this patient") as any;
+      err.status = 403;
+      throw err;
+    }
+
+    db.exec("BEGIN IMMEDIATE TRANSACTION;");
+    try {
+      const latestEvent = db.prepare(`
+        SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
+      `).get(messageId) as any;
+
+      if (latestEvent?.action === "REJECT") {
+        db.exec("COMMIT;");
+        return { ok: true, status: "REJECTED", idempotent: true };
+      }
+
+      if (latestEvent?.action === "APPROVE" || primaryRow.status === "APPROVED") {
+        const err = new Error("Cannot reject an approved item; revoke approval first.") as any;
+        err.status = 409;
+        throw err;
+      }
+
+      db.prepare(`
+        INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note)
+        VALUES(?, ?, ?, ?, 'REJECT', ?)
+      `).run(primaryRow.id, messageId, patientId, params.doctorId, cleanNote);
+
+      db.prepare(`
+        UPDATE review_queue 
+        SET status = 'REJECTED', resolved_at = CURRENT_TIMESTAMP, doctor_notes = ?
+        WHERE item_type = 'MESSAGE' AND item_id = ?
+      `).run(cleanNote, String(messageId));
+
+      db.prepare(`
+        UPDATE messages SET trust_label = 'Needs review' WHERE id = ?
+      `).run(messageId);
+
+      db.exec("COMMIT;");
+      return { ok: true, status: "REJECTED" };
+    } catch (e) {
+      db.exec("ROLLBACK;");
+      throw e;
+    }
+  },
+
+  revokeDoctorReview(params: {
+    doctorId: string;
+    targetId: string | number;
+    note?: string;
+  }): { ok: boolean; status: "PENDING" } {
+    if (params.note && params.note.length > 1000) {
+      const err = new Error("Clinical note exceeds 1000 characters maximum") as any;
+      err.status = 400;
+      throw err;
+    }
+    const cleanNote = params.note ? params.note.replace(/<[^>]*>/g, "").trim() : null;
+
+    const targetRows = db.prepare(`
+      SELECT * FROM review_queue 
+      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
+    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+
+    if (!targetRows || targetRows.length === 0) {
+      const err = new Error("Review item not found") as any;
+      err.status = 404;
+      throw err;
+    }
+
+    const primaryRow = targetRows[0];
+    const messageId = Number(primaryRow.item_id);
+    const patientId = primaryRow.user_id;
+
+    const assignment = db.prepare(`
+      SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
+    `).get(params.doctorId, patientId);
+
+    if (!assignment) {
+      const err = new Error("Doctor is not assigned to this patient") as any;
+      err.status = 403;
+      throw err;
+    }
+
+    db.exec("BEGIN IMMEDIATE TRANSACTION;");
+    try {
+      const latestEvent = db.prepare(`
+        SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
+      `).get(messageId) as any;
+
+      if (!latestEvent || latestEvent.action === "REVOKE" || primaryRow.status === "PENDING") {
+        const err = new Error("Item is already pending review.") as any;
+        err.status = 409;
+        throw err;
+      }
+
+      db.prepare(`
+        INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note)
+        VALUES(?, ?, ?, ?, 'REVOKE', ?)
+      `).run(primaryRow.id, messageId, patientId, params.doctorId, cleanNote);
+
+      db.prepare(`
+        UPDATE review_queue 
+        SET status = 'PENDING', resolved_at = NULL, doctor_notes = NULL
+        WHERE item_type = 'MESSAGE' AND item_id = ?
+      `).run(String(messageId));
+
+      db.prepare(`
+        UPDATE messages SET trust_label = 'Needs review' WHERE id = ?
+      `).run(messageId);
+
+      db.exec("COMMIT;");
+      return { ok: true, status: "PENDING" };
+    } catch (e) {
+      db.exec("ROLLBACK;");
+      throw e;
+    }
+  },
+
+  isMessageDoctorApproved(messageId: number): boolean {
+    const latestEvent = db.prepare(`
+      SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
+    `).get(messageId) as any;
+
+    if (latestEvent) {
+      return latestEvent.action === "APPROVE";
+    }
+
+    const approval = db.prepare(`
+      SELECT 1 FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?
+    `).get(String(messageId));
+    return Boolean(approval);
+  },
+
+  getMessageReviewState(messageId: number): "NONE" | "PENDING" | "APPROVED" | "REJECTED" {
+    const latestEvent = db.prepare(`
+      SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
+    `).get(messageId) as any;
+
+    if (latestEvent) {
+      if (latestEvent.action === "APPROVE") return "APPROVED";
+      if (latestEvent.action === "REJECT") return "REJECTED";
+      if (latestEvent.action === "REVOKE") return "PENDING";
+    }
+
+    const hasApproval = db.prepare(`
+      SELECT 1 FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ?
+    `).get(String(messageId));
+    if (hasApproval) {
+      return "APPROVED";
+    }
+
+    const queueRow = db.prepare(`
+      SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? LIMIT 1
+    `).get(String(messageId)) as any;
+
+    if (queueRow) {
+      if (queueRow.status === "PENDING") return "PENDING";
+      if (queueRow.status === "APPROVED") return "APPROVED";
+      if (queueRow.status === "REJECTED") return "REJECTED";
+    }
+
+    return "NONE";
+  },
+
   recordSafetyEvent(userId: string, eventType: string, language: string, ruleId: string): void {
     db.prepare(`
       INSERT INTO safety_events(user_id, event_type, language, rule_id)

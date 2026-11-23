@@ -261,13 +261,6 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         "SELECT status FROM review_queue WHERE item_type = 'CHAT' AND item_id = ? ORDER BY id DESC LIMIT 1"
       );
 
-      const checkMessageApproval = db.prepare(
-        "SELECT 1 FROM doctor_approvals WHERE target_type = 'MESSAGE' AND target_id = ? LIMIT 1"
-      );
-      const checkMessageQueue = db.prepare(
-        "SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? ORDER BY id DESC LIMIT 1"
-      );
-
       const legacyRows = (db.prepare("SELECT id, question, answer, status FROM chat WHERE user_id = ? ORDER BY id ASC").all(userId) as any[])
         .map(r => {
           const hasApproval = Boolean(checkLegacyApproval.get(String(r.id)));
@@ -310,19 +303,11 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
           const u = messages[i];
           const a = messages[i + 1];
 
-          const hasApproval = Boolean(checkMessageApproval.get(String(a.id)));
-          const queueItem = checkMessageQueue.get(String(a.id)) as any;
+          const isApproved = chatRepository.isMessageDoctorApproved(a.id);
+          const reviewState = chatRepository.getMessageReviewState(a.id);
 
-          let reviewState: "NONE" | "PENDING" | "APPROVED" | "REVOKED" = "NONE";
-          if (hasApproval) {
-            reviewState = "APPROVED";
-          } else if (queueItem) {
-            if (queueItem.status === "PENDING") reviewState = "PENDING";
-            else if (queueItem.status === "APPROVED") reviewState = "APPROVED";
-            else if (queueItem.status === "REJECTED") reviewState = "REVOKED";
-          }
-
-          const trustLabel = hasApproval ? "Doctor approved" : (a.trust_label ?? null);
+          // Patient history: label "Doctor approved" only when the latest event for that message is APPROVE
+          const trustLabel = isApproved ? "Doctor approved" : (a.trust_label === "Doctor approved" ? "Needs review" : (a.trust_label ?? null));
           const requiresDoctorReview = reviewState === "PENDING";
 
           const tags: string[] = [];
