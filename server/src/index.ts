@@ -23,6 +23,7 @@ import { attachRoutes } from './routes.js';
 import { createAssistantRouter, type AssistantRouterOptions } from './routes/assistant.js';
 import { GeminiProvider } from './services/llm/geminiProvider.js';
 import { consentRouter } from './routes/consent.js';
+import { downloadRecordObject } from './services/recordStorageService.js';
 
 fs.mkdirSync(config.uploadsPath, { recursive: true });
 
@@ -269,7 +270,71 @@ app.get('/api/patient/profile', (req, res) => {
   res.json({
     user: safeUser(one('SELECT * FROM users WHERE id=?', req.user!.id)),
     contacts: rows('SELECT * FROM contacts WHERE user_id=?', req.user!.id),
+    activity: rows(
+      "SELECT a.action,a.entity_type,a.entity_id,a.created_at,u.name actor_name FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id WHERE a.actor_id=? OR (a.entity_type='patient' AND a.entity_id=?) ORDER BY a.id DESC LIMIT 50",
+      req.user!.id,
+      req.user!.id
+    ),
   });
+});
+
+app.get('/api/patient/export', (req, res) => {
+  const userId = req.user!.id;
+  const user = one('SELECT id,email,name,role,age,conditions,settings,created_at FROM users WHERE id=?', userId);
+  const logs = rows('SELECT * FROM logs WHERE user_id=? ORDER BY date', userId);
+  const reminders = rows('SELECT * FROM reminders WHERE user_id=? ORDER BY time', userId);
+  const meals = rows('SELECT * FROM meals WHERE user_id=? ORDER BY day,slot', userId);
+  const conversations = rows('SELECT id,question,answer,status,created_at,doctor_note FROM chat WHERE user_id=? ORDER BY id', userId);
+  const records = rows('SELECT id,name,category,created_at FROM records WHERE user_id=? ORDER BY id', userId);
+  const contacts = rows('SELECT id,name,phone,relationship FROM contacts WHERE user_id=?', userId);
+  const sos = rows('SELECT id,created_at FROM sos WHERE user_id=? ORDER BY id', userId);
+  const notifications = rows('SELECT id,message,read,created_at FROM notifications WHERE user_id=? ORDER BY id', userId);
+  res.setHeader('Content-Disposition', 'attachment; filename="nutronics-data-export.json"');
+  res.json({
+    exportedAt: new Date().toISOString(),
+    note: 'Health record files are not bundled; download them separately from Health records.',
+    user,
+    logs,
+    reminders,
+    meals,
+    conversations,
+    records,
+    contacts,
+    sos,
+    notifications,
+  });
+});
+
+app.get('/api/patient/export.csv', (req, res) => {
+  const userId = req.user!.id;
+  const sections = [
+    [one('SELECT id,email,name,age,conditions,settings,created_at FROM users WHERE id=?', userId)],
+    rows('SELECT * FROM logs WHERE user_id=? ORDER BY date', userId),
+    rows('SELECT * FROM reminders WHERE user_id=? ORDER BY time', userId),
+    rows('SELECT * FROM meals WHERE user_id=? ORDER BY day,slot', userId),
+    rows('SELECT id,question,answer,status,created_at,doctor_note FROM chat WHERE user_id=? ORDER BY id', userId),
+    rows('SELECT id,name,category,created_at FROM records WHERE user_id=? ORDER BY id', userId),
+    rows('SELECT id,name,phone,relationship FROM contacts WHERE user_id=?', userId),
+    rows('SELECT id,created_at FROM sos WHERE user_id=? ORDER BY id', userId),
+    rows('SELECT id,message,read,created_at FROM notifications WHERE user_id=? ORDER BY id', userId),
+  ];
+  const escapeCell = (value: unknown) => `"${String(value ?? '').replaceAll('"', '""')}"`;
+  const lines = ['section,record_json'];
+  const names = ['profile', 'logs', 'reminders', 'meals', 'conversations', 'records', 'contacts', 'sos', 'notifications'];
+  for (const [index, recs] of sections.entries()) {
+    for (const record of (recs as any[])) {
+      lines.push(`${escapeCell(names[index])},${escapeCell(JSON.stringify(record))}`);
+    }
+  }
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="nutronics-data-export.csv"');
+  res.send(lines.join('\r\n'));
+});
+
+app.post('/api/patient/deletion-request', (req, res) => {
+  run("INSERT OR IGNORE INTO deletion_requests(user_id,status) VALUES(?,'PENDING')", req.user!.id);
+  run("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id) VALUES(?,?,?,?)", req.user!.id, 'account_deletion_requested', 'user', req.user!.id);
+  res.status(202).json({ ok: true, message: 'Your request was recorded. Account and file deletion requires administrator follow-up; this request does not immediately erase data.' });
 });
 
 app.patch('/api/patient/profile', (req, res) => {
@@ -376,13 +441,34 @@ app.post('/api/patient/sos', (req, res) => {
     'SOS alert dispatched by ' + req.user!.name
   );
   res.json({
-    dispatched: true,
+    recorded: true,
+    dispatched: false,
     contacts: rows('SELECT name,phone,relationship FROM contacts WHERE user_id=?', req.user!.id),
-    message: 'Demo alert recorded locally.',
+    message: 'The event was recorded and an in-app notice was created for assigned doctors. No SMS, phone call, or emergency service was contacted.',
   });
 });
 
 attachRoutes(app);
+
+app.get('/api/doctor/patients/:patientId/records/:recordId/download', auth, roles('DOCTOR'), async (req, res) => {
+  const record = one(
+    `SELECT r.id,r.name,r.file_path FROM records r
+     JOIN doctor_patient_assignments a ON a.patient_id=r.user_id
+     JOIN users p ON p.id=r.user_id AND p.role='PATIENT' AND p.active=1
+     WHERE r.id=? AND r.user_id=? AND a.doctor_id=?`,
+    Number(req.params.recordId), String(req.params.patientId), req.user!.id,
+  );
+  if (!record) return res.status(404).json({ error: 'Record not found for an assigned patient' });
+  run("INSERT INTO audit_logs(actor_id,action,entity_type,entity_id) VALUES(?,?,?,?)", req.user!.id, 'assigned_patient_record_downloaded', 'record', String(record.id));
+  try {
+    const file = await downloadRecordObject(record.file_path);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(record.name)}`);
+    res.send(Buffer.from(file.bytes));
+  } catch (err: any) {
+    res.status(404).json({ error: err.message || 'File not found' });
+  }
+});
 
 app.post('/api/admin/lookup', auth, roles('ADMIN'), async (req, res) => {
   const q = String(req.body.query || '');

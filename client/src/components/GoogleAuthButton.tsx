@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 
 interface GoogleAuthButtonProps {
   onSuccess: (credential: string) => void;
-  onError?: (err: string) => void;
+  onError: () => void;
 }
 
 declare global {
@@ -13,47 +13,46 @@ declare global {
 
 export function GoogleAuthButton({ onSuccess, onError }: GoogleAuthButtonProps) {
   const buttonRef = useRef<HTMLDivElement>(null);
-  const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const clientId =
+    import.meta.env.VITE_FIREBASE_GOOGLE_CLIENT_ID || import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
   useEffect(() => {
     if (!clientId) {
-      console.warn('VITE_GOOGLE_CLIENT_ID is not configured. Google Sign-In button is disabled.');
       return;
     }
 
-    const render = () => {
+    const renderButton = () => {
       if (window.google?.accounts?.id && buttonRef.current) {
-        try {
-          window.google.accounts.id.initialize({
-            client_id: clientId,
-            callback: (response: { credential?: string }) => {
-              if (response.credential) {
-                onSuccess(response.credential);
-              } else {
-                onError?.('Google did not return credentials');
-              }
-            },
-          });
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: (response: any) => {
+            if (response.credential) {
+              onSuccess(response.credential);
+            } else {
+              onError();
+            }
+          },
+        });
 
-          window.google.accounts.id.renderButton(buttonRef.current, {
-            type: 'standard',
-            theme: 'outline',
-            size: 'large',
-            text: 'signin_with',
-            shape: 'rectangular',
-            width: 370,
-          });
-        } catch (e) {
-          console.warn('Failed to render Google Sign-In button:', e);
-        }
+        window.google.accounts.id.renderButton(buttonRef.current, {
+          theme: 'outline',
+          size: 'large',
+          width: '100%',
+          text: 'continue_with',
+          shape: 'rectangular',
+        });
       }
     };
 
     if (window.google?.accounts?.id) {
-      render();
+      renderButton();
     } else {
-      const timer = setTimeout(render, 400);
-      return () => clearTimeout(timer);
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = renderButton;
+      document.head.appendChild(script);
     }
   }, [clientId, onSuccess, onError]);
 
@@ -62,8 +61,9 @@ export function GoogleAuthButton({ onSuccess, onError }: GoogleAuthButtonProps) 
   }
 
   return (
-    <div className="google-btn-wrapper">
-      <div ref={buttonRef} />
-    </div>
+    <div
+      ref={buttonRef}
+      style={{ minHeight: '40px', display: 'flex', justifyContent: 'center', width: '100%' }}
+    />
   );
 }

@@ -498,3 +498,58 @@ export function runAdditiveMigrationsStep6(targetDb: typeof db = db) {
 
 runAdditiveMigrations1c2b(db);
 runAdditiveMigrationsStep6(db);
+
+export function runAdditiveMigrationsAkshay(targetDb: typeof db = db) {
+  const tables = (targetDb.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[]).map(t => t.name);
+
+  if (!tables.includes("audit_logs")) {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        actor_id TEXT,
+        action TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT,
+        details TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(actor_id) REFERENCES users(id) ON DELETE SET NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+    `);
+  }
+
+  if (!tables.includes("deletion_requests")) {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS deletion_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'PENDING',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+        UNIQUE(user_id, status)
+      );
+    `);
+  }
+
+  if (!tables.includes("email_login_otps")) {
+    targetDb.exec(`
+      CREATE TABLE IF NOT EXISTS email_login_otps (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+      );
+    `);
+  }
+}
+
+runAdditiveMigrationsAkshay(db);
+
+export const pool = {
+  query: async () => ({ rows: [] }),
+};
+

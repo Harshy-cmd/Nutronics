@@ -1,11 +1,15 @@
 import type { Express } from "express";
+import { randomUUID } from "node:crypto";
+import bcrypt from "bcryptjs";
 import { db } from "./db/schema.js";
 import { auth, roles } from "./middleware/auth.js";
 import { chatRepository } from "./db/repositories/chatRepository.js";
+
 const all = (sql: string, ...args: any[]) => db.prepare(sql).all(...args);
 const get = (sql: string, ...args: any[]) =>
   db.prepare(sql).get(...args) as any;
 const change = (sql: string, ...args: any[]) => db.prepare(sql).run(...args);
+
 export function attachRoutes(app: Express) {
   app.use("/api/doctor", auth, roles("DOCTOR"));
   app.get("/api/doctor/dashboard", (req, res) => {
@@ -42,6 +46,7 @@ export function attachRoutes(app: Express) {
         )?.n || 0,
     });
   });
+
   app.get("/api/doctor/patients/:id", (req, res) => {
     const doctorId = req.user?.id;
     const assignment = get(
@@ -58,6 +63,13 @@ export function attachRoutes(app: Express) {
       req.params.id,
     );
     if (!patient) return res.status(404).json({ error: "Patient not found" });
+    change(
+      "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id) VALUES(?,?,?,?)",
+      req.user!.id,
+      "patient_dossier_read",
+      "patient",
+      patient.id,
+    );
     patient.conditions = JSON.parse(patient.conditions);
     res.json({
       patient,
@@ -76,6 +88,42 @@ export function attachRoutes(app: Express) {
       ),
     });
   });
+
+  app.get("/api/doctor/patients/:id/export.csv", (req, res) => {
+    const doctorId = req.user?.id;
+    const assignment = get(
+      "SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?",
+      doctorId,
+      req.params.id,
+    );
+    if (!assignment) return res.status(403).json({ error: "Doctor is not assigned to this patient" });
+    const patient = get("SELECT id,name,email,age,conditions FROM users WHERE id=? AND role='PATIENT'", req.params.id);
+    if (!patient) return res.status(404).json({ error: "Patient not found" });
+    const [logs, meals, records, sos] = [
+      all("SELECT * FROM logs WHERE user_id=? ORDER BY date", patient.id),
+      all("SELECT * FROM meals WHERE user_id=? ORDER BY day", patient.id),
+      all("SELECT id,name,category,created_at FROM records WHERE user_id=?", patient.id),
+      all("SELECT * FROM sos WHERE user_id=? ORDER BY id DESC LIMIT 10", patient.id),
+    ];
+    change(
+      "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id) VALUES(?,?,?,?)",
+      req.user!.id,
+      "patient_dossier_exported_csv",
+      "patient",
+      patient.id,
+    );
+    const escapeCell = (v: unknown) => `"${String(v ?? '').replaceAll('"', '""')}"`;
+    const lines = ['section,record_json'];
+    lines.push(`"patient",${escapeCell(JSON.stringify(patient))}`);
+    for (const l of logs) lines.push(`"log",${escapeCell(JSON.stringify(l))}`);
+    for (const m of meals) lines.push(`"meal",${escapeCell(JSON.stringify(m))}`);
+    for (const r of records) lines.push(`"record",${escapeCell(JSON.stringify(r))}`);
+    for (const s of sos) lines.push(`"sos",${escapeCell(JSON.stringify(s))}`);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="patient-${patient.id}-export.csv"`);
+    res.send(lines.join('\r\n'));
+  });
+
   app.get("/api/doctor/verification-queue", (req, res) => {
     const doctorId = req.user?.id;
     res.json({
@@ -90,6 +138,7 @@ export function attachRoutes(app: Express) {
       ),
     });
   });
+
   app.patch("/api/doctor/verification-queue/:id", (req, res) => {
     const status = req.body.status;
     if (!["VERIFIED", "REJECTED"].includes(status)) {
@@ -195,6 +244,7 @@ export function attachRoutes(app: Express) {
       res.status(status).json({ error: err.message || "Failed to revoke review" });
     }
   });
+
   app.get("/api/doctor/guidelines", (_req, res) =>
     res.json({
       guidelines: all("SELECT * FROM guidelines").map((g: any) =>
@@ -202,6 +252,7 @@ export function attachRoutes(app: Express) {
       ),
     }),
   );
+
   app.put("/api/doctor/guidelines/:condition", (req, res) => {
     const condition = String(req.params.condition).toUpperCase();
     const data = { condition, ...req.body };
@@ -212,6 +263,7 @@ export function attachRoutes(app: Express) {
     );
     res.json({ ok: true, guideline: data });
   });
+
   app.use("/api/admin", auth, roles("ADMIN"));
   app.get("/api/admin/stats", (_req, res) =>
     res.json({
@@ -234,44 +286,122 @@ export function attachRoutes(app: Express) {
       ),
     }),
   );
+
   app.get("/api/admin/users", (req, res) => {
     const search = String(req.query.search || "").toLowerCase(),
       role = String(req.query.role || "ALL");
-    res.json({
-      users: all(
-        "SELECT id,email,name,role,age,active FROM users ORDER BY role,name",
-      ).filter(
-        (u: any) =>
-          (role === "ALL" || u.role === role) &&
-          (!search || `${u.name} ${u.email}`.toLowerCase().includes(search)),
-      ),
-    });
+    const users = all(
+      "SELECT id,email,name,role,age,active FROM users ORDER BY role,name",
+    ).filter(
+      (u: any) =>
+        (role === "ALL" || u.role === role) &&
+        (!search || `${u.name} ${u.email}`.toLowerCase().includes(search)),
+    );
+    const doctors = all("SELECT id,name,email FROM users WHERE role='DOCTOR' AND active=1 ORDER BY name");
+    const assignments = all("SELECT doctor_id,patient_id FROM doctor_patient_assignments");
+    res.json({ users, doctors, assignments });
   });
-  app.patch("/api/admin/users/:id", (req, res) => {
+
+  app.post("/api/admin/users", (req, res) => {
+    const email = String(req.body.email || "").trim().toLowerCase();
+    const name = String(req.body.name || "").trim();
+    const role = String(req.body.role || "");
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !name || name.length > 120 || !["DOCTOR", "ADMIN"].includes(role)) {
+      return res.status(400).json({ error: "Provide a valid email, name, and DOCTOR or ADMIN role" });
+    }
+    if (get("SELECT id FROM users WHERE email=?", email)) {
+      return res.status(409).json({ error: "An account already exists for this email" });
+    }
+    const id = `staff-${randomUUID()}`;
     change(
+      "INSERT INTO users(id,email,password,name,role,conditions,auth_provider) VALUES(?,?,?,?,?,'[]','firebase')",
+      id, email, bcrypt.hashSync(randomUUID(), 10), name, role
+    );
+    change(
+      "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
+      req.user!.id, "staff_provisioned", "user", id, JSON.stringify({ email, role })
+    );
+    res.status(201).json({ ok: true, user: { id, email, name, role, active: 1 }, message: "Staff account provisioned." });
+  });
+
+  app.patch("/api/admin/users/:id", (req, res) => {
+    if (typeof req.body.active !== "boolean") return res.status(400).json({ error: "active must be a boolean" });
+    if (req.params.id === req.user!.id && !req.body.active) {
+      return res.status(400).json({ error: "You cannot deactivate your own administrator account" });
+    }
+    const updated = change(
       "UPDATE users SET active=? WHERE id=?",
       req.body.active ? 1 : 0,
       req.params.id,
     );
+    if (!updated.changes) return res.status(404).json({ error: "Account not found" });
+    change(
+      "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
+      req.user!.id,
+      "account_activation_changed",
+      "user",
+      String(req.params.id),
+      JSON.stringify({ active: req.body.active }),
+    );
     res.json({ ok: true });
   });
-  app.get("/api/admin/config", (_req, res) =>
+
+  app.put("/api/admin/assignments/:patientId", (req, res) => {
+    const doctorIds = Array.isArray(req.body.doctorIds) ? req.body.doctorIds : [];
+    change("DELETE FROM doctor_patient_assignments WHERE patient_id=?", req.params.patientId);
+    for (const docId of doctorIds) {
+      change("INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id,patient_id) VALUES(?,?)", docId, req.params.patientId);
+    }
+    change(
+      "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
+      req.user!.id,
+      "assignments_updated",
+      "patient",
+      String(req.params.patientId),
+      JSON.stringify({ doctorIds }),
+    );
+    res.json({ ok: true });
+  });
+
+  app.get("/api/admin/config", (_req, res) => {
+    const config = all("SELECT key,value FROM config");
+    const verified = get("SELECT COUNT(*) n FROM chat WHERE status='VERIFIED'");
+    const pending = get("SELECT COUNT(*) n FROM chat WHERE status='PENDING'");
+    const rejected = get("SELECT COUNT(*) n FROM chat WHERE status='REJECTED'");
+    const audit = all(
+      "SELECT a.id,a.actor_id,u.name actor_name,a.action,a.entity_type,a.entity_id,a.details,a.created_at FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id ORDER BY a.id DESC LIMIT 30"
+    );
+    const deletionRequests = all(
+      "SELECT d.id,d.user_id,u.email,u.name,d.created_at FROM deletion_requests d JOIN users u ON u.id=d.user_id WHERE d.status='PENDING' ORDER BY d.created_at"
+    );
     res.json({
-      config: Object.fromEntries(
-        all("SELECT key,value FROM config").map((r: any) => [r.key, r.value]),
-      ),
-      verified: get("SELECT COUNT(*) n FROM chat WHERE status='VERIFIED'").n,
-      pending: get("SELECT COUNT(*) n FROM chat WHERE status='PENDING'").n,
-      rejected: get("SELECT COUNT(*) n FROM chat WHERE status='REJECTED'").n,
-    }),
-  );
+      config: Object.fromEntries(config.map((r: any) => [r.key, r.value])),
+      verified: verified?.n || 0,
+      pending: pending?.n || 0,
+      rejected: rejected?.n || 0,
+      audit,
+      deletionRequests,
+    });
+  });
+
   app.put("/api/admin/config", (req, res) => {
-    for (const [key, value] of Object.entries(req.body))
-      change(
-        "INSERT OR REPLACE INTO config(key,value) VALUES(?,?)",
-        key,
-        String(value),
-      );
+    const allowed = new Set(["aiEngineEnabled", "externalApisEnabled", "autoVerifyGuidelineMatches", "sosCountdownSeconds", "maintenanceBanner"]);
+    for (const [key, value] of Object.entries(req.body)) {
+      if (allowed.has(key)) {
+        change(
+          "INSERT OR REPLACE INTO config(key,value) VALUES(?,?)",
+          key,
+          String(value),
+        );
+      }
+    }
+    change(
+      "INSERT INTO audit_logs(actor_id,action,entity_type,details) VALUES(?,?,?,?)",
+      req.user!.id,
+      "system_config_changed",
+      "config",
+      JSON.stringify(Object.keys(req.body)),
+    );
     res.json({ ok: true });
   });
 }
