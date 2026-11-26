@@ -636,4 +636,54 @@ describe("Doctor Review Queue Component (Step 7)", () => {
     expect(legacyCalls[1].body).toEqual({ status: "REJECTED" });
     expect(notifyMock).toHaveBeenCalledWith("Saved successfully");
   });
+
+  it("11. displays offline follow-up notice and hides Approve button when item isOfflineGuidance is true", async () => {
+    const offlineItem: DoctorReviewItem = {
+      id: 103,
+      messageId: 503,
+      patientId: "patient-1",
+      patientName: "Aarav Sharma",
+      question: "Can I have curd at night?",
+      answer: "Nutronics dietary guidance is currently operating offline. General guidance only.",
+      primaryReason: "SPECIAL_POPULATION_FLAGGED",
+      joinedReasons: "SPECIAL_POPULATION_FLAGGED",
+      status: "PENDING",
+      createdAt: "2026-11-26T07:00:00Z",
+      latestEvent: null,
+      isOfflineGuidance: true,
+    };
+
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const urlStr = url.toString();
+      if (urlStr.includes("/api/doctor/reviews")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ items: [offlineItem] }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ items: [] }) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<DoctorQueue data={{ items: [] }} refresh={() => {}} notify={() => {}} />);
+    });
+
+    expect(container.textContent).toContain("Patient asked this while the assistant was offline. Please follow up.");
+    const offlineNotice = container.querySelector('[data-testid="offline-guidance-notice"]');
+    expect(offlineNotice).toBeTruthy();
+
+    // Verify Approve button is NOT rendered for offline guidance item
+    const approveBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Approve"
+    );
+    expect(approveBtn).toBeUndefined();
+
+    // Verify Reject button IS rendered
+    const rejectBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Reject"
+    );
+    expect(rejectBtn).toBeTruthy();
+  });
 });

@@ -77,4 +77,5 @@ export interface DoctorReviewItem {
   status: "PENDING" | "APPROVED" | "REJECTED";
   createdAt: string;
   latestEvent: DoctorReviewEvent | null;
+  isOfflineGuidance?: boolean;
 }

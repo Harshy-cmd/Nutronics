@@ -569,6 +569,29 @@ export function DoctorQueue({
                   </div>
                 )}
 
+                {/* Offline Guidance Notice */}
+                {item.isOfflineGuidance && (
+                  <div
+                    data-testid="offline-guidance-notice"
+                    style={{
+                      background: "#f0f9ff",
+                      border: "1px solid #bae6fd",
+                      borderRadius: "8px",
+                      padding: "10px 12px",
+                      margin: "10px 0 14px",
+                      fontSize: "13px",
+                      color: "#0369a1",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      fontWeight: 600,
+                    }}
+                  >
+                    <AlertCircle size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+                    <span>Patient asked this while the assistant was offline. Please follow up.</span>
+                  </div>
+                )}
+
                 {/* Action Panels and Buttons */}
                 {isConfirmingApprove ? (
                   /* Approve Confirmation Step */
@@ -732,13 +755,15 @@ export function DoctorQueue({
                   <div className="toolbar" style={{ display: "flex", gap: "10px", alignItems: "center" }}>
                     {item.status === "PENDING" && (
                       <>
-                        <button
-                          className="button primary sm"
-                          disabled={submittingId !== null}
-                          onClick={() => setConfirmApproveId(item.id)}
-                        >
-                          <Check size={16} aria-hidden="true" /> Approve
-                        </button>
+                        {!item.isOfflineGuidance && (
+                          <button
+                            className="button primary sm"
+                            disabled={submittingId !== null}
+                            onClick={() => setConfirmApproveId(item.id)}
+                          >
+                            <Check size={16} aria-hidden="true" /> Approve
+                          </button>
+                        )}
                         <button
                           className="button subtle sm"
                           disabled={submittingId !== null}

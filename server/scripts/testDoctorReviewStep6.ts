@@ -721,10 +721,10 @@ async function runTestSuite() {
       conversationId: convA,
       userId: patAId,
       role: "assistant",
-      content: "General offline nutrition guidance with no claims.",
+      content: "General nutrition guidance with no specific claims.",
       trustLabel: null,
       intent: "general_nutrition",
-      isOfflineGuidance: true,
+      isOfflineGuidance: false,
     });
 
     chatRepository.enqueueMessageReview({
@@ -855,6 +855,61 @@ async function runTestSuite() {
     tracked.equal(msgAiGenRevoked.trust_label, "Needs review", "Revoking item never produces 'AI-generated'; safely yields 'Needs review'");
     tracked.ok(msgAiGenRevoked.trust_label !== "Doctor approved", "Revoking item never produces 'Doctor approved'");
     console.log("✓ Pre-migration revoke safe defaults and non-'AI-generated' invariants verified 100%");
+
+    // --- SECTION 13: Offline Guidance Review Items (isOfflineGuidance & 409 on Approve) ---
+    console.log("\n--- SECTION 13: Offline Guidance Review Items (isOfflineGuidance & 409 on Approve) ---");
+    const uMsgOffline = (chatRepository as any).addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "user",
+      content: "Can I eat papaya in pregnancy?",
+    });
+    const aMsgOffline = (chatRepository as any).addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Nutronics dietary guidance is currently operating offline. General guidance only.",
+      isOfflineGuidance: true,
+      trustLabel: null,
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgOffline,
+      questionMessageId: uMsgOffline,
+      reviewReasons: ["SPECIAL_POPULATION_FLAGGED"],
+      assignedDoctorId: docAId,
+    });
+
+    const resQueueOffline = await fetch(`${baseUrl}/api/doctor/reviews?status=PENDING`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    tracked.equal(resQueueOffline.status, 200, "GET /api/doctor/reviews succeeds");
+    const queueOfflineBody = await resQueueOffline.json() as any;
+    const offlineItem = queueOfflineBody.items.find((i: any) => i.messageId === aMsgOffline);
+    tracked.ok(offlineItem, "Offline item found in doctor review queue");
+    tracked.equal(offlineItem.isOfflineGuidance, true, "Offline item carries isOfflineGuidance: true");
+
+    // Approving offline-only item must return 409 Conflict
+    const resApproveOffline = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgOffline}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Attempting to approve offline guidance" }),
+    });
+    tracked.equal(resApproveOffline.status, 409, "Approving an offline guidance message returns 409 Conflict");
+    const approveOfflineErr = await resApproveOffline.json() as any;
+    tracked.ok(approveOfflineErr.error.includes("offline guidance"), "Error cites offline guidance requires clinical follow-up");
+
+    // Rejecting offline item with note is permitted
+    const resRejectOffline = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgOffline}/reject`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Patient followed up via teleconsultation; advised against semi-ripe papaya." }),
+    });
+    tracked.equal(resRejectOffline.status, 200, "Rejecting offline item with clinical note succeeds");
+    const rejectOfflineBody = await resRejectOffline.json() as any;
+    tracked.equal(rejectOfflineBody.status, "REJECTED", "Offline item status transitioned to REJECTED");
+    console.log("✓ Offline guidance review item invariants verified (isOfflineGuidance=true, approve=409, reject=200)");
 
   } finally {
     server.close();

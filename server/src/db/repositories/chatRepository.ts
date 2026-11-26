@@ -422,8 +422,9 @@ export const chatRepository = {
     `).all(...params) as any[];
 
     return rows.map(r => {
-      const aRow = db.prepare("SELECT content FROM messages WHERE id = ?").get(r.message_id) as any;
+      const aRow = db.prepare("SELECT content, is_offline_guidance FROM messages WHERE id = ?").get(r.message_id) as any;
       const answer = aRow?.content || "";
+      const isOfflineGuidance = Boolean(aRow?.is_offline_guidance);
 
       let question = "";
       if (r.question_message_id) {
@@ -465,6 +466,7 @@ export const chatRepository = {
         status: r.status,
         createdAt: r.created_at,
         latestEvent,
+        isOfflineGuidance,
       };
     });
   },
@@ -530,6 +532,13 @@ export const chatRepository = {
     if (!assignment) {
       const err = new Error("Doctor is not assigned to this patient") as any;
       err.status = 403;
+      throw err;
+    }
+
+    const targetMsg = db.prepare(`SELECT is_offline_guidance FROM messages WHERE id = ?`).get(messageId) as any;
+    if (targetMsg && Boolean(targetMsg.is_offline_guidance)) {
+      const err = new Error("Cannot approve an offline guidance message; patient requires direct clinical follow-up") as any;
+      err.status = 409;
       throw err;
     }
 
