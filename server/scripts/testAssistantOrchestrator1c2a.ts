@@ -370,7 +370,7 @@ try {
   trackedAssert.equal(offlineResp.trustLabel, null, "Standard offline reply has trustLabel: null");
   trackedAssert.equal(offlineResp.referencedFoodIds.length, 0, "Standard offline reply has strictly empty referencedFoodIds");
 
-  // CKD patient without prescribed limits: gets BOTH "Needs review" AND "Offline guidance" tag!
+  // CKD patient without prescribed limits: trustLabel is strictly null (offline invariant), still requires doctor review and carries "Offline guidance" tag
   // Meera (patient-2) has CKD in seed. Delete limits from scratch DB to test missing limits
   const scratchDbCkd = new DatabaseSync(scratchDbPath);
   scratchDbCkd.prepare(`UPDATE users SET clinical_limits = '{}' WHERE id = 'patient-2'`).run();
@@ -382,7 +382,7 @@ try {
   });
   assertExactResponseShape(ckdOfflineResp, "CKD offline guidance");
   trackedAssert.equal(ckdOfflineResp.offlineGuidance, true, "CKD offline guidance flag must be true");
-  trackedAssert.equal(ckdOfflineResp.trustLabel, "Needs review", "CKD missing limits gets trustLabel 'Needs review'");
+  trackedAssert.equal(ckdOfflineResp.trustLabel, null, "CKD missing limits gets trustLabel null (offline invariant)");
   trackedAssert(ckdOfflineResp.tags.includes("Offline guidance"), "Must have tag 'Offline guidance'");
   trackedAssert.equal(ckdOfflineResp.requiresDoctorReview, true, "CKD missing limits requires doctor review");
   trackedAssert.equal(ckdOfflineResp.referencedFoodIds.length, 0, "CKD offline reply has strictly empty referencedFoodIds");
@@ -395,7 +395,7 @@ try {
   });
   assertExactResponseShape(allergenOfflineResp, "Allergen offline guidance");
   trackedAssert.equal(allergenOfflineResp.offlineGuidance, true, "Allergen offline reply has offlineGuidance: true");
-  trackedAssert.equal(allergenOfflineResp.trustLabel, "Needs review", "Allergen conflict offline reply gets trustLabel 'Needs review'");
+  trackedAssert.equal(allergenOfflineResp.trustLabel, null, "Allergen conflict offline reply gets trustLabel null (offline invariant)");
   trackedAssert(allergenOfflineResp.tags.includes("Offline guidance"), "Allergen offline reply includes 'Offline guidance' tag");
   trackedAssert(allergenOfflineResp.tags.includes("Safety guidance"), "Allergen offline reply includes 'Safety guidance' tag");
   trackedAssert.equal(allergenOfflineResp.requiresDoctorReview, true, "Allergen offline reply requires doctor review");
@@ -649,7 +649,7 @@ try {
     message: "Tell me spinach calories",
   });
   trackedAssert.equal(ungroundedSensitiveResp.requiresDoctorReview, true, "Ungrounded rejection for patient with DIABETES requires doctor review");
-  trackedAssert.equal(ungroundedSensitiveResp.trustLabel, "Needs review", "Ungrounded rejection for sensitive condition carries trustLabel 'Needs review'");
+  trackedAssert.equal(ungroundedSensitiveResp.trustLabel, null, "Ungrounded rejection for sensitive condition carries trustLabel null (offline invariant)");
   trackedAssert(ungroundedSensitiveResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Sensitive condition patient has SPECIAL_POPULATION_FLAGGED reason");
 
   // Also verify sensitive condition patient (patient-2 with CKD) routes ungrounded rejection to doctor review
@@ -668,7 +668,7 @@ try {
     message: "Tell me spinach calories",
   });
   trackedAssert.equal(ungroundedCkdResp.requiresDoctorReview, true, "Ungrounded rejection for patient with CKD requires doctor review");
-  trackedAssert.equal(ungroundedCkdResp.trustLabel, "Needs review", "Ungrounded rejection for CKD carries trustLabel 'Needs review'");
+  trackedAssert.equal(ungroundedCkdResp.trustLabel, null, "Ungrounded rejection for CKD carries trustLabel null (offline invariant)");
   trackedAssert(ungroundedCkdResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "CKD patient has SPECIAL_POPULATION_FLAGGED reason");
 
   // --------------------------------------------------------------------------
@@ -1508,7 +1508,7 @@ try {
   trackedAssert.equal(dialysisRejectedResp.executionStatus, "UNGROUNDED_REJECTED", "Dialysis ungrounded rejection status is UNGROUNDED_REJECTED");
   trackedAssert.equal(dialysisRejectedResp.requiresDoctorReview, true, "Dialysis ungrounded rejection requires doctor review");
   trackedAssert(dialysisRejectedResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Dialysis ungrounded review reason includes SPECIAL_POPULATION_FLAGGED");
-  trackedAssert.equal(dialysisRejectedResp.trustLabel, "Needs review", "Dialysis ungrounded rejection trustLabel is 'Needs review'");
+  trackedAssert.equal(dialysisRejectedResp.trustLabel, null, "Dialysis ungrounded rejection trustLabel is null");
   trackedAssert(Array.isArray(dialysisRejectedResp.validationIssues) && dialysisRejectedResp.validationIssues.length > 0, "Dialysis ungrounded rejection captures diagnostic validationIssues");
 
   // Scenario 5: South Indian Breakfast (Idli food-003, Sambar food-005)
@@ -1810,7 +1810,7 @@ try {
   trackedAssert.equal(hungResp.trustLabel, null, "Hung call fallback has trustLabel: null");
   trackedAssert(hungResp.tags.includes("Offline guidance"), "Hung call fallback has 'Offline guidance' tag");
 
-  // Also verify sensitive condition patient (patient-1 with DIABETES) gets 'Needs review' on timeout fallback
+  // Also verify sensitive condition patient (patient-1 with DIABETES) keeps trustLabel null on timeout fallback while requiring doctor review
   const hungSensitiveResp = await hangingOrchestrator.processMessage({
     userId: "patient-1",
     message: "Can I eat an apple?",
@@ -1818,8 +1818,155 @@ try {
   });
   trackedAssert.equal(hungSensitiveResp.executionStatus, "PROVIDER_TIMEOUT", "Sensitive hung call status is PROVIDER_TIMEOUT");
   trackedAssert.equal(hungSensitiveResp.offlineGuidance, true, "Sensitive hung call offlineGuidance is true");
-  trackedAssert.equal(hungSensitiveResp.trustLabel, "Needs review", "Hung call fallback for sensitive patient carries trustLabel 'Needs review'");
+  trackedAssert.equal(hungSensitiveResp.trustLabel, null, "Hung call fallback for sensitive patient carries trustLabel null (offline invariant)");
   trackedAssert.equal(hungSensitiveResp.requiresDoctorReview, true, "Sensitive patient timeout requires doctor review");
+
+  // --------------------------------------------------------------------------
+  // [TEST 17] Table-Driven Matrix: Offline Invariant (trustLabel === null) Across All Offline Paths & Profiles
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 17] Table-Driven Matrix: Offline trustLabel === null across every offline path & profile");
+
+  class FailingMockProvider implements LLMProvider {
+    public readonly providerName = "FailingMockProvider";
+    public async generateResponse(): Promise<LLMResponse> {
+      const err: any = new Error("Upstream 503 Unavailable");
+      err.status = 503;
+      throw err;
+    }
+  }
+
+  const offlineMatrixProfiles = [
+    { id: "tbl-offline-ckd", label: "CKD", conditions: ["CKD"], expectedClinicalReview: true },
+    { id: "tbl-offline-diabetes", label: "DIABETES", conditions: ["DIABETES"], expectedClinicalReview: true },
+    { id: "tbl-offline-healthy", label: "healthy", conditions: [], expectedClinicalReview: false },
+  ] as const;
+
+  for (const prof of offlineMatrixProfiles) {
+    db.prepare(`
+      INSERT OR REPLACE INTO users (id, email, password, name, role, conditions, allergies, clinical_limits)
+      VALUES (?, ?, 'hash', ?, 'PATIENT', ?, '[]', '{}')
+    `).run(prof.id, `${prof.id}@test.com`, `Matrix ${prof.label}`, JSON.stringify(prof.conditions));
+  }
+
+  type OfflinePathCase = {
+    name: string;
+    run: (userId: string) => Promise<any>;
+    expectedStatus: string;
+    expectedTags: string[];
+    forceReview?: boolean;
+  };
+
+  const offlineMatrixPaths: OfflinePathCase[] = [
+    {
+      name: "provider_failure",
+      expectedStatus: "PROVIDER_ERROR",
+      expectedTags: ["Offline guidance"],
+      run: async (userId: string) => {
+        process.env.AI_ENABLED = "true";
+        process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+        userRepository.setConsent(userId, true, CURRENT_CONSENT_VERSION);
+        const orch = new AssistantOrchestrator(new FailingMockProvider());
+        return orch.processMessage({ userId, message: "Tell me spinach calories" });
+      },
+    },
+    {
+      name: "timeout",
+      expectedStatus: "PROVIDER_TIMEOUT",
+      expectedTags: ["Offline guidance"],
+      run: async (userId: string) => {
+        process.env.AI_ENABLED = "true";
+        process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+        userRepository.setConsent(userId, true, CURRENT_CONSENT_VERSION);
+        const orch = new AssistantOrchestrator(new HangingMockProvider(), { minDeadlineMs: 100 });
+        return orch.processMessage({ userId, message: "Tell me spinach calories", timeoutMs: 120 });
+      },
+    },
+    {
+      name: "consent_off",
+      expectedStatus: "FALLBACK_OFFLINE",
+      expectedTags: ["Offline guidance"],
+      run: async (userId: string) => {
+        process.env.AI_ENABLED = "true";
+        process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+        userRepository.setConsent(userId, false, CURRENT_CONSENT_VERSION);
+        const prov = new FakeProvider({ chatResponse: "Should never be called" });
+        const orch = new AssistantOrchestrator(prov);
+        const resp = await orch.processMessage({ userId, message: "Tell me spinach calories" });
+        trackedAssert.equal(prov.getRecordedRequests().length, 0, `[matrix ${userId} consent_off] provider must not be called`);
+        return resp;
+      },
+    },
+    {
+      name: "null_provider",
+      expectedStatus: "FALLBACK_OFFLINE",
+      expectedTags: ["Offline guidance"],
+      run: async (userId: string) => {
+        process.env.AI_ENABLED = "true";
+        process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+        userRepository.setConsent(userId, true, CURRENT_CONSENT_VERSION);
+        const orch = new AssistantOrchestrator(null as any);
+        return orch.processMessage({ userId, message: "Tell me spinach calories" });
+      },
+    },
+    {
+      name: "ungrounded_rejection",
+      expectedStatus: "UNGROUNDED_REJECTED",
+      expectedTags: ["Offline guidance"],
+      run: async (userId: string) => {
+        process.env.AI_ENABLED = "true";
+        process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+        userRepository.setConsent(userId, true, CURRENT_CONSENT_VERSION);
+        const prov = new FakeProvider();
+        prov.enqueueResponse({ text: "Checking spinach data.", finishReason: "STOP" });
+        prov.enqueueResponse({
+          text: JSON.stringify({
+            replyText: "Spinach has 999 kcal.",
+            referencedFoodIds: ["food-029"],
+            suggestedFollowUps: [],
+            trustLabel: "AI-generated",
+          }),
+          finishReason: "STOP",
+        });
+        const orch = new AssistantOrchestrator(prov);
+        return orch.processMessage({ userId, message: "Tell me spinach calories" });
+      },
+    },
+    {
+      name: "safety_filter_fallback",
+      expectedStatus: "FALLBACK_OFFLINE",
+      expectedTags: ["Offline guidance", "Safety guidance"],
+      forceReview: true,
+      run: async (userId: string) => {
+        process.env.AI_ENABLED = "false";
+        process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+        userRepository.setConsent(userId, true, CURRENT_CONSENT_VERSION);
+        const orch = new AssistantOrchestrator(null as any);
+        return orch.processMessage({ userId, message: "Should I stop taking my prescribed medicine with spinach?" });
+      },
+    },
+  ];
+
+  const savedMatrixAiEnabled = process.env.AI_ENABLED;
+  const savedMatrixTerms = process.env.AI_PROVIDER_TERMS_VERIFIED;
+  try {
+    for (const prof of offlineMatrixProfiles) {
+      for (const pathCase of offlineMatrixPaths) {
+        const resp = await pathCase.run(prof.id);
+        const label = `[Matrix ${prof.label} | ${pathCase.name}]`;
+        trackedAssert.equal(resp.trustLabel, null, `${label} trustLabel must strictly be null`);
+        trackedAssert.equal(resp.offlineGuidance, true, `${label} offlineGuidance must be true`);
+        trackedAssert.equal(resp.executionStatus, pathCase.expectedStatus, `${label} executionStatus is ${pathCase.expectedStatus}`);
+        for (const t of pathCase.expectedTags) {
+          trackedAssert(resp.tags.includes(t), `${label} tags includes '${t}'`);
+        }
+        const expectedReview = pathCase.forceReview ? true : prof.expectedClinicalReview;
+        trackedAssert.equal(resp.requiresDoctorReview, expectedReview, `${label} requiresDoctorReview is ${expectedReview}`);
+      }
+    }
+  } finally {
+    process.env.AI_ENABLED = savedMatrixAiEnabled;
+    process.env.AI_PROVIDER_TERMS_VERIFIED = savedMatrixTerms;
+  }
 
   console.log("\n=======================================================");
   console.log("✓ ALL 1C-II-A.2 ASSISTANT ORCHESTRATOR ASSERTIONS PASSED");
