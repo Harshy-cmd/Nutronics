@@ -108,7 +108,6 @@ try {
     0,
     "Mock provider must NOT be invoked when consent is missing"
   );
-  console.log("✓ Without consent: offlineGuidance=true, trustLabel=null, mock call count=0");
 
   // 2. Grant consent via POST route
   console.log("\n[STEP 2] Grant consent via POST /api/patient/consent...");
