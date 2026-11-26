@@ -187,34 +187,36 @@ All checkpoints across server, client, and security integrations are verified an
 
 | Checkpoint | Scope | Status | Verification Evidence |
 | :--- | :--- | :--- | :--- |
-| **1a** | Database Schema, Tables & IFCT Importer | **ACCEPTED** | Dev DB checksum `cf070b88...`, 59 assertions passing |
-| **1b** | Emergency Gate, SOS Fast-Path & Limits | **ACCEPTED** | 11/11 tests passing, sub-10ms response time |
-| **1c-i** | Assistant Tools, Unit Conversion & Validator | **ACCEPTED** | 139 named assertions passing |
-| **1c-ii-a** | Orchestrator against Mock Provider | **ACCEPTED** | 338 named assertions passing |
+| **1a** | Database Schema, Tables & IFCT Importer | **ACCEPTED** | Dev DB checksum `cf070b88...` unchanged |
+| **1b** | Emergency Gate, SOS Fast-Path & Limits | **ACCEPTED** | 11/11 tests passing |
+| **1c-i** | Assistant Tools, Unit Conversion & Validator | **ACCEPTED** | 139 assertions passing |
+| **1c-ii-a** | Orchestrator against Mock Provider | **ACCEPTED** | 396 assertions passing |
 | **1c-ii-b** | Additive Migrations & Assistant Route | **ACCEPTED** | 184 route assertions passing |
-| **1c-iii** | Gemini Adapter, Rate Limiter & Budget | **ACCEPTED** | 285 assertions passing, 4-attempt cutoff, 10s deadline |
+| **1c-iii** | Gemini Adapter, Rate Limiter & Budget | **ACCEPTED** | 293 assertions passing, configurable `AI_MIN_DEADLINE_MS` |
 | **1d** | Patient Chat UI & Visual Trust Framework | **ACCEPTED** | TrustBadge, TagPill, CareTeamNotice, EmergencyCard |
-| **Step 6** | Doctor Review State Machine & Audit Ledger | **ACCEPTED** | 156 assertions, append-only trigger enforcement |
-| **Step 7** | Doctor Review Screen & Legacy Migration | **ACCEPTED** | DoctorQueue.tsx with Pending/Reviewed/Rejected tabs |
-| **Security** | Auth, CSV Injection, Path Traversal, Firebase | **ACCEPTED** | 67 integrated security assertions, RFC 4180 CSV escaping, RS256 |
-| **E2E Browser**| Automated 7-Step Clinical Workflow | **ACCEPTED** | 7/7 scenarios passed in headless Chrome DevTools |
+| **Step 6** | Doctor Review State Machine & Audit Ledger | **ACCEPTED** | 194 assertions, append-only trigger enforcement, follow-up flow |
+| **Step 7** | Doctor Review Screen & Legacy Migration | **ACCEPTED** | DoctorQueue.tsx with Pending/Reviewed/Rejected/Followed up tabs |
+| **Security** | Auth, Staff Binding, Export, RBAC Matrix, Firebase | **ACCEPTED** | 280 integrated security/RBAC assertions, RFC 4180 CSV escaping, RS256 |
+| **E2E Browser**| Automated 7-Step Clinical Workflow | **ACCEPTED** | Scripted provider UI & queue verification |
 
-### Full Test Suite Summary (Direct Run Exit Code 0)
-1. `testSchema1a.ts` (59 assertions, Dev DB checksum `cf070b88...` verified unchanged)
-2. `testAssistantOrchestrator1c2a.ts` (338 assertions)
+### Full Test Suite Summary (`server/scripts/runAllSuites.ts` — 26 checks, exit 0)
+1. `testSchema1a.ts` (Dev DB checksum `cf070b88...` verified unchanged)
+2. `testAssistantOrchestrator1c2a.ts` (396 assertions)
 3. `testAssistantRoute1c2b.ts` (184 assertions)
-4. `testGeminiProvider1c3.ts` (285 assertions)
+4. `testGeminiProvider1c3.ts` (293 assertions)
 5. `testNutritionToolsAndValidator1c.ts` (139 assertions)
 6. `testEmergencyAndThresholds.ts` (11 assertions)
-7. `testDoctorReviewStep6.ts` (156 assertions)
-8. `testIntegratedRoutesAuthAndSecurity.ts` (67 assertions)
+7. `testDoctorReviewStep6.ts` (194 assertions)
+8. `testIntegratedRoutesAuthAndSecurity.ts` (280 assertions)
 9. `testAdminAssignments.ts` (100% passed)
 10. `testCsvFormulaInjection.ts` (100% passed, 11 unit + HTTP tests)
 11. `testRecordDownloadRoute.ts` (100% passed)
 12. `testFirebaseTokenVerification.ts` (100% passed, RS256, production guard, cache expiry)
-13. `testConsent.ts` (5/5 requirements passed)
-14. `testConsentEndToEnd.ts` (Passed)
-15. Client Vitest Suite (`vitest run --run`): 53 passed across 4 files
+13. `testConsent.ts` (passed)
+14. `testConsentEndToEnd.ts` (passed)
+15. `server/tests/doctorAccess.test.ts` (3 passed, 0 failed)
+16. Additional server checks in runner: `testDbSetup.ts`, `testEnvConfig.ts`, `smokeTestFailClosed.ts`, `testSafetyEventsMigration.ts`, `testPreparationStateMigrationFallback.ts`, `testAdditiveMigrations1c2b.ts`, `testAuthEndpoints.ts`, `testHttpEndpoints.ts` (all exit 0)
+17. Server & Client TypeScript lint (`tsc --noEmit` / `tsc -b`) + Client Vitest Suite (`vitest run --run`): 56 passed across 4 files
 
 ---
 
@@ -224,11 +226,12 @@ The following items are unresolved and require operational, clinical, and archit
 
 ### 5.0. What is NOT Done (Prerequisites for Pilot Readiness)
 Before any clinical pilot deployment or production trial, the following mandatory items are NOT done and remain strictly pending:
-1. **Live Gemini Smoke Success:** Real network calls against Google Gemini API failed due to upstream quota/rate exhaustion (`RESOURCE_EXHAUSTED` / HTTP 429) and short timeouts. End-to-end live testing with real LLM inference and tool orchestration has not succeeded in production environments.
+1. **Live Gemini Smoke Success:** Real network calls against Google Gemini API have not succeeded (`PROVIDER_ERROR`; the exact root cause is not confirmed). End-to-end live testing with real LLM inference and tool orchestration has not succeeded.
 2. **Native-Speaker Review of Hindi and Kannada:** Regional translations of clinical alerts, emergency phrasing, and doctor notes must undergo formal review and verification by native-speaking medical professionals and linguists.
 3. **Clinician Review of Nutrient Limits and Emergency Rules:** Nutrient limits (e.g., fruit sugar thresholds for diabetics, potassium/phosphorus caps in CKD) and emergency SOS detection regex patterns have not been formally reviewed and signed off by certified clinicians and nephrologists.
 4. **External Provider Terms & BAA Review:** Google Gemini Business Associate Agreement (BAA) and clinical data privacy terms have not been executed.
 5. **Real Doctor Review in Production Data:** The doctor review queue workflows and clinical intervention lifecycle have only been exercised on synthetic fixtures and scratch test databases, never with practicing physicians on real clinical production data.
+6. **Clinician MFA for Staff Authentication:** Email OTP alone is a single factor for staff (`DOCTOR` / `ADMIN`) accounts and requires a second factor before clinical pilot or production rollout.
 
 ### 5.1. Native-Speaker Review of Regional Language Strings
 - **Context:** Emergency phrases and UI copy are localized across English, Hindi (`hi`), and Kannada (`kn`) in `server/src/services/emergencyPhrases.ts` and `client/src/i18n/assistantStrings.ts`.
@@ -260,8 +263,17 @@ Before any clinical pilot deployment or production trial, the following mandator
 - **Required Action:** Lead endocrinologists and dietitians must calibrate fruit sugar thresholds (e.g. differentiating naturally occurring whole fruit sugars from added/free sugars) to avoid overwhelming physician review queues.
 
 ### 5.6. External Service Transports
-- **Context:** Clinician OTPs are logged to server stdout in development mode, and LLM calls operate with synthetic test overrides.
+- **Context:** When SMTP is unconfigured, staff OTPs are logged to server stdout only when `NODE_ENV === 'development'`, and automated tests run without live Gemini calls.
 - **Required Action:**
   1. Connect a verified SMTP/SMS provider in `server/src/services/mailer.ts` for staff login OTP dispatch.
   2. Configure production Gemini API keys and set `AI_PROVIDER_TERMS_VERIFIED="true"` following BAA / enterprise terms completion.
   3. Validate crisis phone numbers (National Emergency `112`, Tele-MANAS `14416`, Vandrevala `+91 9999 666 555`) with official authorities.
+
+### 5.7. Known Security Gaps (Akshay-Port Review)
+Review of the integrated authentication, patient-portal, doctor-download, and admin routes surfaced the following security issues and boundary notes:
+- **Email OTP Alone Is Single-Factor for Staff (`POST /api/auth/otp/request`, `POST /api/auth/otp/verify`):** Email OTP is the only factor required for staff portal access when used (`DOCTOR` / `ADMIN`). Anyone with read access to a staff mailbox can obtain a staff session without an authenticator/hardware second factor. Additionally, the OTP request limiter (`max: 5` per 15 min) and verification limiter (`max: 10` per 15 min) key on client IP alongside per-code attempt burn (`used` after 5 wrong tries). Plaintext OTP fallback logging is disabled outside `NODE_ENV === 'development'`.
+- **Staff Google/Firebase Portal Account Binding (`POST /api/auth/google`, `POST /api/admin/users`, `PATCH /api/admin/users/:id`):** Prior code allowed any Google/Firebase token with matching `email` and `email_verified: true` to obtain a staff session even when `users.google_id` was `NULL` (including local-password staff accounts). This has been hardened so staff portal logins (`portalRole: DOCTOR | ADMIN`) require a matching pre-linked `users.google_id === payload.sub` linked solely by an authenticated `ADMIN`, returning `403` otherwise (while linked inactive accounts return `401`).
+- **Patient Data Export Coverage & Clinical Note Strip (`GET /api/patient/export`, `GET /api/patient/export.csv`):** Prior exports leaked legacy `chat.doctor_note` and omitted AI assistant `conversations`, `messages`, `patient_consent`, and patient-visible `review_state`. Both endpoints now strip `chat.doctor_note`, exclude internal fields (`doctor_id`, `assigned_doctor_id`, `original_trust_label`, `doctor_notes`, raw `review_events`), and export the calling patient's `assistantConversations`, `assistantMessages` (with `review_state`), and `consentHistory`.
+- **Legacy Patient Record Download vs. Doctor Record Download:** `/api/doctor/patients/:patientId/records/:recordId/download` validates assignment (`403`), numeric `recordId`, and path traversal (`..` / absolute paths) and stores records via `recordStorageService`, whereas the legacy patient endpoint `GET /api/patient/records/:id/download` in `server/src/index.ts` reads directly from `config.uploadsPath` without comparable `file_path` traversal guards.
+- **Duplicate Middleware Cleanup & Role Matrix:** Duplicate inline `auth, roles(...)` middleware was removed from `/api/doctor/patients/:patientId/records/:recordId/download` and `/api/admin/lookup` (which already sit behind router-level `auth` + `roles` guards in `server/src/routes.ts`), verified by a table-driven HTTP matrix over non-public endpoints (`401` unauthenticated, `403` wrong role). Password reset, legacy upload/download, and `deletion_requests` concurrency paths have lighter automated negative coverage than the core assistant and review flows.
+- **Live Gemini Status:** Live Gemini API calls have not succeeded (`PROVIDER_ERROR`; cause not confirmed).
