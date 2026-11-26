@@ -6,6 +6,8 @@ import {
   isFailClosed,
   getAiRequestTimeout,
   getAiMessageTimeout,
+  getAiMinDeadlineMs,
+  DEFAULT_AI_MIN_DEADLINE_MS,
 } from '../src/envConfig.js';
 
 console.log('=== TEST ENV CONFIG HELPER (STRICT FAIL-CLOSED) ===');
@@ -106,6 +108,52 @@ try {
     process.env.AI_MESSAGE_TIMEOUT = origMsgTimeout;
   } else {
     delete process.env.AI_MESSAGE_TIMEOUT;
+  }
+}
+
+// 5. AI_MIN_DEADLINE_MS (Configurable, validated, default 10000ms)
+console.log('\n--- AI_MIN_DEADLINE_MS Validation & Defaults ---');
+assert.equal(DEFAULT_AI_MIN_DEADLINE_MS, 10000);
+assert.equal(getAiMinDeadlineMs(undefined), 10000);
+assert.equal(getAiMinDeadlineMs(''), 10000);
+assert.equal(getAiMinDeadlineMs('   '), 10000);
+assert.equal(getAiMinDeadlineMs('5000'), 5000);
+assert.equal(getAiMinDeadlineMs('12000'), 12000);
+assert.equal(getAiMinDeadlineMs(15000), 15000);
+
+const minDeadlineWarnLogs: string[] = [];
+const origWarn = console.warn;
+try {
+  console.warn = (...args: any[]) => minDeadlineWarnLogs.push(args.join(' '));
+  assert.equal(getAiMinDeadlineMs('0'), 10000);
+  assert.equal(getAiMinDeadlineMs('-500'), 10000);
+  assert.equal(getAiMinDeadlineMs('12.5'), 10000);
+  assert.equal(getAiMinDeadlineMs('Infinity'), 10000);
+  assert.equal(getAiMinDeadlineMs('SECRET_BAD_VALUE_XYZ'), 10000);
+  assert.equal(getAiMinDeadlineMs('700000'), 10000);
+} finally {
+  console.warn = origWarn;
+}
+assert.equal(minDeadlineWarnLogs.length, 6, 'Each invalid AI_MIN_DEADLINE_MS logs a warning');
+assert.equal(
+  minDeadlineWarnLogs.some((w) => w.includes('SECRET_BAD_VALUE_XYZ')),
+  false,
+  'Invalid AI_MIN_DEADLINE_MS warning is content-free'
+);
+
+const origMinDeadline = process.env.AI_MIN_DEADLINE_MS;
+try {
+  process.env.AI_MIN_DEADLINE_MS = '14000';
+  assert.equal(getAiMinDeadlineMs(), 14000);
+  console.warn = () => {};
+  process.env.AI_MIN_DEADLINE_MS = '0';
+  assert.equal(getAiMinDeadlineMs(), 10000);
+} finally {
+  console.warn = origWarn;
+  if (origMinDeadline !== undefined) {
+    process.env.AI_MIN_DEADLINE_MS = origMinDeadline;
+  } else {
+    delete process.env.AI_MIN_DEADLINE_MS;
   }
 }
 

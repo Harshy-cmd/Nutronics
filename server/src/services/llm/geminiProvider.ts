@@ -17,7 +17,7 @@ import {
   MAX_RETRY_AFTER_MS,
   MIN_SERVER_DEADLINE_MS,
 } from "./rateLimiter.js";
-import { getAiRequestTimeout } from "../../envConfig.js";
+import { getAiRequestTimeout, getAiMinDeadlineMs } from "../../envConfig.js";
 
 export { MIN_SERVER_DEADLINE_MS };
 
@@ -25,6 +25,7 @@ export interface GeminiProviderOptions {
   apiKey?: string;
   model?: string;
   timeoutMs?: number;
+  minDeadlineMs?: number;
   maxRetries?: number;
   retryBaseDelayMs?: number;
   client?: any;
@@ -112,6 +113,7 @@ export class GeminiProvider implements LLMProvider {
   private apiKey: string;
   private model: string;
   private timeoutMs: number;
+  private minDeadlineMs: number;
   private maxRetries: number;
   private retryBaseDelayMs: number;
   private client: any;
@@ -123,6 +125,10 @@ export class GeminiProvider implements LLMProvider {
     this.apiKey = options?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
     this.model = options?.model ?? process.env.GEMINI_MODEL ?? "";
     this.timeoutMs = options?.timeoutMs ?? parseTimeout(process.env.AI_REQUEST_TIMEOUT);
+    this.minDeadlineMs =
+      options?.minDeadlineMs !== undefined
+        ? getAiMinDeadlineMs(options.minDeadlineMs)
+        : getAiMinDeadlineMs();
     this.maxRetries = options?.maxRetries ?? 2;
     this.retryBaseDelayMs = options?.retryBaseDelayMs ?? 500;
     this.sleepFn = options?.sleepFn;
@@ -185,12 +191,12 @@ export class GeminiProvider implements LLMProvider {
 
     const onAttempt = options?.onAttempt ?? this.onAttempt;
 
-    // Message-level deadline check before initiating call (must be >= MIN_SERVER_DEADLINE_MS)
+    // Message-level deadline check before initiating call (must be >= this.minDeadlineMs)
     if (options?.deadline !== undefined) {
       const remaining = options.deadline - Date.now();
-      if (remaining < MIN_SERVER_DEADLINE_MS) {
+      if (remaining < this.minDeadlineMs) {
         const timeoutErr = new Error(
-          `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${MIN_SERVER_DEADLINE_MS}ms)`
+          `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${this.minDeadlineMs}ms)`
         );
         timeoutErr.name = "TimeoutError";
         (timeoutErr as any).code = "PROVIDER_TIMEOUT";
@@ -201,12 +207,12 @@ export class GeminiProvider implements LLMProvider {
 
     let lastError: any;
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
-      // Check message-level deadline before each attempt (must be >= MIN_SERVER_DEADLINE_MS)
+      // Check message-level deadline before each attempt (must be >= this.minDeadlineMs)
       if (options?.deadline !== undefined) {
         const remaining = options.deadline - Date.now();
-        if (remaining < MIN_SERVER_DEADLINE_MS) {
+        if (remaining < this.minDeadlineMs) {
           const timeoutErr = new Error(
-            `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${MIN_SERVER_DEADLINE_MS}ms)`
+            `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${this.minDeadlineMs}ms)`
           );
           timeoutErr.name = "TimeoutError";
           (timeoutErr as any).code = "PROVIDER_TIMEOUT";
@@ -244,9 +250,9 @@ export class GeminiProvider implements LLMProvider {
       let attemptTimeout = baseTimeout;
       if (options?.deadline !== undefined) {
         const remaining = options.deadline - Date.now();
-        if (remaining < MIN_SERVER_DEADLINE_MS) {
+        if (remaining < this.minDeadlineMs) {
           const timeoutErr = new Error(
-            `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${MIN_SERVER_DEADLINE_MS}ms)`
+            `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${this.minDeadlineMs}ms)`
           );
           timeoutErr.name = "TimeoutError";
           (timeoutErr as any).code = "PROVIDER_TIMEOUT";
@@ -280,8 +286,8 @@ export class GeminiProvider implements LLMProvider {
           typeof err?.status === "number"
             ? err.status
             : typeof err?.code === "number"
-            ? err.code
-            : (sanitized as any).status || 500;
+              ? err.code
+              : (sanitized as any).status || 500;
 
         const upstreamInfo = {
           status: errStatus,
@@ -368,7 +374,7 @@ export class GeminiProvider implements LLMProvider {
         let availableForBackoff = Infinity;
         if (options?.deadline !== undefined) {
           const remaining = options.deadline - Date.now();
-          availableForBackoff = remaining - MIN_SERVER_DEADLINE_MS;
+          availableForBackoff = remaining - this.minDeadlineMs;
         }
 
         // Terminal 429 conditions:
@@ -425,10 +431,10 @@ export class GeminiProvider implements LLMProvider {
             delay = Math.min(retryAfterMs, MAX_RETRY_AFTER_MS);
           }
 
-          // Backoff sleeps must never leave under MIN_SERVER_DEADLINE_MS
+          // Backoff sleeps must never leave under this.minDeadlineMs
           if (options?.deadline !== undefined) {
             const remaining = options.deadline - Date.now();
-            const maxSleepAllowed = remaining - MIN_SERVER_DEADLINE_MS;
+            const maxSleepAllowed = remaining - this.minDeadlineMs;
             if (maxSleepAllowed <= 0) {
               const timeoutErr = new Error(
                 "Message deadline exhausted: insufficient budget for retry backoff and minimum server deadline"
@@ -594,9 +600,17 @@ export class GeminiProvider implements LLMProvider {
     config.abortSignal = controller.signal;
 
     // SDK retries reduced to 1 (attempts = 1 means 0 retries in pRetry)
-    // Server-side timeout (X-Server-Timeout) must strictly never be under MIN_SERVER_DEADLINE_MS (10000ms)
+    // Server-side timeout (X-Server-Timeout) must strictly never be under this.minDeadlineMs (default 10000ms)
+    const floorMs = this.minDeadlineMs;
+    let serverTimeout = timeout > 0 ? timeout : floorMs;
+    if (timeout <= 0 || timeout < floorMs) {
+      serverTimeout = floorMs;
+      console.warn(
+        `[GeminiProvider] Configured timeout (${timeout}ms) is below AI_MIN_DEADLINE_MS (${floorMs}ms); raising X-Server-Timeout to ${serverTimeout}ms.`
+      );
+    }
     config.httpOptions = {
-      timeout: timeout > 0 ? Math.max(timeout, MIN_SERVER_DEADLINE_MS) : MIN_SERVER_DEADLINE_MS,
+      timeout: serverTimeout,
       retryOptions: { attempts: 1 },
     };
 
@@ -642,7 +656,7 @@ export class GeminiProvider implements LLMProvider {
 
       // No-op .catch on the losing SDK promise to avoid unhandled rejections
       // when the SDK promise rejects after the race is lost
-      sdkPromise.catch(() => {});
+      sdkPromise.catch(() => { });
 
       response = await Promise.race([sdkPromise, timeoutPromise]);
     } finally {
@@ -691,10 +705,10 @@ export class GeminiProvider implements LLMProvider {
 
     const usage = response.usageMetadata
       ? {
-          promptTokens: response.usageMetadata.promptTokenCount ?? 0,
-          candidatesTokens: response.usageMetadata.candidatesTokenCount ?? 0,
-          totalTokens: response.usageMetadata.totalTokenCount ?? 0,
-        }
+        promptTokens: response.usageMetadata.promptTokenCount ?? 0,
+        candidatesTokens: response.usageMetadata.candidatesTokenCount ?? 0,
+        totalTokens: response.usageMetadata.totalTokenCount ?? 0,
+      }
       : undefined;
 
     return {

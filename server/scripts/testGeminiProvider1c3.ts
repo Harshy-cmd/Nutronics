@@ -2314,9 +2314,94 @@ async function runTests() {
     client: timeoutRecordingClient,
   });
 
-  // Test A: timeoutMs: 4000 requested -> enforced to >= 10000ms
-  await deadlineFloorProvider.generateResponse([{ role: "user", content: "Hi" }], { timeoutMs: 4000 });
+  // Test A: timeoutMs: 4000 requested -> enforced to >= 10000ms and logged (content-free)
+  const floorWarnLogs: string[] = [];
+  const origWarnFloor = console.warn;
+  const canaryFloorKey = "test-key";
+  const canaryFloorUserText = "PRIVATE_CANARY_PATIENT_QUERY_991";
+  try {
+    console.warn = (...args: any[]) => floorWarnLogs.push(args.join(" "));
+    await deadlineFloorProvider.generateResponse(
+      [{ role: "user", content: canaryFloorUserText }],
+      { timeoutMs: 4000 }
+    );
+  } finally {
+    console.warn = origWarnFloor;
+  }
   assert(recordedTimeout !== undefined && recordedTimeout >= 10000, `config.httpOptions.timeout (${recordedTimeout}ms) is strictly >= 10000ms when 4000ms requested`);
+  assert(
+    floorWarnLogs.some((m) => m.includes("4000ms") && m.includes("10000ms") && m.includes("raising")),
+    "Raising configured timeout below floor emits explicit warning log"
+  );
+  assert(
+    floorWarnLogs.every((m) => !m.includes(canaryFloorUserText) && !m.includes(canaryFloorKey)),
+    "Raised-timeout warning log is strictly content-free"
+  );
+
+  // Test A2: Configurable AI_MIN_DEADLINE_MS (12000ms raised floor & 5000ms lowered floor)
+  const origEnvMinDeadline = process.env.AI_MIN_DEADLINE_MS;
+  try {
+    process.env.AI_MIN_DEADLINE_MS = "12000";
+    const raisedFloorProvider = new GeminiProvider({
+      apiKey: "test-key",
+      model: "gemini-3.8-flash",
+      client: timeoutRecordingClient,
+    });
+    clientCallCount = 0;
+    let raisedFloorRejected = false;
+    try {
+      await raisedFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
+        deadline: Date.now() + 11000, // < 12000ms configured floor
+      });
+    } catch (err: any) {
+      raisedFloorRejected = err.code === "PROVIDER_TIMEOUT";
+    }
+    assert(raisedFloorRejected && clientCallCount === 0, "Configured AI_MIN_DEADLINE_MS=12000 rejects 11000ms remaining deadline");
+
+    const customWarnLogs: string[] = [];
+    try {
+      console.warn = (...args: any[]) => customWarnLogs.push(args.join(" "));
+      await raisedFloorProvider.generateResponse([{ role: "user", content: "Hi" }], { timeoutMs: 8000 });
+    } finally {
+      console.warn = origWarnFloor;
+    }
+    assert(recordedTimeout === 12000, `Configured AI_MIN_DEADLINE_MS=12000 raises 8000ms timeout to 12000ms (got ${recordedTimeout}ms)`);
+    assert(
+      customWarnLogs.some((m) => m.includes("8000ms") && m.includes("12000ms") && m.includes("raising")),
+      "Raising 8000ms timeout to AI_MIN_DEADLINE_MS=12000 logs raised floor"
+    );
+
+    process.env.AI_MIN_DEADLINE_MS = "12000";
+    const raisedFloorOrch = new AssistantOrchestrator(raisedFloorProvider);
+    clientCallCount = 0;
+    const raisedOrchResp = await raisedFloorOrch.processMessage({
+      userId: "patient-healthy",
+      message: "Hi",
+      timeoutMs: 11000,
+    });
+    assert(
+      raisedOrchResp.executionStatus === "PROVIDER_TIMEOUT" && clientCallCount === 0,
+      "Orchestrator reads AI_MIN_DEADLINE_MS=12000 and aborts 11000ms budget without calling provider"
+    );
+
+    process.env.AI_MIN_DEADLINE_MS = "5000";
+    const loweredFloorProvider = new GeminiProvider({
+      apiKey: "test-key",
+      model: "gemini-3.8-flash",
+      client: timeoutRecordingClient,
+    });
+    clientCallCount = 0;
+    await loweredFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
+      deadline: Date.now() + 6000,
+    });
+    assert(clientCallCount === 1, "Configured AI_MIN_DEADLINE_MS=5000 allows 6000ms remaining deadline to execute");
+  } finally {
+    if (origEnvMinDeadline !== undefined) {
+      process.env.AI_MIN_DEADLINE_MS = origEnvMinDeadline;
+    } else {
+      delete process.env.AI_MIN_DEADLINE_MS;
+    }
+  }
 
   // Test B: deadline with remaining < 10s -> throws PROVIDER_TIMEOUT and makes 0 calls
   clientCallCount = 0;

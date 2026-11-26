@@ -33,9 +33,9 @@ import {
 } from "./types.js";
 import { answerFor, isClinicalTopicQuestion } from "../aiEngine.js";
 import { buildSystemPrompt, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
-import { MAX_HTTP_ATTEMPTS_PER_MESSAGE, MIN_SERVER_DEADLINE_MS } from "../llm/rateLimiter.js";
+import { MAX_HTTP_ATTEMPTS_PER_MESSAGE } from "../llm/rateLimiter.js";
 import { sanitizeGeminiError } from "../llm/geminiProvider.js";
-import { getAiMessageTimeout } from "../../envConfig.js";
+import { getAiMessageTimeout, getAiMinDeadlineMs } from "../../envConfig.js";
 
 export const MAX_PROVIDER_CALLS_PER_MESSAGE = 3;
 
@@ -337,7 +337,7 @@ export class AssistantOrchestrator {
     const maxCalls = this.maxProviderCalls;
     const messageBudgetMs = request.timeoutMs ?? getAiMessageTimeout();
     const messageDeadline = Date.now() + messageBudgetMs;
-    const minDeadlineMs = this.options?.minDeadlineMs ?? MIN_SERVER_DEADLINE_MS;
+    const minDeadlineMs = this.options?.minDeadlineMs ?? getAiMinDeadlineMs();
 
     const callProvider = async (msgs: LLMMessage[], opts?: LLMRequestOptions) => {
       if (providerCallCount >= maxCalls) {
