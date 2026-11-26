@@ -263,13 +263,13 @@ async function runTests() {
   // SECTION 3: Key Privacy, Error Sanitization & Request Text Privacy
   // --------------------------------------------------------------------------
   console.log("\n--- SECTION 3: Key Privacy & Request Text Privacy ---");
-  const rawKeyLeak = "AIzaSyD-FakeApiKey1234567890abcdefg";
+  const rawKeyLeak = "FAKE_KEY_FOR_TESTS";
   const rawError = new Error(`Request to https://generativelanguage.googleapis.com/v1beta/models?key=${rawKeyLeak} failed with status 400: x-goog-api-key: ${rawKeyLeak}`);
   const sanitized = sanitizeGeminiError(rawError);
 
   assert(!sanitized.message.includes(rawKeyLeak), "Sanitized error must NEVER contain raw API key");
   assert(sanitized.message.includes("[REDACTED_API_KEY]"), "Raw API key replaced with [REDACTED_API_KEY]");
-  assert(!sanitized.message.includes("x-goog-api-key: AIza"), "Sensitive header value redacted");
+  assert(!sanitized.message.includes("x-goog-api-key: FAKE_KEY_FOR_TESTS"), "Sensitive header value redacted");
 
   // Verify bare fake AQ.-style keys across error message, URL query, header dump, and error body
   const fakeAqKey = "AQ.FAKEFAKEFAKE_test_value_123";
@@ -636,8 +636,8 @@ async function runTests() {
     Date.now = realDateNow;
   }
 
-  // 8. errorDetail never contains API key (injecting AIza... and key=...) and never contains user's message text
-  const secretApiKey = "AIzaSyD-CONFIDENTIAL-KEY-9988776655";
+  // 8. errorDetail never contains API key (injecting key=...) and never contains user's message text
+  const secretApiKey = "FAKE_KEY_FOR_TESTS";
   const confidentialUserText = "SECRET_PATIENT_MEDICAL_QUERY_XYZ";
   const injectedError: any = new Error(
     `API call failed with key=${secretApiKey} and header x-goog-api-key: ${secretApiKey} on query: "${confidentialUserText}"`
@@ -658,7 +658,7 @@ async function runTests() {
   });
 
   assert(sanitizedErrorResp.errorDetail !== undefined, "errorDetail is present on provider error");
-  assert(!sanitizedErrorResp.errorDetail?.includes(secretApiKey), "errorDetail NEVER contains raw AIza API key");
+  assert(!sanitizedErrorResp.errorDetail?.includes(secretApiKey), "errorDetail NEVER contains raw API key");
   assert(!sanitizedErrorResp.errorDetail?.includes(`key=${secretApiKey}`), "errorDetail NEVER contains raw key= query parameter");
   assert(sanitizedErrorResp.errorDetail?.includes("[REDACTED_API_KEY]"), "errorDetail contains sanitized [REDACTED_API_KEY]");
   assert(!sanitizedErrorResp.errorDetail?.includes(confidentialUserText), "errorDetail NEVER contains the user's message text");
