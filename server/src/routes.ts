@@ -245,6 +245,22 @@ export function attachRoutes(app: Express) {
     }
   });
 
+  app.post("/api/doctor/reviews/:id/follow-up", (req, res) => {
+    const doctorId = req.user?.id;
+    if (!doctorId) return res.status(401).json({ error: "Authentication required" });
+    try {
+      const result = chatRepository.followUpDoctorReview({
+        doctorId,
+        targetId: req.params.id,
+        note: req.body?.note,
+      });
+      res.json(result);
+    } catch (err: any) {
+      const status = err.status || 500;
+      res.status(status).json({ error: err.message || "Failed to mark follow-up" });
+    }
+  });
+
   app.get("/api/doctor/guidelines", (_req, res) =>
     res.json({
       guidelines: all("SELECT * FROM guidelines").map((g: any) =>

@@ -14,7 +14,7 @@ import { api } from "../api";
 import { Card } from "../components/Card";
 import type { DoctorReviewItem } from "../types";
 
-export type ReviewTab = "PENDING" | "APPROVED" | "REJECTED" | "LEGACY";
+export type ReviewTab = "PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP" | "LEGACY";
 
 export function getFriendlyReason(reasonCode: string): string {
   const map: Record<string, string> = {
@@ -79,6 +79,11 @@ export function DoctorQueue({
     note: string;
     error: string | null;
   } | null>(null);
+  const [followUpState, setFollowUpState] = useState<{
+    id: number;
+    note: string;
+    error: string | null;
+  } | null>(null);
 
   const loadReviews = useCallback(async (tab: ReviewTab) => {
     if (tab === "LEGACY") return;
@@ -100,6 +105,7 @@ export function DoctorQueue({
     setConfirmApproveId(null);
     setConfirmRevokeId(null);
     setRejectState(null);
+    setFollowUpState(null);
     setFeedback(null);
 
     if (activeTab !== "LEGACY") {
@@ -193,6 +199,33 @@ export function DoctorQueue({
     }
   };
 
+  // Modern Follow-up Action
+  const handleFollowUp = async (id: number) => {
+    if (submittingId !== null) return; // double-click prevention
+    setSubmittingId(id);
+    try {
+      const note = followUpState?.id === id ? followUpState.note.trim() : undefined;
+      await api(`/doctor/reviews/${id}/follow-up`, {
+        method: "POST",
+        body: JSON.stringify({ note: note || undefined }),
+      });
+      setFollowUpState(null);
+      setFeedback({
+        text: "Marked as followed up successfully.",
+        type: "success",
+      });
+      await loadReviews(activeTab);
+      refresh();
+    } catch (err: any) {
+      setFeedback({ text: translateError(err), type: "error" });
+      if (err?.status === 409) {
+        await loadReviews(activeTab);
+      }
+    } finally {
+      setSubmittingId(null);
+    }
+  };
+
   // Legacy Queue Submit
   const handleLegacySubmit = async (
     itemId: string | number,
@@ -254,6 +287,16 @@ export function DoctorQueue({
           onClick={() => setActiveTab("REJECTED")}
         >
           Rejected
+        </button>
+        <button
+          role="tab"
+          id="tab-followed_up"
+          aria-selected={activeTab === "FOLLOWED_UP"}
+          aria-controls="review-panel"
+          className={activeTab === "FOLLOWED_UP" ? "selected" : ""}
+          onClick={() => setActiveTab("FOLLOWED_UP")}
+        >
+          Followed up
         </button>
         <button
           role="tab"
@@ -397,6 +440,7 @@ export function DoctorQueue({
             const isConfirmingApprove = confirmApproveId === item.id;
             const isConfirmingRevoke = confirmRevokeId === item.id;
             const isRejecting = rejectState?.id === item.id;
+            const isFollowingUp = followUpState?.id === item.id;
 
             return (
               <Card
@@ -430,18 +474,24 @@ export function DoctorQueue({
                           ? "#e9f4ee"
                           : item.status === "REJECTED"
                           ? "#fdf2f2"
+                          : item.status === "FOLLOWED_UP"
+                          ? "#f0f9ff"
                           : "#fff8e6",
                       color:
                         item.status === "APPROVED"
                           ? "#167d73"
                           : item.status === "REJECTED"
                           ? "#991b1b"
+                          : item.status === "FOLLOWED_UP"
+                          ? "#0369a1"
                           : "#8c6b12",
                       border: `1px solid ${
                         item.status === "APPROVED"
                           ? "#c9e6db"
                           : item.status === "REJECTED"
                           ? "#fecaca"
+                          : item.status === "FOLLOWED_UP"
+                          ? "#bae6fd"
                           : "#fae8b4"
                       }`,
                     }}
@@ -450,6 +500,8 @@ export function DoctorQueue({
                       <CheckCircle2 size={13} aria-hidden="true" />
                     ) : item.status === "REJECTED" ? (
                       <X size={13} aria-hidden="true" />
+                    ) : item.status === "FOLLOWED_UP" ? (
+                      <Check size={13} aria-hidden="true" />
                     ) : (
                       <Clock size={13} aria-hidden="true" />
                     )}
@@ -457,6 +509,8 @@ export function DoctorQueue({
                       ? "Doctor Approved"
                       : item.status === "REJECTED"
                       ? "Rejected"
+                      : item.status === "FOLLOWED_UP"
+                      ? "Followed Up"
                       : "Pending Review"}
                   </span>
 
@@ -545,6 +599,8 @@ export function DoctorQueue({
                           ? "Approved"
                           : item.latestEvent.action === "REJECT"
                           ? "Rejected"
+                          : item.latestEvent.action === "FOLLOW_UP"
+                          ? "Followed Up"
                           : "Revoked"}
                       </span>
                       {" · "}
@@ -750,6 +806,79 @@ export function DoctorQueue({
                       </button>
                     </div>
                   </div>
+                ) : isFollowingUp ? (
+                  /* Follow-up Form with Optional Note & Character Counter */
+                  <div
+                    style={{
+                      background: "#f0f9ff",
+                      border: "1px solid #bae6fd",
+                      borderRadius: "8px",
+                      padding: "14px",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "8px",
+                    }}
+                  >
+                    <label
+                      htmlFor={`followup-note-${item.id}`}
+                      style={{ fontSize: "13px", fontWeight: 700, color: "#0369a1" }}
+                    >
+                      Clinical follow-up note (optional):
+                    </label>
+                    <textarea
+                      id={`followup-note-${item.id}`}
+                      rows={3}
+                      maxLength={1000}
+                      value={followUpState.note}
+                      placeholder="Note clinical follow-up details (e.g. teleconsultation outcome, dietary advice given)..."
+                      onChange={(e) =>
+                        setFollowUpState({
+                          ...followUpState,
+                          note: e.target.value,
+                          error: null,
+                        })
+                      }
+                      style={{
+                        width: "100%",
+                        padding: "8px 10px",
+                        borderRadius: "6px",
+                        border: "1px solid #7dd3fc",
+                        fontFamily: "inherit",
+                        fontSize: "13px",
+                        resize: "vertical",
+                        boxSizing: "border-box",
+                      }}
+                    />
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        fontSize: "11px",
+                        color: "#0369a1",
+                      }}
+                    >
+                      <span>Note: Any HTML tags will be automatically removed.</span>
+                      <span>{followUpState.note.length} / 1000 characters</span>
+                    </div>
+
+                    <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
+                      <button
+                        className="button primary sm"
+                        disabled={isSubmitting}
+                        onClick={() => handleFollowUp(item.id)}
+                      >
+                        Confirm Follow-up
+                      </button>
+                      <button
+                        className="button subtle sm"
+                        disabled={isSubmitting}
+                        onClick={() => setFollowUpState(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
                 ) : (
                   /* Standard Toolbar per Item */
                   <div className="toolbar" style={{ display: "flex", gap: "10px", alignItems: "center" }}>
@@ -764,19 +893,35 @@ export function DoctorQueue({
                             <Check size={16} aria-hidden="true" /> Approve
                           </button>
                         )}
-                        <button
-                          className="button subtle sm"
-                          disabled={submittingId !== null}
-                          onClick={() =>
-                            setRejectState({
-                              id: item.id,
-                              note: "",
-                              error: null,
-                            })
-                          }
-                        >
-                          <X size={16} aria-hidden="true" /> Reject
-                        </button>
+                        {item.isOfflineGuidance ? (
+                          <button
+                            className="button primary sm"
+                            disabled={submittingId !== null}
+                            onClick={() =>
+                              setFollowUpState({
+                                id: item.id,
+                                note: "",
+                                error: null,
+                              })
+                            }
+                          >
+                            <Check size={16} aria-hidden="true" /> Mark followed up
+                          </button>
+                        ) : (
+                          <button
+                            className="button subtle sm"
+                            disabled={submittingId !== null}
+                            onClick={() =>
+                              setRejectState({
+                                id: item.id,
+                                note: "",
+                                error: null,
+                              })
+                            }
+                          >
+                            <X size={16} aria-hidden="true" /> Reject
+                          </button>
+                        )}
                       </>
                     )}
 
@@ -822,14 +967,22 @@ export function DoctorQueue({
                 ? "All caught up!"
                 : activeTab === "APPROVED"
                 ? "No approved items yet"
-                : "No rejected items"}
+                : activeTab === "REJECTED"
+                ? "No rejected items"
+                : activeTab === "FOLLOWED_UP"
+                ? "No followed-up items"
+                : "No items"}
             </b>
             <p style={{ color: "var(--muted)", margin: "4px 0 0" }}>
               {activeTab === "PENDING"
                 ? "There are no patient answers pending clinical review right now."
                 : activeTab === "APPROVED"
                 ? "Answers you approve will be listed here."
-                : "Answers you reject will be listed here."}
+                : activeTab === "REJECTED"
+                ? "Answers you reject will be listed here."
+                : activeTab === "FOLLOWED_UP"
+                ? "Items you mark as followed up will be listed here."
+                : "There are no older items."}
             </p>
           </div>
         )}

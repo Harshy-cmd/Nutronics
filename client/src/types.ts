@@ -17,7 +17,7 @@ export function parseTrustLabel(value: unknown): TrustLabel | null {
   return null;
 }
 
-export type ReviewState = "NONE" | "PENDING" | "APPROVED" | "REJECTED" | "REVOKED";
+export type ReviewState = "NONE" | "PENDING" | "APPROVED" | "REJECTED" | "REVOKED" | "FOLLOWED_UP";
 
 export interface AssistantAskResponse {
   reply: string;
@@ -60,7 +60,7 @@ export interface ConsentResponse {
 
 export interface DoctorReviewEvent {
   id: number;
-  action: "APPROVE" | "REJECT" | "REVOKE";
+  action: "APPROVE" | "REJECT" | "REVOKE" | "FOLLOW_UP";
   note: string | null;
   createdAt: string;
 }
@@ -74,7 +74,7 @@ export interface DoctorReviewItem {
   answer: string;
   primaryReason: string;
   joinedReasons: string;
-  status: "PENDING" | "APPROVED" | "REJECTED";
+  status: "PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP";
   createdAt: string;
   latestEvent: DoctorReviewEvent | null;
   isOfflineGuidance?: boolean;

@@ -680,10 +680,126 @@ describe("Doctor Review Queue Component (Step 7)", () => {
     );
     expect(approveBtn).toBeUndefined();
 
-    // Verify Reject button IS rendered
+    // Verify Reject button is NOT rendered for offline item; instead "Mark followed up" is rendered
     const rejectBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Reject"
     );
-    expect(rejectBtn).toBeTruthy();
+    expect(rejectBtn).toBeUndefined();
+
+    const followUpBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Mark followed up"
+    );
+    expect(followUpBtn).toBeTruthy();
+  });
+
+  it("12. marks offline item as followed up via POST /api/doctor/reviews/:id/follow-up and renders Followed up tab", async () => {
+    let followUpCalls: { url: string; method: string; body: any }[] = [];
+    const offlineItem: DoctorReviewItem = {
+      id: 104,
+      messageId: 504,
+      patientId: "patient-1",
+      patientName: "Aarav Sharma",
+      question: "Can I drink pomegranate juice with hypertension?",
+      answer: "Nutronics dietary guidance is currently operating offline. General guidance only.",
+      primaryReason: "SPECIAL_POPULATION_FLAGGED",
+      joinedReasons: "SPECIAL_POPULATION_FLAGGED",
+      status: "PENDING",
+      createdAt: "2026-11-26T07:30:00Z",
+      latestEvent: null,
+      isOfflineGuidance: true,
+    };
+
+    const followedUpItem: DoctorReviewItem = {
+      ...offlineItem,
+      status: "FOLLOWED_UP",
+      latestEvent: {
+        id: 301,
+        action: "FOLLOW_UP",
+        note: "Consulted patient via phone. Pomegranate juice is safe in moderation with amlodipine.",
+        createdAt: "2026-11-26T08:00:00Z",
+      },
+    };
+
+    const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const urlStr = url.toString();
+      if (urlStr.includes("/api/doctor/reviews/104/follow-up")) {
+        followUpCalls.push({
+          url: urlStr,
+          method: init?.method || "GET",
+          body: init?.body ? JSON.parse(init.body as string) : undefined,
+        });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, status: "FOLLOWED_UP" }),
+        } as Response;
+      }
+      if (urlStr.includes("/api/doctor/reviews?status=FOLLOWED_UP")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ items: [followedUpItem] }),
+        } as Response;
+      }
+      if (urlStr.includes("/api/doctor/reviews?status=PENDING")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ items: [offlineItem] }),
+        } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ items: [] }) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const refreshMock = vi.fn();
+    await act(async () => {
+      root.render(<DoctorQueue data={{ items: [] }} refresh={refreshMock} notify={vi.fn()} />);
+    });
+
+    const markFollowUpBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Mark followed up"
+    );
+    expect(markFollowUpBtn).toBeTruthy();
+
+    await act(async () => {
+      markFollowUpBtn?.click();
+    });
+
+    // Verify textarea for optional clinical note is rendered
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea).toBeTruthy();
+
+    await act(async () => {
+      setInputValue(textarea, "Consulted patient via phone. Pomegranate juice is safe in moderation.");
+    });
+
+    const confirmFollowUpBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Confirm Follow-up"
+    );
+    expect(confirmFollowUpBtn).toBeTruthy();
+
+    await act(async () => {
+      confirmFollowUpBtn?.click();
+    });
+
+    expect(followUpCalls).toHaveLength(1);
+    expect(followUpCalls[0].url).toContain("/api/doctor/reviews/104/follow-up");
+    expect(followUpCalls[0].method).toBe("POST");
+    expect(followUpCalls[0].body).toEqual({
+      note: "Consulted patient via phone. Pomegranate juice is safe in moderation.",
+    });
+    expect(refreshMock).toHaveBeenCalled();
+
+    // Switch to Followed up tab
+    const followedUpTab = container.querySelector("#tab-followed_up") as HTMLButtonElement;
+    expect(followedUpTab).toBeTruthy();
+
+    await act(async () => {
+      followedUpTab.click();
+    });
+
+    expect(container.textContent).toContain("Followed Up");
+    expect(container.textContent).toContain("Consulted patient via phone. Pomegranate juice is safe in moderation with amlodipine.");
   });
 });

@@ -466,7 +466,7 @@ export function runAdditiveMigrationsStep6(targetDb: typeof db = db) {
         message_id INTEGER NOT NULL,
         patient_id TEXT NOT NULL,
         doctor_id TEXT NOT NULL,
-        action TEXT NOT NULL, -- 'APPROVE' | 'REJECT' | 'REVOKE'
+        action TEXT NOT NULL, -- 'APPROVE' | 'REJECT' | 'REVOKE' | 'FOLLOW_UP'
         note TEXT DEFAULT NULL, -- max 1000 chars
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY(patient_id) REFERENCES users(id),
@@ -557,6 +557,15 @@ export function runAdditiveMigrationsAkshay(targetDb: typeof db = db) {
 }
 
 runAdditiveMigrationsAkshay(db);
+
+export function runAdditiveMigrationsFollowUp(targetDb: typeof db = db) {
+  // Idempotent migration: ensures review_queue and review_events support 'FOLLOW_UP' and 'FOLLOWED_UP'
+  targetDb.exec(`
+    CREATE INDEX IF NOT EXISTS idx_review_queue_status ON review_queue(status);
+  `);
+}
+
+runAdditiveMigrationsFollowUp(db);
 
 export const pool = {
   query: async () => ({ rows: [] }),

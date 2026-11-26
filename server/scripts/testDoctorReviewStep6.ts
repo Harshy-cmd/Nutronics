@@ -911,6 +911,121 @@ async function runTestSuite() {
     tracked.equal(rejectOfflineBody.status, "REJECTED", "Offline item status transitioned to REJECTED");
     console.log("✓ Offline guidance review item invariants verified (isOfflineGuidance=true, approve=409, reject=200)");
 
+    // --- SECTION 14: Follow-up Action for Offline Guidance Items ---
+    console.log("\n--- SECTION 14: Follow-up Action for Offline Guidance Items ---");
+    const uMsgFollowUp = (chatRepository as any).addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "user",
+      content: "Can I drink pomegranate juice with high blood pressure?",
+    });
+    const aMsgFollowUp = (chatRepository as any).addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Nutronics dietary guidance is currently operating offline. General guidance only.",
+      isOfflineGuidance: true,
+      trustLabel: null,
+    });
+    chatRepository.enqueueMessageReview({
+      userId: patAId,
+      conversationId: convA,
+      messageId: aMsgFollowUp,
+      questionMessageId: uMsgFollowUp,
+      reviewReasons: ["SPECIAL_POPULATION_FLAGGED"],
+      assignedDoctorId: docAId,
+    });
+
+    // 1. Unassigned doctor calling follow-up -> 403 Forbidden
+    const resUnassignedFollowUp = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgFollowUp}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocB}` },
+      body: JSON.stringify({ note: "Attempt from unassigned doctor" }),
+    });
+    tracked.equal(resUnassignedFollowUp.status, 403, "Unassigned doctor calling follow-up returns 403 Forbidden");
+
+    // 2. Calling follow-up on non-offline item -> 409 Conflict
+    const resNonOfflineFollowUp = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgA1}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Attempt on non-offline item" }),
+    });
+    tracked.equal(resNonOfflineFollowUp.status, 409, "Follow-up on non-offline item returns 409 Conflict");
+
+    // 3. Note exceeding 1000 chars -> 400 Bad Request
+    const resLongNoteFollowUp = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgFollowUp}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "A".repeat(1001) }),
+    });
+    tracked.equal(resLongNoteFollowUp.status, 400, "Follow-up note exceeding 1000 characters returns 400 Bad Request");
+
+    // 4. Assigned doctor follow-up with HTML in note -> 200 OK & HTML stripped
+    const resFollowUp = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgFollowUp}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "<p>Contacted patient via teleconsultation.</p> Advised moderation." }),
+    });
+    tracked.equal(resFollowUp.status, 200, "Assigned doctor follow-up returns 200 OK");
+    const followUpBody = await resFollowUp.json() as any;
+    tracked.equal(followUpBody.status, "FOLLOWED_UP", "Response status is FOLLOWED_UP");
+
+    // Check review_events row
+    const followUpEvent = db.prepare(`
+      SELECT * FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
+    `).get(aMsgFollowUp) as any;
+    tracked.ok(followUpEvent, "review_events row recorded for follow-up");
+    tracked.equal(followUpEvent.action, "FOLLOW_UP", "Event action is FOLLOW_UP");
+    tracked.equal(followUpEvent.doctor_id, docAId, "Event doctor_id matches Doctor A");
+    tracked.equal(followUpEvent.note, "Contacted patient via teleconsultation. Advised moderation.", "HTML stripped from stored follow-up note");
+
+    // Check review_queue row
+    const followUpQueue = db.prepare(`
+      SELECT status, doctor_notes FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ?
+    `).get(String(aMsgFollowUp)) as any;
+    tracked.equal(followUpQueue.status, "FOLLOWED_UP", "review_queue status updated to FOLLOWED_UP");
+
+    // 5. Idempotent follow-up -> 200 OK with idempotent: true & no duplicate review_events
+    const eventCountBefore = (db.prepare("SELECT count(*) as c FROM review_events WHERE message_id = ?").get(aMsgFollowUp) as any).c;
+    const resIdempotentFollowUp = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgFollowUp}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Duplicate follow-up call" }),
+    });
+    tracked.equal(resIdempotentFollowUp.status, 200, "Repeat follow-up returns 200 OK");
+    const idempotentBody = await resIdempotentFollowUp.json() as any;
+    tracked.equal(idempotentBody.idempotent, true, "Repeat follow-up marked idempotent: true");
+    const eventCountAfter = (db.prepare("SELECT count(*) as c FROM review_events WHERE message_id = ?").get(aMsgFollowUp) as any).c;
+    tracked.equal(eventCountAfter, eventCountBefore, "Idempotent follow-up did not append duplicate review_events row");
+
+    // 6. Patient history: trustLabel unchanged (null), reviewState is FOLLOWED_UP, no leaked notes/doctor IDs
+    const resPatHistoryFollowUp = await fetch(`${baseUrl}/api/patient/assistant/history`, {
+      headers: { Authorization: `Bearer ${tokenPatA}` },
+    });
+    tracked.equal(resPatHistoryFollowUp.status, 200, "Patient history returns 200 OK");
+    const patHistoryBody = await resPatHistoryFollowUp.json() as any;
+    const patFollowUpMsg = patHistoryBody.messages.find((m: any) => m.id === `msg-${aMsgFollowUp}`);
+    tracked.ok(patFollowUpMsg, "Followed-up message found in patient history");
+    tracked.equal(patFollowUpMsg.trustLabel, null, "Patient history trustLabel remains null (unchanged)");
+    tracked.equal(patFollowUpMsg.reviewState, "FOLLOWED_UP", "Patient history reviewState is FOLLOWED_UP");
+    tracked.equal(patFollowUpMsg.requiresDoctorReview, false, "requiresDoctorReview is false for followed-up item");
+    tracked.equal((patFollowUpMsg as any).doctorNotes, undefined, "doctorNotes not leaked in patient history");
+    tracked.equal((patFollowUpMsg as any).doctor_notes, undefined, "doctor_notes not leaked in patient history");
+    tracked.equal((patFollowUpMsg as any).doctorId, undefined, "doctorId not leaked in patient history");
+    tracked.equal((patFollowUpMsg as any).doctor_id, undefined, "doctor_id not leaked in patient history");
+
+    // 7. GET /api/doctor/reviews?status=FOLLOWED_UP returns the followed-up item
+    const resQueueFollowedUp = await fetch(`${baseUrl}/api/doctor/reviews?status=FOLLOWED_UP`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    tracked.equal(resQueueFollowedUp.status, 200, "GET /api/doctor/reviews?status=FOLLOWED_UP returns 200");
+    const followedUpQueueBody = await resQueueFollowedUp.json() as any;
+    const foundFollowedUpItem = followedUpQueueBody.items.find((i: any) => i.messageId === aMsgFollowUp);
+    tracked.ok(foundFollowedUpItem, "Followed-up item returned in FOLLOWED_UP queue");
+    tracked.equal(foundFollowedUpItem.status, "FOLLOWED_UP", "Item status is FOLLOWED_UP");
+    tracked.equal(foundFollowedUpItem.latestEvent?.action, "FOLLOW_UP", "Latest event action is FOLLOW_UP");
+    console.log("✓ Section 14 follow-up invariants verified (403 unassigned, 409 non-offline, 400 note limit, HTML stripping, idempotency, patient history safety, queue filtering)");
+
   } finally {
     server.close();
   }

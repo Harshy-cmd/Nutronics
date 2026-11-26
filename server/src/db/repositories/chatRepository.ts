@@ -26,7 +26,7 @@ export interface ReviewItem {
   itemId: string;
   userId: string;
   patientName: string;
-  status: "PENDING" | "APPROVED" | "REJECTED";
+  status: "PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP";
   reason: string | null;
   doctorNotes: string | null;
   createdAt: string;
@@ -880,6 +880,107 @@ export const chatRepository = {
     }
   },
 
+  followUpDoctorReview(params: {
+    doctorId: string;
+    targetId: string | number;
+    note?: string;
+  }): { ok: boolean; status: "FOLLOWED_UP"; idempotent?: boolean } {
+    if (params.note && params.note.length > 1000) {
+      const err = new Error("Clinical note exceeds 1000 characters maximum") as any;
+      err.status = 400;
+      throw err;
+    }
+    const cleanNote = params.note ? params.note.replace(/<[^>]*>/g, "").trim() : null;
+
+    const targetRows = db.prepare(`
+      SELECT * FROM review_queue 
+      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
+    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+
+    let primaryRow = targetRows[0];
+    let messageId: number;
+    let patientId: string;
+
+    if (!primaryRow) {
+      const msgRow = db.prepare(`
+        SELECT id, user_id, conversation_id FROM messages WHERE id = ?
+      `).get(Number(params.targetId) || -1) as any;
+
+      if (!msgRow) {
+        const err = new Error("Review item not found") as any;
+        err.status = 404;
+        throw err;
+      }
+
+      messageId = msgRow.id;
+      patientId = msgRow.user_id;
+
+      const queueInsert = db.prepare(`
+        INSERT INTO review_queue(
+          user_id, conversation_id, item_type, item_id, status, reason_code, reason
+        ) VALUES(?, ?, 'MESSAGE', ?, 'PENDING', 'LEGACY', 'Legacy message review')
+      `).run(patientId, msgRow.conversation_id, String(messageId));
+
+      primaryRow = {
+        id: queueInsert.lastInsertRowid,
+        user_id: patientId,
+        conversation_id: msgRow.conversation_id,
+        item_type: "MESSAGE",
+        item_id: String(messageId),
+        status: "PENDING",
+      };
+    } else {
+      messageId = Number(primaryRow.item_id);
+      patientId = primaryRow.user_id;
+    }
+
+    const assignment = db.prepare(`
+      SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
+    `).get(params.doctorId, patientId);
+
+    if (!assignment) {
+      const err = new Error("Doctor is not assigned to this patient") as any;
+      err.status = 403;
+      throw err;
+    }
+
+    const targetMsg = db.prepare(`SELECT is_offline_guidance FROM messages WHERE id = ?`).get(messageId) as any;
+    if (!targetMsg || !Boolean(targetMsg.is_offline_guidance)) {
+      const err = new Error("Follow-up action is only permitted on offline guidance items") as any;
+      err.status = 409;
+      throw err;
+    }
+
+    db.exec("BEGIN IMMEDIATE TRANSACTION;");
+    try {
+      const latestEvent = db.prepare(`
+        SELECT action FROM review_events WHERE message_id = ? ORDER BY id DESC LIMIT 1
+      `).get(messageId) as any;
+
+      if (latestEvent?.action === "FOLLOW_UP") {
+        db.exec("COMMIT;");
+        return { ok: true, status: "FOLLOWED_UP", idempotent: true };
+      }
+
+      db.prepare(`
+        INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note)
+        VALUES(?, ?, ?, ?, 'FOLLOW_UP', ?)
+      `).run(primaryRow.id, messageId, patientId, params.doctorId, cleanNote);
+
+      db.prepare(`
+        UPDATE review_queue 
+        SET status = 'FOLLOWED_UP', resolved_at = CURRENT_TIMESTAMP, doctor_notes = ?
+        WHERE item_type = 'MESSAGE' AND item_id = ?
+      `).run(cleanNote, String(messageId));
+
+      db.exec("COMMIT;");
+      return { ok: true, status: "FOLLOWED_UP" };
+    } catch (e) {
+      db.exec("ROLLBACK;");
+      throw e;
+    }
+  },
+
   isMessageDoctorApproved(messageId: number): boolean {
     const queueRow = db.prepare(`
       SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? ORDER BY id DESC LIMIT 1
@@ -902,7 +1003,7 @@ export const chatRepository = {
     return Boolean(approval);
   },
 
-  getMessageReviewState(messageId: number): "NONE" | "PENDING" | "APPROVED" | "REJECTED" {
+  getMessageReviewState(messageId: number): "NONE" | "PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP" {
     const queueRow = db.prepare(`
       SELECT status FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ? ORDER BY id DESC LIMIT 1
     `).get(String(messageId)) as any;
@@ -919,6 +1020,7 @@ export const chatRepository = {
       if (latestEvent.action === "APPROVE") return "APPROVED";
       if (latestEvent.action === "REJECT") return "REJECTED";
       if (latestEvent.action === "REVOKE") return "PENDING";
+      if (latestEvent.action === "FOLLOW_UP") return "FOLLOWED_UP";
     }
 
     const hasApproval = db.prepare(`
@@ -931,6 +1033,7 @@ export const chatRepository = {
     if (queueRow) {
       if (queueRow.status === "APPROVED") return "APPROVED";
       if (queueRow.status === "REJECTED") return "REJECTED";
+      if (queueRow.status === "FOLLOWED_UP") return "FOLLOWED_UP";
     }
 
     return "NONE";
