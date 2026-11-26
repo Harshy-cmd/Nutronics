@@ -63,11 +63,13 @@ export function getAiMessageTimeout(val?: string | number): number {
 }
 
 export const DEFAULT_AI_MIN_DEADLINE_MS = 10000;
+export const MIN_AI_MIN_DEADLINE_MS = 10000;
 export const MAX_AI_MIN_DEADLINE_MS = 600000;
 
 /**
  * Safely parses and validates AI_MIN_DEADLINE_MS environment variable or custom value.
- * Must be a positive finite integer <= 600000ms (default 10000ms).
+ * Must be a positive finite integer <= 600000ms (default 10000ms, hard floor 10000ms).
+ * Values below 10000ms are clamped up to 10000ms with a content-free warning.
  * Invalid, negative, zero, non-integer, out-of-range, or non-finite values safely fall back to 10000ms.
  */
 export function getAiMinDeadlineMs(val?: string | number): number {
@@ -81,6 +83,12 @@ export function getAiMinDeadlineMs(val?: string | number): number {
       `[envConfig] Invalid AI_MIN_DEADLINE_MS configured; falling back to default ${DEFAULT_AI_MIN_DEADLINE_MS}ms.`
     );
     return DEFAULT_AI_MIN_DEADLINE_MS;
+  }
+  if (n < MIN_AI_MIN_DEADLINE_MS) {
+    console.warn(
+      `[envConfig] Configured AI_MIN_DEADLINE_MS is below minimum server deadline (${MIN_AI_MIN_DEADLINE_MS}ms); clamping to ${MIN_AI_MIN_DEADLINE_MS}ms.`
+    );
+    return MIN_AI_MIN_DEADLINE_MS;
   }
   return n;
 }

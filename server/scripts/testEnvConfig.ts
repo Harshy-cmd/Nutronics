@@ -111,15 +111,42 @@ try {
   }
 }
 
-// 5. AI_MIN_DEADLINE_MS (Configurable, validated, default 10000ms)
-console.log('\n--- AI_MIN_DEADLINE_MS Validation & Defaults ---');
+// 5. AI_MIN_DEADLINE_MS (Configurable above floor, hard minimum 10000ms, default 10000ms)
+console.log('\n--- AI_MIN_DEADLINE_MS Validation, Floor Clamp & Defaults ---');
 assert.equal(DEFAULT_AI_MIN_DEADLINE_MS, 10000);
-assert.equal(getAiMinDeadlineMs(undefined), 10000);
-assert.equal(getAiMinDeadlineMs(''), 10000);
-assert.equal(getAiMinDeadlineMs('   '), 10000);
-assert.equal(getAiMinDeadlineMs('5000'), 5000);
-assert.equal(getAiMinDeadlineMs('12000'), 12000);
-assert.equal(getAiMinDeadlineMs(15000), 15000);
+const raisedWarnLogs: string[] = [];
+const origWarnForRaised = console.warn;
+try {
+  console.warn = (...args: any[]) => raisedWarnLogs.push(args.join(' '));
+  assert.equal(getAiMinDeadlineMs(undefined), 10000);
+  assert.equal(getAiMinDeadlineMs(''), 10000);
+  assert.equal(getAiMinDeadlineMs('   '), 10000);
+  assert.equal(getAiMinDeadlineMs('10000'), 10000);
+  assert.equal(getAiMinDeadlineMs('12000'), 12000);
+  assert.equal(getAiMinDeadlineMs(15000), 15000);
+  assert.equal(getAiMinDeadlineMs('600000'), 600000);
+} finally {
+  console.warn = origWarnForRaised;
+}
+assert.equal(raisedWarnLogs.length, 0, 'Valid >= 10000ms AI_MIN_DEADLINE_MS values must not log warnings');
+
+const clampWarnLogs: string[] = [];
+const origWarnForClamp = console.warn;
+try {
+  console.warn = (...args: any[]) => clampWarnLogs.push(args.join(' '));
+  assert.equal(getAiMinDeadlineMs('5000'), 10000);
+  assert.equal(getAiMinDeadlineMs(5000), 10000);
+  assert.equal(getAiMinDeadlineMs('1'), 10000);
+  assert.equal(getAiMinDeadlineMs('4321'), 10000);
+  assert.equal(getAiMinDeadlineMs('9999'), 10000);
+} finally {
+  console.warn = origWarnForClamp;
+}
+assert.equal(clampWarnLogs.length, 5, 'Each AI_MIN_DEADLINE_MS value below 10000ms must log a clamp warning');
+assert.ok(
+  clampWarnLogs.every((w) => w.includes('10000ms') && !w.includes('5000') && !w.includes('4321') && !w.includes('9999')),
+  'Clamp warnings must remain content-free and never echo raw configured values'
+);
 
 const minDeadlineWarnLogs: string[] = [];
 const origWarn = console.warn;
