@@ -25,6 +25,7 @@ import { GeminiProvider } from './services/llm/geminiProvider.js';
 import { consentRouter } from './routes/consent.js';
 import { downloadRecordObject } from './services/recordStorageService.js';
 import { escapeCsvCell } from './utils/csv.js';
+import { chatRepository } from './db/repositories/chatRepository.js';
 
 fs.mkdirSync(config.uploadsPath, { recursive: true });
 
@@ -279,51 +280,95 @@ app.get('/api/patient/profile', (req, res) => {
   });
 });
 
-app.get('/api/patient/export', (req, res) => {
-  const userId = req.user!.id;
+function buildPatientExportData(userId: string) {
   const user = one('SELECT id,email,name,role,age,conditions,settings,created_at FROM users WHERE id=?', userId);
   const logs = rows('SELECT * FROM logs WHERE user_id=? ORDER BY date', userId);
   const reminders = rows('SELECT * FROM reminders WHERE user_id=? ORDER BY time', userId);
   const meals = rows('SELECT * FROM meals WHERE user_id=? ORDER BY day,slot', userId);
-  const conversations = rows('SELECT id,question,answer,status,created_at,doctor_note FROM chat WHERE user_id=? ORDER BY id', userId);
+  // Strip clinical notes (doctor_note) from legacy chat export
+  const conversations = rows('SELECT id,question,answer,status,created_at FROM chat WHERE user_id=? ORDER BY id', userId);
+  const assistantConversations = rows(
+    'SELECT id,title,created_at,updated_at FROM conversations WHERE user_id=? ORDER BY created_at,id',
+    userId
+  );
+  const assistantMessages = rows(
+    'SELECT id,conversation_id,role,content,intent,trust_label,is_offline_guidance,reply_kind,escalation_status,created_at FROM messages WHERE user_id=? ORDER BY id',
+    userId
+  ).map((m: any) => {
+    const isAssistant = m.role === 'assistant';
+    const reviewState = isAssistant ? chatRepository.getMessageReviewState(m.id) : 'NONE';
+    const isApproved = isAssistant ? chatRepository.isMessageDoctorApproved(m.id) : false;
+    const safeTrustLabel = isAssistant
+      ? (isApproved ? 'Doctor approved' : (m.trust_label === 'Doctor approved' ? 'Needs review' : (m.trust_label ?? null)))
+      : (m.trust_label ?? null);
+    return {
+      id: m.id,
+      conversation_id: m.conversation_id,
+      role: m.role,
+      content: m.content,
+      intent: m.intent ?? null,
+      trust_label: safeTrustLabel,
+      is_offline_guidance: Boolean(m.is_offline_guidance),
+      reply_kind: m.reply_kind ?? null,
+      escalation_status: m.escalation_status,
+      review_state: reviewState,
+      created_at: m.created_at,
+    };
+  });
+  const consentHistory = rows(
+    'SELECT id,consented,version,consented_at,revoked_at FROM patient_consent WHERE user_id=? ORDER BY id',
+    userId
+  ).map((c: any) => ({ ...c, consented: Boolean(c.consented) }));
   const records = rows('SELECT id,name,category,created_at FROM records WHERE user_id=? ORDER BY id', userId);
   const contacts = rows('SELECT id,name,phone,relationship FROM contacts WHERE user_id=?', userId);
   const sos = rows('SELECT id,created_at FROM sos WHERE user_id=? ORDER BY id', userId);
   const notifications = rows('SELECT id,message,read,created_at FROM notifications WHERE user_id=? ORDER BY id', userId);
-  res.setHeader('Content-Disposition', 'attachment; filename="nutronics-data-export.json"');
-  res.json({
-    exportedAt: new Date().toISOString(),
-    note: 'Health record files are not bundled; download them separately from Health records.',
+  return {
     user,
     logs,
     reminders,
     meals,
     conversations,
+    assistantConversations,
+    assistantMessages,
+    consentHistory,
     records,
     contacts,
     sos,
     notifications,
+  };
+}
+
+app.get('/api/patient/export', (req, res) => {
+  const data = buildPatientExportData(req.user!.id);
+  res.setHeader('Content-Disposition', 'attachment; filename="nutronics-data-export.json"');
+  res.json({
+    exportedAt: new Date().toISOString(),
+    note: 'Health record files are not bundled; download them separately from Health records.',
+    ...data,
   });
 });
 
 app.get('/api/patient/export.csv', (req, res) => {
-  const userId = req.user!.id;
-  const sections = [
-    [one('SELECT id,email,name,age,conditions,settings,created_at FROM users WHERE id=?', userId)],
-    rows('SELECT * FROM logs WHERE user_id=? ORDER BY date', userId),
-    rows('SELECT * FROM reminders WHERE user_id=? ORDER BY time', userId),
-    rows('SELECT * FROM meals WHERE user_id=? ORDER BY day,slot', userId),
-    rows('SELECT id,question,answer,status,created_at,doctor_note FROM chat WHERE user_id=? ORDER BY id', userId),
-    rows('SELECT id,name,category,created_at FROM records WHERE user_id=? ORDER BY id', userId),
-    rows('SELECT id,name,phone,relationship FROM contacts WHERE user_id=?', userId),
-    rows('SELECT id,created_at FROM sos WHERE user_id=? ORDER BY id', userId),
-    rows('SELECT id,message,read,created_at FROM notifications WHERE user_id=? ORDER BY id', userId),
+  const data = buildPatientExportData(req.user!.id);
+  const sections: Array<[string, any[]]> = [
+    ['profile', data.user ? [data.user] : []],
+    ['logs', data.logs],
+    ['reminders', data.reminders],
+    ['meals', data.meals],
+    ['conversations', data.conversations],
+    ['assistant_conversations', data.assistantConversations],
+    ['assistant_messages', data.assistantMessages],
+    ['consent_history', data.consentHistory],
+    ['records', data.records],
+    ['contacts', data.contacts],
+    ['sos', data.sos],
+    ['notifications', data.notifications],
   ];
   const lines = ['section,record_json'];
-  const names = ['profile', 'logs', 'reminders', 'meals', 'conversations', 'records', 'contacts', 'sos', 'notifications'];
-  for (const [index, recs] of sections.entries()) {
-    for (const record of (recs as any[])) {
-      lines.push(`${escapeCsvCell(names[index])},${escapeCsvCell(JSON.stringify(record))}`);
+  for (const [name, recs] of sections) {
+    for (const record of recs) {
+      lines.push(`${escapeCsvCell(name)},${escapeCsvCell(JSON.stringify(record))}`);
     }
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -450,7 +495,7 @@ app.post('/api/patient/sos', (req, res) => {
 
 attachRoutes(app);
 
-app.get('/api/doctor/patients/:patientId/records/:recordId/download', auth, roles('DOCTOR'), async (req, res) => {
+app.get('/api/doctor/patients/:patientId/records/:recordId/download', async (req, res) => {
   const patientId = String(req.params.patientId);
   const assignment = one(
     'SELECT 1 FROM doctor_patient_assignments WHERE doctor_id=? AND patient_id=?',
@@ -494,7 +539,7 @@ app.get('/api/doctor/patients/:patientId/records/:recordId/download', auth, role
   }
 });
 
-app.post('/api/admin/lookup', auth, roles('ADMIN'), async (req, res) => {
+app.post('/api/admin/lookup', async (req, res) => {
   const q = String(req.body.query || '');
   const fallback = {
     source: 'local',

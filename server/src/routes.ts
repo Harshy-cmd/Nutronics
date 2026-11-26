@@ -325,40 +325,95 @@ export function attachRoutes(app: Express) {
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !name || name.length > 120 || !["DOCTOR", "ADMIN"].includes(role)) {
       return res.status(400).json({ error: "Provide a valid email, name, and DOCTOR or ADMIN role" });
     }
+    let googleId: string | null = null;
+    if (req.body.googleId !== undefined && req.body.googleId !== null && req.body.googleId !== "") {
+      if (typeof req.body.googleId !== "string") {
+        return res.status(400).json({ error: "googleId must be a string" });
+      }
+      const trimmedGoogleId = req.body.googleId.trim();
+      if (!trimmedGoogleId || trimmedGoogleId.length > 128) {
+        return res.status(400).json({ error: "googleId must be a non-empty string up to 128 characters" });
+      }
+      if (get("SELECT id FROM users WHERE google_id=?", trimmedGoogleId)) {
+        return res.status(409).json({ error: "Google subject ID is already linked to another user" });
+      }
+      googleId = trimmedGoogleId;
+    }
     if (get("SELECT id FROM users WHERE email=?", email)) {
       return res.status(409).json({ error: "An account already exists for this email" });
     }
     const id = `staff-${randomUUID()}`;
     change(
-      "INSERT INTO users(id,email,password,name,role,conditions,auth_provider) VALUES(?,?,?,?,?,'[]','firebase')",
-      id, email, bcrypt.hashSync(randomUUID(), 10), name, role
+      "INSERT INTO users(id,email,password,name,role,conditions,auth_provider,google_id) VALUES(?,?,?,?,?,'[]','firebase',?)",
+      id, email, bcrypt.hashSync(randomUUID(), 10), name, role, googleId
     );
     change(
       "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
-      req.user!.id, "staff_provisioned", "user", id, JSON.stringify({ email, role })
+      req.user!.id, "staff_provisioned", "user", id, JSON.stringify({ email, role, googleLinked: Boolean(googleId) })
     );
-    res.status(201).json({ ok: true, user: { id, email, name, role, active: 1 }, message: "Staff account provisioned." });
+    res.status(201).json({ ok: true, user: { id, email, name, role, active: 1, google_id: googleId }, message: "Staff account provisioned." });
   });
 
   app.patch("/api/admin/users/:id", (req, res) => {
-    if (typeof req.body.active !== "boolean") return res.status(400).json({ error: "active must be a boolean" });
-    if (req.params.id === req.user!.id && !req.body.active) {
+    const hasActive = req.body.active !== undefined;
+    const hasGoogleId = req.body.googleId !== undefined;
+    if (!hasActive && !hasGoogleId) {
+      return res.status(400).json({ error: "Provide active and/or googleId to update" });
+    }
+    if (hasActive && typeof req.body.active !== "boolean") {
+      return res.status(400).json({ error: "active must be a boolean" });
+    }
+    if (hasActive && req.params.id === req.user!.id && !req.body.active) {
       return res.status(400).json({ error: "You cannot deactivate your own administrator account" });
     }
-    const updated = change(
-      "UPDATE users SET active=? WHERE id=?",
-      req.body.active ? 1 : 0,
-      req.params.id,
-    );
-    if (!updated.changes) return res.status(404).json({ error: "Account not found" });
-    change(
-      "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
-      req.user!.id,
-      "account_activation_changed",
-      "user",
-      String(req.params.id),
-      JSON.stringify({ active: req.body.active }),
-    );
+
+    let normalizedGoogleId: string | null = null;
+    if (hasGoogleId) {
+      if (req.body.googleId === null) {
+        normalizedGoogleId = null;
+      } else if (typeof req.body.googleId === "string") {
+        const trimmed = req.body.googleId.trim();
+        if (!trimmed || trimmed.length > 128) {
+          return res.status(400).json({ error: "googleId must be a non-empty string up to 128 characters or null" });
+        }
+        normalizedGoogleId = trimmed;
+      } else {
+        return res.status(400).json({ error: "googleId must be a string or null" });
+      }
+    }
+
+    const target = get("SELECT id FROM users WHERE id=?", req.params.id);
+    if (!target) return res.status(404).json({ error: "Account not found" });
+
+    if (hasGoogleId && normalizedGoogleId !== null) {
+      const duplicate = get("SELECT id FROM users WHERE google_id=? AND id<>?", normalizedGoogleId, req.params.id);
+      if (duplicate) {
+        return res.status(409).json({ error: "Google subject ID is already linked to another user" });
+      }
+    }
+
+    if (hasActive) {
+      change("UPDATE users SET active=? WHERE id=?", req.body.active ? 1 : 0, req.params.id);
+      change(
+        "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
+        req.user!.id,
+        "account_activation_changed",
+        "user",
+        String(req.params.id),
+        JSON.stringify({ active: req.body.active }),
+      );
+    }
+    if (hasGoogleId) {
+      change("UPDATE users SET google_id=? WHERE id=?", normalizedGoogleId, req.params.id);
+      change(
+        "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
+        req.user!.id,
+        "staff_google_id_updated",
+        "user",
+        String(req.params.id),
+        JSON.stringify({ googleLinked: normalizedGoogleId !== null }),
+      );
+    }
     res.json({ ok: true });
   });
 

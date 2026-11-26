@@ -279,7 +279,7 @@ authRouter.post('/otp/request', otpRequestLimiter, async (req: Request, res: Res
       console.error('Failed to send staff login OTP:', (error as Error).message);
       return res.status(503).json({ error: 'Could not send a sign-in code. Try again later.' });
     }
-  } else {
+  } else if (isDevelopment()) {
     console.log(`[DEV] Staff sign-in OTP for ${email}: ${code}`);
   }
   return res.json(genericResponse);
@@ -443,11 +443,16 @@ authRouter.post('/google', async (req: Request, res: Response) => {
   let user = one('SELECT * FROM users WHERE email=?', emailLower);
 
   if (parsed.data.portalRole) {
-    if (!user) {
-      return res.status(403).json({ error: 'No provisioned staff account matches this verified email address.' });
-    }
-    if (user.role !== parsed.data.portalRole) {
-      return res.status(403).json({ error: 'This account does not have access to that portal.' });
+    if (
+      !user ||
+      user.role !== parsed.data.portalRole ||
+      !payload.sub ||
+      !user.google_id ||
+      user.google_id !== payload.sub
+    ) {
+      return res.status(403).json({
+        error: 'Google sign-in is not authorized for this staff account.',
+      });
     }
     if (!user.active) {
       return res.status(401).json({ error: 'Account unavailable or deactivated' });

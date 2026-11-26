@@ -484,6 +484,433 @@ async function runTestSuite() {
     });
     tracked.equal(resGoogleUnverified.status, 401, "HTTP /api/auth/google with unverified email returns 401");
 
+    // --- SECTION 8: Staff Google/Firebase Login Hardening & Admin Linking ---
+    console.log("\n--- SECTION 8: Staff Google/Firebase Login Hardening & Admin Linking ---");
+    const makeStaffFirebaseToken = (email: string, sub: string) =>
+      createSignedJwt(
+        validHeader,
+        {
+          ...baseValidClaims,
+          email,
+          sub,
+          email_verified: true,
+        },
+        privateKeyPem
+      );
+
+    // Ensure unlinked local doctor exists with google_id IS NULL
+    const unlinkedDocEmail = "unlinked.doc@example.com";
+    const unlinkedDocId = "doc-unlinked-1";
+    db.prepare(
+      "INSERT OR REPLACE INTO users(id, email, password, name, role, active, conditions, google_id, auth_provider) VALUES(?, ?, 'hash', 'Dr. Unlinked', 'DOCTOR', 1, '[]', NULL, 'local')"
+    ).run(unlinkedDocId, unlinkedDocEmail);
+
+    // 1. Verified email alone on unlinked staff account MUST return 403
+    const resUnlinkedStaffGoogle = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedDocEmail, "sub-doc-linked-1"),
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resUnlinkedStaffGoogle.status, 403, "Unlinked staff account (google_id NULL) rejected with 403 on Google login");
+
+    // 2. Non-admin attempting to link google_id via PATCH /api/admin/users/:id -> 403
+    const resDocLinkAttempt = await fetch(`${baseUrl}/api/admin/users/${unlinkedDocId}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tokenDoc1}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ googleId: "sub-doc-linked-1" }),
+    });
+    tracked.equal(resDocLinkAttempt.status, 403, "Doctor token cannot link googleId via PATCH /api/admin/users/:id (403)");
+
+    const resPatLinkAttempt = await fetch(`${baseUrl}/api/admin/users/${unlinkedDocId}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tokenPat1}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ googleId: "sub-doc-linked-1" }),
+    });
+    tracked.equal(resPatLinkAttempt.status, 403, "Patient token cannot link googleId via PATCH /api/admin/users/:id (403)");
+
+    // 3. Authenticated ADMIN links google_id -> 200 and allows matching sub
+    const resAdminLinkDoc = await fetch(`${baseUrl}/api/admin/users/${unlinkedDocId}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tokenAdmin}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ googleId: "sub-doc-linked-1" }),
+    });
+    tracked.equal(resAdminLinkDoc.status, 200, "Admin linking googleId to staff account succeeds with 200");
+    const linkedDocRow = db.prepare("SELECT google_id FROM users WHERE id=?").get(unlinkedDocId) as any;
+    tracked.equal(linkedDocRow.google_id, "sub-doc-linked-1", "Staff user row stores linked google_id");
+
+    // 4. Linked staff with matching sub -> 200 session
+    const resLinkedDocOk = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedDocEmail, "sub-doc-linked-1"),
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resLinkedDocOk.status, 200, "Linked staff account with matching sub logs in with 200");
+    const linkedDocJson = await resLinkedDocOk.json();
+    tracked.ok(Boolean(linkedDocJson.token), "Linked staff Google login issues access token");
+    tracked.equal(linkedDocJson.user.id, unlinkedDocId, "Session belongs to linked staff user");
+
+    // 5. Linked staff with mismatched sub -> 403
+    const resLinkedDocWrongSub = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedDocEmail, "sub-attacker-999"),
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resLinkedDocWrongSub.status, 403, "Linked staff account with different sub rejected with 403");
+
+    // 6. Wrong portalRole with valid linked DOCTOR -> 403
+    const resLinkedDocWrongPortal = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedDocEmail, "sub-doc-linked-1"),
+        portalRole: "ADMIN",
+      }),
+    });
+    tracked.equal(resLinkedDocWrongPortal.status, 403, "Linked doctor attempting ADMIN portal rejected with 403");
+
+    // 7. Patient login path (omitted portalRole) still blocks staff -> 403
+    const resStaffOnPatientGoogle = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedDocEmail, "sub-doc-linked-1"),
+      }),
+    });
+    tracked.equal(resStaffOnPatientGoogle.status, 403, "Staff Google login without portalRole still blocked (403)");
+
+    // 8. Linked inactive staff -> 401
+    const resDeactivateDoc = await fetch(`${baseUrl}/api/admin/users/${unlinkedDocId}`, {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tokenAdmin}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ active: false }),
+    });
+    tracked.equal(resDeactivateDoc.status, 200, "Admin can deactivate linked staff account");
+    const resInactiveLinkedDoc = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedDocEmail, "sub-doc-linked-1"),
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resInactiveLinkedDoc.status, 401, "Linked inactive staff account returns 401");
+
+    // 9. Admin provisioning new ADMIN with googleId + duplicate rejection
+    const provisionedAdminEmail = "provisioned.admin@example.com";
+    const resProvisionWithSub = await fetch(`${baseUrl}/api/admin/users`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenAdmin}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: provisionedAdminEmail,
+        name: "Admin Linked",
+        role: "ADMIN",
+        googleId: "sub-admin-provisioned-1",
+      }),
+    });
+    tracked.equal(resProvisionWithSub.status, 201, "Admin can provision staff with initial googleId (201)");
+    const resDuplicateSub = await fetch(`${baseUrl}/api/admin/users`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenAdmin}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "another.admin@example.com",
+        name: "Admin Dup",
+        role: "ADMIN",
+        googleId: "sub-admin-provisioned-1",
+      }),
+    });
+    tracked.equal(resDuplicateSub.status, 409, "Duplicate googleId rejected with 409 Conflict");
+    const resProvisionedAdminLogin = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(provisionedAdminEmail, "sub-admin-provisioned-1"),
+        portalRole: "ADMIN",
+      }),
+    });
+    tracked.equal(resProvisionedAdminLogin.status, 200, "Provisioned ADMIN with matching googleId logs in (200)");
+
+    // --- SECTION 9: Staff OTP Dev-Only Logging ---
+    console.log("\n--- SECTION 9: Staff OTP Dev-Only Logging ---");
+    const origNodeEnv = process.env.NODE_ENV;
+    const origSmtpHost = config.smtpHost;
+    const origConsoleLog = console.log;
+    let capturedLogs: string[] = [];
+    const interceptLogs = (...args: any[]) => {
+      capturedLogs.push(args.map((a) => String(a)).join(" "));
+    };
+
+    try {
+      (config as any).smtpHost = "";
+
+      // In test env: NO OTP code printed
+      capturedLogs = [];
+      process.env.NODE_ENV = "test";
+      console.log = interceptLogs;
+      const resOtpTestEnv = await fetch(`${baseUrl}/api/auth/otp/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: docEmail, portalRole: "DOCTOR" }),
+      });
+      console.log = origConsoleLog;
+      const testEnvLogs = capturedLogs.join("\n");
+      tracked.equal(resOtpTestEnv.status, 200, "OTP request in test env returns 200");
+      tracked.ok(!testEnvLogs.includes("[DEV] Staff sign-in OTP") && !/\b\d{6}\b/.test(testEnvLogs), "Test environment never prints OTP code to logs");
+
+      // In production env: NO OTP code printed
+      capturedLogs = [];
+      process.env.NODE_ENV = "production";
+      console.log = interceptLogs;
+      const resOtpProdEnv = await fetch(`${baseUrl}/api/auth/otp/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: docEmail, portalRole: "DOCTOR" }),
+      });
+      console.log = origConsoleLog;
+      const prodEnvLogs = capturedLogs.join("\n");
+      tracked.equal(resOtpProdEnv.status, 200, "OTP request in production env returns 200");
+      tracked.ok(!prodEnvLogs.includes("[DEV] Staff sign-in OTP") && !/\b\d{6}\b/.test(prodEnvLogs), "Production environment never prints OTP code to logs");
+
+      // In development env: logs [DEV] OTP code
+      capturedLogs = [];
+      process.env.NODE_ENV = "development";
+      console.log = interceptLogs;
+      const resOtpDevEnv = await fetch(`${baseUrl}/api/auth/otp/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: docEmail, portalRole: "DOCTOR" }),
+      });
+      console.log = origConsoleLog;
+      const devEnvLogs = capturedLogs.join("\n");
+      tracked.equal(resOtpDevEnv.status, 200, "OTP request in development env returns 200");
+      tracked.ok(devEnvLogs.includes(`[DEV] Staff sign-in OTP for ${docEmail}:`) && /\b\d{6}\b/.test(devEnvLogs), "Development environment prints [DEV] OTP code when SMTP is unconfigured");
+    } finally {
+      console.log = origConsoleLog;
+      process.env.NODE_ENV = origNodeEnv;
+      (config as any).smtpHost = origSmtpHost;
+    }
+
+    // --- SECTION 10: Patient Data Export Coverage, Isolation & Redaction ---
+    console.log("\n--- SECTION 10: Patient Data Export Coverage, Isolation & Redaction ---");
+    // Seed legacy chat doctor_note, consent history, assistant conversations/messages, and review_events
+    db.prepare(
+      "INSERT INTO chat(user_id, question, answer, status, doctor_note) VALUES(?, 'Legacy export question p1?', 'Legacy export answer p1', 'VERIFIED', 'SECRET_LEGACY_NOTE_DO_NOT_EXPORT')"
+    ).run(pat1Id);
+    db.prepare(
+      "INSERT INTO chat(user_id, question, answer, status, doctor_note) VALUES(?, 'Other patient legacy question p2?', 'Other patient answer p2', 'PENDING', 'P2_LEGACY_SECRET_NOTE')"
+    ).run(pat2Id);
+
+    db.prepare(
+      "INSERT INTO patient_consent(user_id, consented, version) VALUES(?, 1, 'v1-export-test')"
+    ).run(pat1Id);
+    db.prepare(
+      "INSERT INTO patient_consent(user_id, consented, version) VALUES(?, 1, 'v1-pat2-only')"
+    ).run(pat2Id);
+
+    const p1ConvId = "conv-export-p1";
+    const p2ConvId = "conv-export-p2";
+    db.prepare("INSERT OR REPLACE INTO conversations(id, user_id, title) VALUES(?, ?, 'Export Check P1')").run(p1ConvId, pat1Id);
+    db.prepare("INSERT OR REPLACE INTO conversations(id, user_id, title) VALUES(?, ?, 'Export Check P2')").run(p2ConvId, pat2Id);
+
+    const p1UserMsg = Number(
+      db.prepare("INSERT INTO messages(conversation_id, user_id, role, content) VALUES(?, ?, 'user', 'Can pat1 eat oats?')").run(p1ConvId, pat1Id).lastInsertRowid
+    );
+    const p1ApprovedMsgId = Number(
+      db.prepare(
+        "INSERT INTO messages(conversation_id, user_id, role, content, intent, trust_label, original_trust_label, is_offline_guidance, reply_kind, escalation_status) VALUES(?, ?, 'assistant', 'Yes, plain oats fit CKD.', 'diet_question', 'Doctor approved', 'AI-generated', 0, 'GROUNDED_ANSWER', 'NONE')"
+      ).run(p1ConvId, pat1Id).lastInsertRowid
+    );
+    const p1QueueApprovedId = Number(
+      db.prepare(
+        "INSERT INTO review_queue(user_id, conversation_id, item_type, item_id, question_message_id, status, doctor_notes, assigned_doctor_id) VALUES(?, ?, 'MESSAGE', ?, ?, 'APPROVED', 'SECRET_QUEUE_NOTE_APPROVED', ?)"
+      ).run(pat1Id, p1ConvId, String(p1ApprovedMsgId), p1UserMsg, doc1Id).lastInsertRowid
+    );
+    db.prepare(
+      "INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note) VALUES(?, ?, ?, ?, 'APPROVE', 'SECRET_EVENT_NOTE_APPROVED')"
+    ).run(p1QueueApprovedId, p1ApprovedMsgId, pat1Id, doc1Id);
+
+    const p1UserMsg2 = Number(
+      db.prepare("INSERT INTO messages(conversation_id, user_id, role, content) VALUES(?, ?, 'user', 'High potassium question pat1?')").run(p1ConvId, pat1Id).lastInsertRowid
+    );
+    const p1RejectedMsgId = Number(
+      db.prepare(
+        "INSERT INTO messages(conversation_id, user_id, role, content, intent, trust_label, original_trust_label, is_offline_guidance, reply_kind, escalation_status) VALUES(?, ?, 'assistant', 'Avoid high potassium.', 'diet_question', 'Needs review', 'Needs review', 0, 'GROUNDED_ANSWER', 'NONE')"
+      ).run(p1ConvId, pat1Id).lastInsertRowid
+    );
+    const p1QueueRejectedId = Number(
+      db.prepare(
+        "INSERT INTO review_queue(user_id, conversation_id, item_type, item_id, question_message_id, status, doctor_notes, assigned_doctor_id) VALUES(?, ?, 'MESSAGE', ?, ?, 'REJECTED', 'SECRET_QUEUE_NOTE_REJECTED', ?)"
+      ).run(pat1Id, p1ConvId, String(p1RejectedMsgId), p1UserMsg2, doc1Id).lastInsertRowid
+    );
+    db.prepare(
+      "INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note) VALUES(?, ?, ?, ?, 'REJECT', 'SECRET_EVENT_NOTE_REJECTED')"
+    ).run(p1QueueRejectedId, p1RejectedMsgId, pat1Id, doc1Id);
+
+    db.prepare("INSERT INTO messages(conversation_id, user_id, role, content) VALUES(?, ?, 'user', 'SECRET_P2_OTHER_PATIENT_MESSAGE')").run(p2ConvId, pat2Id);
+
+    const resExportJson = await fetch(`${baseUrl}/api/patient/export`, {
+      headers: { Authorization: `Bearer ${tokenPat1}` },
+    });
+    tracked.equal(resExportJson.status, 200, "Patient 1 full export JSON returns 200");
+    const exportPayload = await resExportJson.json();
+    const exportSerialized = JSON.stringify(exportPayload);
+
+    tracked.ok(Array.isArray(exportPayload.assistantConversations) && exportPayload.assistantConversations.some((c: any) => c.id === p1ConvId), "JSON export includes patient's assistant conversations");
+    tracked.ok(Array.isArray(exportPayload.assistantMessages) && exportPayload.assistantMessages.some((m: any) => m.id === p1ApprovedMsgId && m.review_state === "APPROVED"), "JSON export includes patient's assistant messages with APPROVED review_state");
+    tracked.ok(exportPayload.assistantMessages.some((m: any) => m.id === p1RejectedMsgId && m.review_state === "REJECTED"), "JSON export includes REJECTED review_state without clinician note");
+    tracked.ok(Array.isArray(exportPayload.consentHistory) && exportPayload.consentHistory.some((c: any) => c.version === "v1-export-test"), "JSON export includes patient consentHistory");
+    tracked.ok(!exportSerialized.includes(p2ConvId) && !exportSerialized.includes("SECRET_P2_OTHER_PATIENT_MESSAGE") && !exportSerialized.includes("v1-pat2-only"), "JSON export strictly excludes other patients' data");
+    for (const forbidden of [
+      "doctor_note",
+      "doctor_notes",
+      "doctor_id",
+      "assigned_doctor_id",
+      "original_trust_label",
+      "SECRET_LEGACY_NOTE_DO_NOT_EXPORT",
+      "SECRET_QUEUE_NOTE_APPROVED",
+      "SECRET_EVENT_NOTE_APPROVED",
+      "SECRET_QUEUE_NOTE_REJECTED",
+      "SECRET_EVENT_NOTE_REJECTED",
+    ]) {
+      tracked.ok(!exportSerialized.includes(forbidden), `JSON export redacts forbidden field/secret: ${forbidden}`);
+    }
+    tracked.ok(!exportSerialized.includes(doc1Id), "JSON export never exposes doctor IDs");
+
+    const resExportCsv = await fetch(`${baseUrl}/api/patient/export.csv`, {
+      headers: { Authorization: `Bearer ${tokenPat1}` },
+    });
+    tracked.equal(resExportCsv.status, 200, "Patient 1 full export CSV returns 200");
+    const exportCsvText = await resExportCsv.text();
+    tracked.ok(exportCsvText.includes(`"assistant_conversations"`) && exportCsvText.includes(p1ConvId), "CSV export includes assistant_conversations for Patient 1");
+    tracked.ok(exportCsvText.includes(`"assistant_messages"`) && exportCsvText.includes(`"APPROVED"`) && exportCsvText.includes(`"REJECTED"`), "CSV export includes assistant_messages with review_state");
+    tracked.ok(exportCsvText.includes(`"consent_history"`) && exportCsvText.includes("v1-export-test"), "CSV export includes consent_history for Patient 1");
+    tracked.ok(!exportCsvText.includes(p2ConvId) && !exportCsvText.includes("SECRET_P2_OTHER_PATIENT_MESSAGE") && !exportCsvText.includes("v1-pat2-only"), "CSV export excludes other patients' data");
+    for (const forbidden of [
+      "doctor_note",
+      "doctor_notes",
+      "doctor_id",
+      "assigned_doctor_id",
+      "original_trust_label",
+      "SECRET_LEGACY_NOTE_DO_NOT_EXPORT",
+      "SECRET_QUEUE_NOTE_APPROVED",
+      "SECRET_EVENT_NOTE_APPROVED",
+      "SECRET_QUEUE_NOTE_REJECTED",
+      "SECRET_EVENT_NOTE_REJECTED",
+      doc1Id,
+    ]) {
+      tracked.ok(!exportCsvText.includes(forbidden), `CSV export redacts forbidden field/secret: ${forbidden}`);
+    }
+
+    // --- SECTION 11: Table-Driven Auth & Role Enforcement Across All Non-Public Routes ---
+    console.log("\n--- SECTION 11: Table-Driven Auth & Role Matrix ---");
+    type ProtectedRouteCase = {
+      method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+      path: string;
+      allowedRole: "ANY" | "PATIENT" | "DOCTOR" | "ADMIN";
+    };
+    const protectedRoutes: ProtectedRouteCase[] = [
+      { method: "GET", path: "/api/auth/me", allowedRole: "ANY" },
+      // Patient routes
+      { method: "GET", path: "/api/patient/dashboard", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/diet", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/diet/swap", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/reminders", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/reminders", allowedRole: "PATIENT" },
+      { method: "PATCH", path: "/api/patient/reminders/1", allowedRole: "PATIENT" },
+      { method: "DELETE", path: "/api/patient/reminders/1", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/progress", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/progress", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/assistant/ask", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/assistant/history", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/consent", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/consent", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/records", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/records", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/records/1/download", allowedRole: "PATIENT" },
+      { method: "DELETE", path: "/api/patient/records/1", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/profile", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/export", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/export.csv", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/deletion-request", allowedRole: "PATIENT" },
+      { method: "PATCH", path: "/api/patient/profile", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/contacts", allowedRole: "PATIENT" },
+      { method: "DELETE", path: "/api/patient/contacts/1", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/devices", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/devices", allowedRole: "PATIENT" },
+      { method: "PATCH", path: "/api/patient/devices/1", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/devices/1/sync", allowedRole: "PATIENT" },
+      { method: "GET", path: "/api/patient/notifications", allowedRole: "PATIENT" },
+      { method: "PATCH", path: "/api/patient/notifications/1", allowedRole: "PATIENT" },
+      { method: "POST", path: "/api/patient/sos", allowedRole: "PATIENT" },
+      // Doctor routes
+      { method: "GET", path: "/api/doctor/dashboard", allowedRole: "DOCTOR" },
+      { method: "GET", path: `/api/doctor/patients/${pat1Id}`, allowedRole: "DOCTOR" },
+      { method: "GET", path: `/api/doctor/patients/${pat1Id}/export.csv`, allowedRole: "DOCTOR" },
+      { method: "GET", path: `/api/doctor/patients/${pat1Id}/records/${recId}/download`, allowedRole: "DOCTOR" },
+      { method: "GET", path: "/api/doctor/verification-queue", allowedRole: "DOCTOR" },
+      { method: "PATCH", path: "/api/doctor/verification-queue/1", allowedRole: "DOCTOR" },
+      { method: "GET", path: "/api/doctor/reviews", allowedRole: "DOCTOR" },
+      { method: "POST", path: "/api/doctor/reviews/1/approve", allowedRole: "DOCTOR" },
+      { method: "POST", path: "/api/doctor/reviews/1/reject", allowedRole: "DOCTOR" },
+      { method: "POST", path: "/api/doctor/reviews/1/revoke", allowedRole: "DOCTOR" },
+      { method: "POST", path: "/api/doctor/reviews/1/follow-up", allowedRole: "DOCTOR" },
+      { method: "GET", path: "/api/doctor/guidelines", allowedRole: "DOCTOR" },
+      { method: "PUT", path: "/api/doctor/guidelines/diabetes", allowedRole: "DOCTOR" },
+      // Admin routes
+      { method: "GET", path: "/api/admin/stats", allowedRole: "ADMIN" },
+      { method: "GET", path: "/api/admin/users", allowedRole: "ADMIN" },
+      { method: "POST", path: "/api/admin/users", allowedRole: "ADMIN" },
+      { method: "PATCH", path: `/api/admin/users/${pat1Id}`, allowedRole: "ADMIN" },
+      { method: "PUT", path: `/api/admin/assignments/${pat1Id}`, allowedRole: "ADMIN" },
+      { method: "GET", path: "/api/admin/config", allowedRole: "ADMIN" },
+      { method: "PUT", path: "/api/admin/config", allowedRole: "ADMIN" },
+      { method: "POST", path: "/api/admin/lookup", allowedRole: "ADMIN" },
+    ];
+
+    const roleTokens: Record<"PATIENT" | "DOCTOR" | "ADMIN", string> = {
+      PATIENT: tokenPat1,
+      DOCTOR: tokenDoc1,
+      ADMIN: tokenAdmin,
+    };
+
+    for (const route of protectedRoutes) {
+      const hasBody = route.method === "POST" || route.method === "PUT" || route.method === "PATCH";
+      const unauthRes = await fetch(`${baseUrl}${route.path}`, {
+        method: route.method,
+        headers: hasBody ? { "Content-Type": "application/json" } : undefined,
+        body: hasBody ? "{}" : undefined,
+      });
+      tracked.equal(unauthRes.status, 401, `${route.method} ${route.path} rejects missing token with 401`);
+
+      if (route.allowedRole === "ANY") {
+        const anyRoleRes = await fetch(`${baseUrl}${route.path}`, {
+          method: route.method,
+          headers: { Authorization: `Bearer ${tokenPat1}` },
+        });
+        tracked.equal(anyRoleRes.status, 200, `${route.method} ${route.path} allows authenticated token (200)`);
+      } else {
+        for (const wrongRole of (["PATIENT", "DOCTOR", "ADMIN"] as const).filter((r) => r !== route.allowedRole)) {
+          const forbiddenRes = await fetch(`${baseUrl}${route.path}`, {
+            method: route.method,
+            headers: {
+              Authorization: `Bearer ${roleTokens[wrongRole]}`,
+              ...(hasBody ? { "Content-Type": "application/json" } : {}),
+            },
+            body: hasBody ? "{}" : undefined,
+          });
+          tracked.equal(forbiddenRes.status, 403, `${route.method} ${route.path} rejects ${wrongRole} with 403`);
+        }
+      }
+    }
+
   } finally {
     server.close();
     db.close();
