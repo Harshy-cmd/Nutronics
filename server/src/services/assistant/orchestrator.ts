@@ -644,7 +644,7 @@ Important:
 
       // UNGROUNDED NUMBER RULE: The reply must be REJECTED and replaced by an Offline guidance
       // fallback that does NOT contain the model's ungrounded number!
-      // Tags carry ["Offline guidance"], trustLabel is "Needs review" if sensitive condition / review rule fires, or null.
+      // Offline invariant: trustLabel is strictly null and tags carry ["Offline guidance"].
       // Re-routes to doctor review if patient has sensitive condition or query matches high-risk pattern.
       if (!validationResult.valid) {
         const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
@@ -657,7 +657,7 @@ Important:
           replyText:
             "We could not verify the exact nutrient quantities for this item against our clinical database. For safe portion and nutrient tracking, please consult your healthcare provider or dietitian.",
           replyKind: "OFFLINE",
-          trustLabel: requiresReview ? "Needs review" : null,
+          trustLabel: null,
           tags: ["Offline guidance"],
           offlineGuidance: true,
           language,
@@ -823,7 +823,7 @@ Important:
 
       return {
         ...offline,
-        trustLabel: offline.trustLabel, // "Needs review" if sensitive review rule fired, or null
+        trustLabel: null, // Offline invariant: trustLabel stays null on fallback
         executionStatus,
         errorDetail,
         errorStatus,
@@ -905,7 +905,9 @@ Important:
       message,
       isHighRiskCondition
     );
-    let trustLabel: "AI-generated" | "Needs review" | null = requiresReview ? "Needs review" : null;
+    // Offline invariant: offline replies ALWAYS carry trustLabel: null; review routing is carried
+    // via requiresDoctorReview, reviewReasons, enqueueing, and tags.
+    const trustLabel: "AI-generated" | "Needs review" | null = null;
     let finalRequiresReview = requiresReview;
     const finalReviewReasons: ReviewReasonCode[] = [...reviewReasons];
     const tags: ("Offline guidance" | "Safety guidance")[] = ["Offline guidance"];
@@ -923,14 +925,12 @@ Important:
     if (!safetyFilter.passed) {
       replyText = safetyFilter.sanitizedText;
       finalRequiresReview = true;
-      trustLabel = "Needs review";
       if (safetyFilter.reviewReasons) {
         finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
       }
       tags.push("Safety guidance");
     } else if (safetyFilter.requiresDoctorReview) {
       finalRequiresReview = true;
-      trustLabel = "Needs review";
       if (safetyFilter.reviewReasons) {
         finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
       }
