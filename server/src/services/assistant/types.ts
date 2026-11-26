@@ -56,6 +56,7 @@ export interface AssistantRequest {
   message: string;
   history?: AssistantMessage[];
   provider?: LLMProvider;
+  timeoutMs?: number;
 }
 
 export interface ToolEvidenceItem {

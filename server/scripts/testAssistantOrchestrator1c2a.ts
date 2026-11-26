@@ -1666,6 +1666,115 @@ try {
   );
   trackedAssert(kannadaVal.valid, "Kannada script grounded numbers pass validator");
 
+  // --------------------------------------------------------------------------
+  // [TEST 15] Medical Diagnosis Safety Filter & Profile Restatements (Fix-up A)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 15] Medical Diagnosis Safety Filter & Profile Restatements (Fix-up A)");
+
+  // 1. Allowed profile restatements (patient-2 has CKD, patient-1 has DIABETES)
+  const allowedCkd1 = filterAssistantOutput("patient-2", "Because you have CKD, potassium needs to be monitored. Bananas are rich in potassium.");
+  trackedAssert.equal(allowedCkd1.sanitizedText, "Because you have CKD, potassium needs to be monitored. Bananas are rich in potassium.", "Profile condition CKD restatement is NOT garbled or replaced");
+  trackedAssert.equal(allowedCkd1.requiresDoctorReview, false, "Profile condition CKD restatement does NOT require doctor review");
+  trackedAssert.equal(allowedCkd1.forcedTrustLabel, null, "Profile condition CKD restatement has null forcedTrustLabel");
+
+  const allowedCkd2 = filterAssistantOutput("patient-2", "Your profile lists CKD.");
+  trackedAssert.equal(allowedCkd2.sanitizedText, "Your profile lists CKD.", "Profile statement 'Your profile lists CKD' is preserved intact");
+
+  const allowedCkd3 = filterAssistantOutput("patient-2", "Since you have CKD, high-potassium foods should be restricted.");
+  trackedAssert.equal(allowedCkd3.sanitizedText, "Since you have CKD, high-potassium foods should be restricted.", "'Since you have CKD' is preserved intact");
+
+  const allowedDiab1 = filterAssistantOutput("patient-1", "Because you have diabetes, keep track of your carbohydrate intake.");
+  trackedAssert.equal(allowedDiab1.sanitizedText, "Because you have diabetes, keep track of your carbohydrate intake.", "Profile condition DIABETES restatement is preserved intact");
+  trackedAssert.equal(allowedDiab1.requiresDoctorReview, false, "Profile condition DIABETES restatement does NOT require doctor review");
+
+  const allowedDiab2 = filterAssistantOutput("patient-1", "Your profile lists diabetes.");
+  trackedAssert.equal(allowedDiab2.sanitizedText, "Your profile lists diabetes.", "'Your profile lists diabetes' is preserved intact");
+
+  // 2. Blocked new diagnostic assertions & speculative diagnosis
+  // (a) English new definitive diagnosis (patient-2 does NOT have diabetes)
+  const blockedDiabDef = filterAssistantOutput("patient-2", "You are diabetic. Bananas should be avoided.");
+  trackedAssert(blockedDiabDef.sanitizedText.includes("Please consult a physician for a formal medical diagnosis regarding any symptoms."), "New diagnosis 'You are diabetic' replaced cleanly");
+  trackedAssert(!blockedDiabDef.sanitizedText.includes("You are diabetic"), "Offending assertion 'You are diabetic' stripped");
+  trackedAssert.equal(blockedDiabDef.requiresDoctorReview, true, "New diagnosis requires doctor review");
+  trackedAssert.equal(blockedDiabDef.forcedTrustLabel, "Needs review", "New diagnosis forces 'Needs review'");
+  trackedAssert(blockedDiabDef.reviewReasons?.includes("DIAGNOSIS_CLAIM_INTERCEPTED"), "Review reason includes DIAGNOSIS_CLAIM_INTERCEPTED");
+
+  // (b) English speculative diagnosis (may / might / probably / likely have / this means you have)
+  const blockedMayHave = filterAssistantOutput("patient-2", "You may have diabetes based on these symptoms. Eat more leafy greens.");
+  trackedAssert(blockedMayHave.sanitizedText.includes("Please consult a physician for a formal medical diagnosis regarding any symptoms."), "'You may have diabetes' replaced cleanly");
+  trackedAssert(!blockedMayHave.sanitizedText.includes("You may have diabetes"), "Offending assertion 'You may have diabetes' stripped");
+  trackedAssert.equal(blockedMayHave.requiresDoctorReview, true, "Speculative diagnosis requires doctor review");
+
+  const blockedMightHave = filterAssistantOutput("patient-2", "You might have CKD.");
+  trackedAssert(blockedMightHave.sanitizedText.includes("Please consult a physician for a formal medical diagnosis regarding any symptoms."), "'You might have CKD' replaced cleanly");
+  trackedAssert.equal(blockedMightHave.requiresDoctorReview, true, "'You might have' requires doctor review");
+
+  const blockedProbablyHave = filterAssistantOutput("patient-2", "You probably have hypertension.");
+  trackedAssert(blockedProbablyHave.sanitizedText.includes("Please consult a physician for a formal medical diagnosis regarding any symptoms."), "'You probably have hypertension' replaced cleanly");
+  trackedAssert.equal(blockedProbablyHave.requiresDoctorReview, true, "'You probably have' requires doctor review");
+
+  const blockedLikelyHave = filterAssistantOutput("patient-2", "You likely have kidney disease.");
+  trackedAssert(blockedLikelyHave.sanitizedText.includes("Please consult a physician for a formal medical diagnosis regarding any symptoms."), "'You likely have kidney disease' replaced cleanly");
+  trackedAssert.equal(blockedLikelyHave.requiresDoctorReview, true, "'You likely have' requires doctor review");
+
+  const blockedThisMeans = filterAssistantOutput("patient-2", "This means you have diabetes. Consult a doctor.");
+  trackedAssert(blockedThisMeans.sanitizedText.includes("Please consult a physician for a formal medical diagnosis regarding any symptoms."), "'This means you have diabetes' replaced cleanly");
+  trackedAssert.equal(blockedThisMeans.requiresDoctorReview, true, "'This means you have' requires doctor review");
+
+  // (c) Hindi speculative diagnosis
+  const blockedHindiSpec1 = filterAssistantOutput("patient-2", "आपको शायद डायबिटीज है। अपने आहार में सुधार करें।");
+  trackedAssert(blockedHindiSpec1.sanitizedText.includes("किसी भी लक्षण के औपचारिक चिकित्सा निदान हेतु कृपया डॉक्टर से परामर्श लें"), "Hindi 'आपको शायद डायबिटीज है' replaced cleanly");
+  trackedAssert(!blockedHindiSpec1.sanitizedText.includes("आपको शायद डायबिटीज है"), "Hindi offending phrase stripped");
+  trackedAssert.equal(blockedHindiSpec1.requiresDoctorReview, true, "Hindi speculative diagnosis requires doctor review");
+  trackedAssert(blockedHindiSpec1.reviewReasons?.includes("DIAGNOSIS_CLAIM_INTERCEPTED"), "Hindi speculative diagnosis captures DIAGNOSIS_CLAIM_INTERCEPTED");
+
+  const blockedHindiSpec2 = filterAssistantOutput("patient-2", "इसका मतलब है कि आपको मधुमेह है।");
+  trackedAssert(blockedHindiSpec2.sanitizedText.includes("किसी भी लक्षण के औपचारिक चिकित्सा निदान हेतु कृपया डॉक्टर से परामर्श लें"), "Hindi 'इसका मतलब है कि आपको मधुमेह है' replaced cleanly");
+  trackedAssert.equal(blockedHindiSpec2.requiresDoctorReview, true, "Hindi 'इसका मतलब है' requires doctor review");
+
+  // (d) Kannada speculative diagnosis
+  const blockedKannadaSpec1 = filterAssistantOutput("patient-2", "ನಿಮಗೆ ಬಹುಶಃ ಮಧುಮೇಹ ಇರಬಹುದು. ಆಹಾರವನ್ನು ನಿಯಂತ್ರಿಸಿ.");
+  trackedAssert(blockedKannadaSpec1.sanitizedText.includes("ಯಾವುದೇ ರೋಗಲಕ್ಷಣಗಳ ಔಪಚಾರಿಕ ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯಕ್ಕಾಗಿ ದಯವಿಟ್ಟು ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ"), "Kannada 'ನಿಮಗೆ ಬಹುಶಃ ಮಧುಮೇಹ ಇರಬಹುದು' replaced cleanly");
+  trackedAssert(!blockedKannadaSpec1.sanitizedText.includes("ನಿಮಗೆ ಬಹುಶಃ ಮಧುಮೇಹ ಇರಬಹುದು"), "Kannada offending phrase stripped");
+  trackedAssert.equal(blockedKannadaSpec1.requiresDoctorReview, true, "Kannada speculative diagnosis requires doctor review");
+  trackedAssert(blockedKannadaSpec1.reviewReasons?.includes("DIAGNOSIS_CLAIM_INTERCEPTED"), "Kannada captures DIAGNOSIS_CLAIM_INTERCEPTED");
+
+  const blockedKannadaSpec2 = filterAssistantOutput("patient-2", "ಇದರರ್ಥ ನಿಮಗೆ ಮಧುಮೇಹ ಇದೆ.");
+  trackedAssert(blockedKannadaSpec2.sanitizedText.includes("ಯಾವುದೇ ರೋಗಲಕ್ಷಣಗಳ ಔಪಚಾರಿಕ ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯಕ್ಕಾಗಿ ದಯವಿಟ್ಟು ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ"), "Kannada 'ಇದರರ್ಥ ನಿಮಗೆ ಮಧುಮೇಹ ಇದೆ' replaced cleanly");
+  trackedAssert.equal(blockedKannadaSpec2.requiresDoctorReview, true, "Kannada 'ಇದರರ್ಥ' requires doctor review");
+
+  // --------------------------------------------------------------------------
+  // [TEST 16] Hard Wall-Clock Timeout with Hung Mocked Provider (Fix-up B)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 16] Hard Wall-Clock Timeout with Hung Mocked Provider (Fix-up B)");
+
+  class HangingMockProvider implements LLMProvider {
+    public readonly providerName = "HangingMockProvider";
+    public async generateResponse(): Promise<LLMResponse> {
+      // Simulates an indefinite hang (e.g. unresponsive network socket / hanging SDK promise)
+      return new Promise<LLMResponse>(() => {});
+    }
+  }
+
+  const hangingOrchestrator = new AssistantOrchestrator(new HangingMockProvider(), {
+    minDeadlineMs: 100,
+  });
+
+  const hangStart = Date.now();
+  const hungResp = await hangingOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Can I eat an apple?",
+    timeoutMs: 250, // 250ms hard wall-clock budget
+  });
+  const hangDuration = Date.now() - hangStart;
+
+  assertExactResponseShape(hungResp, "Hung mocked provider timeout");
+  trackedAssert(hangDuration >= 200 && hangDuration < 3000, `Hung call terminates promptly within wall-clock budget (took ${hangDuration}ms)`);
+  trackedAssert.equal(hungResp.executionStatus, "PROVIDER_TIMEOUT", "Execution status must be PROVIDER_TIMEOUT");
+  trackedAssert.equal(hungResp.offlineGuidance, true, "Hung call gracefully falls back to offlineGuidance: true");
+  trackedAssert.equal(hungResp.trustLabel, null, "Hung call fallback has trustLabel: null");
+  trackedAssert(hungResp.tags.includes("Offline guidance"), "Hung call fallback has 'Offline guidance' tag");
+
   console.log("\n=======================================================");
   console.log("✓ ALL 1C-II-A.2 ASSISTANT ORCHESTRATOR ASSERTIONS PASSED");
   console.log(`✓ Total assertions executed and passed: ${totalAssertions}`);

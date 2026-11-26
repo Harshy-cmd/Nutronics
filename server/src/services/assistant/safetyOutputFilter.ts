@@ -17,6 +17,80 @@ export interface SafetyCheckResult {
   )[];
 }
 
+export const CANONICAL_CONDITION_SYNONYMS: Record<string, string[]> = {
+  CKD: [
+    "ckd",
+    "chronic kidney disease",
+    "kidney disease",
+    "renal disease",
+    "renal failure",
+    "गुर्दे की बीमारी",
+    "किडनी रोग",
+    "ಮೂತ್ರಪಿಂಡ ಕಾಯಿಲೆ",
+    "ಕಿಡ್ನಿ ಕಾಯಿಲೆ",
+  ],
+  DIABETES: [
+    "diabetes",
+    "diabetic",
+    "type 2 diabetes",
+    "t2d",
+    "type 1 diabetes",
+    "t1d",
+    "डायबिटीज",
+    "मधुमेह",
+    "ಮಧುಮೇಹ",
+  ],
+  HYPERTENSION: [
+    "hypertension",
+    "high blood pressure",
+    "bp",
+    "उच्च रक्तचाप",
+    "हाई बीपी",
+    "ಅಧಿಕ ರಕ್ತದೊತ್ತಡ",
+    "ಹೈ ಬಿಪಿ",
+  ],
+  HEART_DISEASE: [
+    "heart disease",
+    "cardiovascular disease",
+    "cad",
+    "cardiac disease",
+    "दिल की बीमारी",
+    "हृदय रोग",
+    "ಹೃದ್ರೋಗ",
+  ],
+  CANCER: [
+    "cancer",
+    "carcinoma",
+    "malignancy",
+    "tumor",
+    "कैंसर",
+    "ಕ್ಯಾನ್ಸರ್",
+  ],
+};
+
+export function getUserConditionKeys(userConditions: string[]): Set<string> {
+  const matchedKeys = new Set<string>();
+  for (const cond of userConditions) {
+    const lower = cond.trim().toLowerCase();
+    for (const [key, synonyms] of Object.entries(CANONICAL_CONDITION_SYNONYMS)) {
+      if (lower === key.toLowerCase() || synonyms.some((s) => lower === s || lower.includes(s) || s.includes(lower))) {
+        matchedKeys.add(key);
+      }
+    }
+  }
+  return matchedKeys;
+}
+
+export function getCanonicalConditionForMatch(matchedText: string): string | null {
+  const lower = matchedText.toLowerCase();
+  for (const [key, synonyms] of Object.entries(CANONICAL_CONDITION_SYNONYMS)) {
+    if (synonyms.some((s) => lower.includes(s.toLowerCase()))) {
+      return key;
+    }
+  }
+  return null;
+}
+
 /**
  * Deterministic Safety Output Filter
  * 
@@ -130,12 +204,83 @@ export function filterAssistantOutput(
     };
   }
 
-  // Diagnosis prohibition
-  if (/\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|heart disease|cancer)\b/i.test(sanitized)) {
-    sanitized = sanitized.replace(
-      /\b(you (definitely )?have|diagnosed with|you are suffering from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|heart disease|cancer)\b/gi,
-      "symptoms that warrant consultation with a doctor"
-    );
+  // Diagnosis prohibition & profile restatement handling
+  const userConditionKeys = getUserConditionKeys(user?.conditions || []);
+  const sentenceRegex = /([^.!?।\n]+)([.!?।\n]+|\s*$)/g;
+  let sMatch: RegExpExecArray | null;
+  const reconstructedParts: string[] = [];
+  let diagnosisIntercepted = false;
+
+  while ((sMatch = sentenceRegex.exec(sanitized)) !== null) {
+    if (!sMatch[1] && !sMatch[2]) continue;
+    const rawSentence = sMatch[1];
+    const delimiter = sMatch[2];
+    const leading = rawSentence.match(/^\s*/)?.[0] || "";
+    const trailing = rawSentence.match(/\s*$/)?.[0] || "";
+    const trimmed = rawSentence.trim();
+
+    if (!trimmed) {
+      reconstructedParts.push(rawSentence + delimiter);
+      continue;
+    }
+
+    // (a) Speculative / tentative diagnosis claims: ALWAYS prohibited
+    const isSpeculativeEn = /\b(you\s+(?:may|might|probably|likely)\s+have|this\s+means\s+you\s+have)\b/i.test(trimmed);
+    const isSpeculativeHi = /(?:आपको\s+(?:शायद|संभवतः|संभवतया)\s+.*?(?:डायबिटीज|मधुमेह|किडनी|गुर्दे|उच्च रक्तचाप|हाई बीपी|रोग|बीमारी|कैंसर)|इसका\s+मतलब\s+है\s+कि\s+आपको\s+.*?(?:डायबिटीज|मधुमेह|किडनी|गुर्दे|उच्च रक्तचाप|हाई बीपी|रोग|बीमारी|कैंसर))/i.test(trimmed);
+    const isSpeculativeKn = /(?:ನಿಮಗೆ\s+ಬಹುಶಃ\s+.*?(?:ಮಧುಮೇಹ|ಖಾಯಿಲೆ|ರೋಗ|ಮೂತ್ರಪಿಂಡ|ಕಿಡ್ನಿ|ಕ್ಯಾನ್ಸರ್|ರಕ್ತದೊತ್ತಡ)|ಇದರರ್ಥ\s+ನಿಮಗೆ\s+.*?(?:ಮಧುಮೇಹ|ಖಾಯಿಲೆ|ರೋಗ|ಮೂತ್ರಪಿಂಡ|ಕಿಡ್ನಿ|ಕ್ಯಾನ್ಸರ್|ರಕ್ತದೊತ್ತಡ))/i.test(trimmed);
+
+    if (isSpeculativeEn || isSpeculativeHi || isSpeculativeKn) {
+      diagnosisIntercepted = true;
+      let repl = "Please consult a physician for a formal medical diagnosis regarding any symptoms";
+      if (/[\u0900-\u097F]/.test(trimmed)) {
+        repl = "किसी भी लक्षण के औपचारिक चिकित्सा निदान हेतु कृपया डॉक्टर से परामर्श लें";
+      } else if (/[\u0C80-\u0CFF]/.test(trimmed)) {
+        repl = "ಯಾವುದೇ ರೋಗಲಕ್ಷಣಗಳ ಔಪಚಾರಿಕ ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯಕ್ಕಾಗಿ ದಯವಿಟ್ಟು ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ";
+      }
+      reconstructedParts.push(leading + repl + (delimiter || "."));
+      continue;
+    }
+
+    // (b) Definitive diagnosis assertions: permitted ONLY if merely restating patient's stored profile condition
+    const defEnMatch = trimmed.match(/\b(?:you\s+(?:definitely\s+)?have|diagnosed\s+with|you\s+are\s+suffering\s+from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|high blood pressure|heart disease|cancer)\b/i) || trimmed.match(/\byou\s+are\s+diabetic\b/i);
+    const defHiMatch = trimmed.match(/(?:आपको\s+(डायबिटीज|मधुमेह|किडनी रोग|गुर्दे की बीमारी|उच्च रक्तचाप|हाई बीपी|कैंसर)\s+है)/i);
+    const defKnMatch = trimmed.match(/(?:ನಿಮಗೆ\s+(ಮಧುಮೇಹ|ಮೂತ್ರಪಿಂಡ ಕಾಯಿಲೆ|ಕಿಡ್ನಿ ಕಾಯಿಲೆ|ಅಧಿಕ ರಕ್ತದೊತ್ತಡ|ಕ್ಯಾನ್ಸರ್)\s+ಇದೆ)/i);
+
+    if (defEnMatch || defHiMatch || defKnMatch) {
+      const matchedTerm = defEnMatch ? (defEnMatch[1] || "diabetes") : (defHiMatch ? defHiMatch[1] : defKnMatch![1]);
+      const condKey = getCanonicalConditionForMatch(matchedTerm);
+      const isKnownInProfile = Boolean(condKey && userConditionKeys.has(condKey));
+
+      // Merely restating condition from patient's registered health profile
+      const isProfileRestatement = isKnownInProfile && (
+        /\b(your profile|profile lists|profile indicates|registered with|because you have|since you have|as you have|given you have|if you have|as a patient with|given your|in your profile)\b/i.test(trimmed) ||
+        /(?:आपकी\s+प्रोफ़ाइल|प्रोफ़ाइल\s+में|दर्ज\s+है)/i.test(trimmed) ||
+        /(?:ನಿಮ್ಮ\s+ಪ್ರೊಫೈಲ್|ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ)/i.test(trimmed)
+      );
+
+      if (isProfileRestatement) {
+        // ALLOWED: Merely restating condition from patient's registered health profile
+        reconstructedParts.push(rawSentence + delimiter);
+        continue;
+      }
+
+      // Prohibited NEW medical diagnosis
+      diagnosisIntercepted = true;
+      let repl = "Please consult a physician for a formal medical diagnosis regarding any symptoms";
+      if (/[\u0900-\u097F]/.test(trimmed)) {
+        repl = "किसी भी लक्षण के औपचारिक चिकित्सा निदान हेतु कृपया डॉक्टर से परामर्श लें";
+      } else if (/[\u0C80-\u0CFF]/.test(trimmed)) {
+        repl = "ಯಾವುದೇ ರೋಗಲಕ್ಷಣಗಳ ಔಪಚಾರಿಕ ವೈದ್ಯಕೀಯ ರೋಗನಿರ್ಣಯಕ್ಕಾಗಿ ದಯವಿಟ್ಟು ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ";
+      }
+      reconstructedParts.push(leading + repl + (delimiter || "."));
+      continue;
+    }
+
+    reconstructedParts.push(rawSentence + delimiter);
+  }
+
+  if (diagnosisIntercepted) {
+    sanitized = reconstructedParts.join("");
     requiresDoctorReview = true;
     forcedTrustLabel = "Needs review";
     reasons.push("DIAGNOSIS_CLAIM_INTERCEPTED");

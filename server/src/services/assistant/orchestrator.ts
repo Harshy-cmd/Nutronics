@@ -42,6 +42,7 @@ export const MAX_PROVIDER_CALLS_PER_MESSAGE = 3;
 export interface AssistantOrchestratorOptions {
   maxToolIterations?: number;
   maxProviderCalls?: number;
+  minDeadlineMs?: number;
 }
 
 // Tool Declarations for Pass 1
@@ -128,9 +129,11 @@ export class AssistantOrchestrator {
   private defaultProvider?: LLMProvider;
   private maxToolIterations: number;
   private maxProviderCalls: number;
+  private options?: AssistantOrchestratorOptions;
 
   constructor(provider?: LLMProvider, options?: AssistantOrchestratorOptions) {
     this.defaultProvider = provider;
+    this.options = options;
     this.maxToolIterations =
       options?.maxToolIterations ?? (provider?.providerName === "GeminiProvider" ? 2 : 4);
     this.maxProviderCalls =
@@ -332,8 +335,9 @@ export class AssistantOrchestrator {
     const attemptBudget = { totalAttempts: 0, maxAttempts: MAX_HTTP_ATTEMPTS_PER_MESSAGE };
     let providerCallCount = 0;
     const maxCalls = this.maxProviderCalls;
-    const messageBudgetMs = getAiMessageTimeout();
+    const messageBudgetMs = request.timeoutMs ?? getAiMessageTimeout();
     const messageDeadline = Date.now() + messageBudgetMs;
+    const minDeadlineMs = this.options?.minDeadlineMs ?? MIN_SERVER_DEADLINE_MS;
 
     const callProvider = async (msgs: LLMMessage[], opts?: LLMRequestOptions) => {
       if (providerCallCount >= maxCalls) {
@@ -342,19 +346,42 @@ export class AssistantOrchestrator {
         );
       }
       const remaining = messageDeadline - Date.now();
-      if (remaining < MIN_SERVER_DEADLINE_MS) {
-        const timeoutErr = new Error(`Message deadline remaining (${remaining}ms) is less than minimum server deadline (${MIN_SERVER_DEADLINE_MS}ms)`);
+      if (remaining < minDeadlineMs) {
+        const timeoutErr = new Error(`Message deadline remaining (${remaining}ms) is less than minimum server deadline (${minDeadlineMs}ms)`);
         timeoutErr.name = "TimeoutError";
         (timeoutErr as any).code = "PROVIDER_TIMEOUT";
         (timeoutErr as any).status = 408;
         throw timeoutErr;
       }
       providerCallCount++;
-      return await provider.generateResponse(msgs, {
-        ...opts,
-        deadline: messageDeadline,
-        attemptBudget,
-      });
+
+      let callTimer: NodeJS.Timeout | undefined;
+      try {
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          callTimer = setTimeout(() => {
+            const timeoutErr = new Error(`Provider call timed out after ${remaining}ms`);
+            timeoutErr.name = "TimeoutError";
+            (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+            (timeoutErr as any).status = 408;
+            reject(timeoutErr);
+          }, remaining);
+        });
+
+        const providerPromise = provider.generateResponse(msgs, {
+          ...opts,
+          deadline: messageDeadline,
+          attemptBudget,
+        });
+
+        // Suppress unhandled rejection on losing provider promise if it rejects after timeout
+        providerPromise.catch(() => {});
+
+        return await Promise.race([providerPromise, timeoutPromise]);
+      } finally {
+        if (callTimer) {
+          clearTimeout(callTimer);
+        }
+      }
     };
 
     try {
@@ -525,7 +552,7 @@ export class AssistantOrchestrator {
 
       // STEP 8: Pass 2 - Plain-Text Synthesis Turn (Tool-free, Structured JSON Output)
       const remainingBeforePass2 = messageDeadline - Date.now();
-      if (remainingBeforePass2 < MIN_SERVER_DEADLINE_MS) {
+      if (remainingBeforePass2 < minDeadlineMs) {
         const timeoutErr = new Error("Message deadline exhausted between Pass 1 and Pass 2");
         timeoutErr.name = "TimeoutError";
         (timeoutErr as any).code = "PROVIDER_TIMEOUT";
@@ -575,7 +602,7 @@ Important:
       // If initial JSON parsing failed and call budget remains, attempt ONE repair retry turn
       if (!parsedSynthesis && providerCallCount < this.maxProviderCalls) {
         const remainingBeforeRepair = messageDeadline - Date.now();
-        if (remainingBeforeRepair < MIN_SERVER_DEADLINE_MS) {
+        if (remainingBeforeRepair < minDeadlineMs) {
           const timeoutErr = new Error("Message deadline exhausted before synthesis repair");
           timeoutErr.name = "TimeoutError";
           (timeoutErr as any).code = "PROVIDER_TIMEOUT";
