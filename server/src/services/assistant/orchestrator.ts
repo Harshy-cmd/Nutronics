@@ -644,7 +644,7 @@ Important:
 
       // UNGROUNDED NUMBER RULE: The reply must be REJECTED and replaced by an Offline guidance
       // fallback that does NOT contain the model's ungrounded number!
-      // Tags carry ["Offline guidance"], trustLabel is null.
+      // Tags carry ["Offline guidance"], trustLabel is "Needs review" if sensitive condition / review rule fires, or null.
       // Re-routes to doctor review if patient has sensitive condition or query matches high-risk pattern.
       if (!validationResult.valid) {
         const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
@@ -657,7 +657,7 @@ Important:
           replyText:
             "We could not verify the exact nutrient quantities for this item against our clinical database. For safe portion and nutrient tracking, please consult your healthcare provider or dietitian.",
           replyKind: "OFFLINE",
-          trustLabel: null,
+          trustLabel: requiresReview ? "Needs review" : null,
           tags: ["Offline guidance"],
           offlineGuidance: true,
           language,
@@ -823,7 +823,7 @@ Important:
 
       return {
         ...offline,
-        trustLabel: null, // trustLabel stays null on fallback
+        trustLabel: offline.trustLabel, // "Needs review" if sensitive review rule fired, or null
         executionStatus,
         errorDetail,
         errorStatus,
@@ -900,29 +900,53 @@ Important:
     isHighRiskCondition = false,
     allowContext = false
   ): AssistantResponse {
-    let trustLabel: "AI-generated" | "Needs review" | null = null;
     const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
       userId,
       message,
       isHighRiskCondition
     );
+    let trustLabel: "AI-generated" | "Needs review" | null = requiresReview ? "Needs review" : null;
+    let finalRequiresReview = requiresReview;
+    const finalReviewReasons: ReviewReasonCode[] = [...reviewReasons];
+    const tags: ("Offline guidance" | "Safety guidance")[] = ["Offline guidance"];
 
     // Call deterministic guidance from aiEngine.ts (the ONLY source of offline guidance bodies)
     const offlineResult = answerFor(userId, message, allowContext);
-    const replyText = offlineResult.answer;
+    let replyText = offlineResult.answer;
     const referencedFoodIds: string[] = []; // Invariant: offline guidance never references legacy foods
+
+    // Check allergen conflicts and medical boundaries on user query and offline guidance text
+    const safetyFilterMsg = filterAssistantOutput(userId, message, []);
+    const safetyFilterReply = filterAssistantOutput(userId, replyText, []);
+    const safetyFilter = !safetyFilterMsg.passed ? safetyFilterMsg : safetyFilterReply;
+
+    if (!safetyFilter.passed) {
+      replyText = safetyFilter.sanitizedText;
+      finalRequiresReview = true;
+      trustLabel = "Needs review";
+      if (safetyFilter.reviewReasons) {
+        finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
+      }
+      tags.push("Safety guidance");
+    } else if (safetyFilter.requiresDoctorReview) {
+      finalRequiresReview = true;
+      trustLabel = "Needs review";
+      if (safetyFilter.reviewReasons) {
+        finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
+      }
+    }
 
     return {
       replyText,
       replyKind: "OFFLINE",
       trustLabel,
-      tags: ["Offline guidance"],
+      tags,
       offlineGuidance: true,
       language,
       intent,
       referencedFoodIds,
-      requiresDoctorReview: requiresReview,
-      reviewReasons: requiresReview ? reviewReasons : undefined,
+      requiresDoctorReview: finalRequiresReview,
+      reviewReasons: finalRequiresReview ? Array.from(new Set(finalReviewReasons)) : undefined,
       executionStatus: "FALLBACK_OFFLINE",
     };
   }

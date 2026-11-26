@@ -960,7 +960,7 @@ async function runTestSuite() {
     });
     tracked.equal(resLongNoteFollowUp.status, 400, "Follow-up note exceeding 1000 characters returns 400 Bad Request");
 
-    // 4. Assigned doctor follow-up with HTML in note -> 200 OK & HTML stripped
+    // 4. Assigned doctor follow-up with note (stored as plain text) -> 200 OK
     const resFollowUp = await fetch(`${baseUrl}/api/doctor/reviews/${aMsgFollowUp}/follow-up`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
@@ -977,13 +977,66 @@ async function runTestSuite() {
     tracked.ok(followUpEvent, "review_events row recorded for follow-up");
     tracked.equal(followUpEvent.action, "FOLLOW_UP", "Event action is FOLLOW_UP");
     tracked.equal(followUpEvent.doctor_id, docAId, "Event doctor_id matches Doctor A");
-    tracked.equal(followUpEvent.note, "Contacted patient via teleconsultation. Advised moderation.", "HTML stripped from stored follow-up note");
+    tracked.equal(followUpEvent.note, "<p>Contacted patient via teleconsultation.</p> Advised moderation.", "Follow-up note stored as plain text (output escaping used for rendering)");
 
     // Check review_queue row
     const followUpQueue = db.prepare(`
       SELECT status, doctor_notes FROM review_queue WHERE item_type = 'MESSAGE' AND item_id = ?
     `).get(String(aMsgFollowUp)) as any;
     tracked.equal(followUpQueue.status, "FOLLOWED_UP", "review_queue status updated to FOLLOWED_UP");
+
+    // 4b. Calling follow-up when NO queue row exists -> 404 (never creates queue rows from this action)
+    const msgWithoutQueue = (chatRepository as any).addMessage({
+      conversationId: convA,
+      userId: patAId,
+      role: "assistant",
+      content: "Unqueued offline guidance",
+      isOfflineGuidance: true,
+      trustLabel: null,
+    });
+    const resNoQueueFollowUp = await fetch(`${baseUrl}/api/doctor/reviews/${msgWithoutQueue}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Attempt on unqueued message" }),
+    });
+    tracked.equal(resNoQueueFollowUp.status, 404, "Follow-up on message with no queue row returns 404");
+    const countQueueRows = (db.prepare("SELECT count(*) as c FROM review_queue WHERE item_id = ?").get(String(msgWithoutQueue)) as any).c;
+    tracked.equal(countQueueRows, 0, "Follow-up did NOT insert a legacy review_queue row");
+
+    // 4c. Identifier collision test: queue row 5 with item_id 9999 vs message 5 with queue row 50
+    // Setup collision scenario:
+    const collisionMsgId = 5;
+    const dummyMsgId = 9999;
+    db.prepare(`
+      INSERT OR REPLACE INTO messages(id, user_id, conversation_id, role, content, is_offline_guidance, trust_label)
+      VALUES(?, ?, ?, 'assistant', 'Offline guidance collision test', 1, NULL)
+    `).run(collisionMsgId, patAId, convA);
+
+    // Insert queue row with id=5 but item_id=9999
+    db.prepare(`
+      INSERT OR REPLACE INTO review_queue(id, user_id, conversation_id, item_type, item_id, status, reason_code)
+      VALUES(5, ?, ?, 'MESSAGE', ?, 'PENDING', 'SPECIAL_POPULATION_FLAGGED')
+    `).run(patAId, convA, String(dummyMsgId));
+
+    // Insert queue row with id=50 and item_id='5' (pointing to message 5)
+    db.prepare(`
+      INSERT OR REPLACE INTO review_queue(id, user_id, conversation_id, item_type, item_id, status, reason_code)
+      VALUES(50, ?, ?, 'MESSAGE', ?, 'PENDING', 'SPECIAL_POPULATION_FLAGGED')
+    `).run(patAId, convA, String(collisionMsgId));
+
+    // Execute follow-up targeting message 5
+    const resCollision = await fetch(`${baseUrl}/api/doctor/reviews/${collisionMsgId}/follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Collision test note" }),
+    });
+    tracked.equal(resCollision.status, 200, "Collision test follow-up returns 200");
+
+    // Verify queue row 50 (message 5) was updated, and queue row 5 (message 9999) was UNTOUCHED
+    const row50 = db.prepare("SELECT status FROM review_queue WHERE id = 50").get() as any;
+    const row5 = db.prepare("SELECT status FROM review_queue WHERE id = 5").get() as any;
+    tracked.equal(row50.status, "FOLLOWED_UP", "Queue row 50 matching message 5 updated to FOLLOWED_UP");
+    tracked.equal(row5.status, "PENDING", "Queue row 5 (item_id 9999) untouched and remains PENDING");
 
     // 5. Idempotent follow-up -> 200 OK with idempotent: true & no duplicate review_events
     const eventCountBefore = (db.prepare("SELECT count(*) as c FROM review_events WHERE message_id = ?").get(aMsgFollowUp) as any).c;

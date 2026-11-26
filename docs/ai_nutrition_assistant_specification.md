@@ -2,22 +2,22 @@
 
 **Feature Branch:** `feature/ai-nutrition-assistant`  
 **Target Environment:** Node.js (v24+ ESM), SQLite (`node:sqlite`), React 18 + Vite, Google Gemini (`@google/genai`)  
-**Deployment Classification:** Pilot candidate pending sign-off  
+**Deployment Classification:** Prototype Implementation (Not Pilot-Ready / Pending Clinical & Operational Sign-off)  
 **Clinical Scope:** Clinical-grade dietary & nutrition guidance tailored for Indian healthcare contexts (e.g., CKD Stage 1–5, Diabetes, Dialysis, Hypertension, Pregnancy) using ICMR-NIN IFCT 2017 food composition data.
 
 ---
 
 ## 1. Executive Summary & Clinical Philosophy
 
-The **AI Nutrition Assistant** is an intelligent clinical nutrition subsystem embedded within Nutronics. Unlike consumer diet bots that guess nutritional values or offer loose wellness advice, Nutronics operates under strict clinical-grade, fail-closed safety mandates as a **pilot candidate pending sign-off**:
+The **AI Nutrition Assistant** is an intelligent clinical nutrition subsystem embedded within Nutronics. Unlike consumer diet bots that guess nutritional values or offer loose wellness advice, Nutronics operates under strict clinical-grade, fail-closed safety mandates. The system is currently a prototype implementation and is **NOT pilot-ready** until clinical, linguistic, and cloud operational prerequisites are satisfied:
 
 1. **Deterministic Grounding Over Hallucination:** The Large Language Model (LLM) is **never** permitted to invent, estimate, or derive nutrient values from its training weights. Any stated nutrient quantity must match ground truths retrieved by deterministic database tools during Pass 1.
 2. **Three-Tier Trust Label Governance:** Responses carry deterministic trust labels enforced by backend rules:
    - `"AI-generated"`: Normal grounded response for low-risk scenarios.
-   - `"Needs review"`: Flagged when clinical limits are challenged, high-risk conditions are present (e.g. CKD, Dialysis, Pregnancy), or safety filters intercept content. Triggers addition to the doctor review queue.
+   - `"Needs review"`: Flagged when clinical limits are challenged, high-risk conditions are present (e.g. CKD, Dialysis, Pregnancy), or safety filters intercept content. Triggers addition to the doctor review queue. Also assigned to offline guidance when a sensitive clinical review rule fires.
    - `"Doctor approved"`: **Never emitted by the AI orchestrator.** This badge is awarded exclusively by a verified physician or dietitian via the clinical review portal.
-   - `null`: Assigned to offline fallbacks and emergency interventions.
-3. **Fail-Closed & Offline Resilience:** If the LLM provider is disabled, times out, exceeds rate limits, or fails, the orchestrator immediately falls back to verified deterministic offline guidance without crashing or exposing raw stack traces. Offline replies strictly carry `trustLabel: null`.
+   - `null`: Assigned to benign offline fallbacks and emergency interventions where no review rule was triggered.
+3. **Fail-Closed & Offline Resilience:** If the LLM provider is disabled, times out, exceeds rate limits, or fails, the orchestrator immediately falls back to verified deterministic offline guidance without crashing or exposing raw stack traces. Offline replies carry the `"Offline guidance"` tag; if the user has a sensitive condition (e.g. CKD, diabetes) or missing limits, the trustLabel remains `"Needs review"`.
 4. **Zero Identity Leakage (HIPAA & DPDP Compliance):** Tool parameters and prompts are strictly stripped of patient IDs, user names, auth tokens, and session credentials.
 
 ---
@@ -218,9 +218,17 @@ All checkpoints across server, client, and security integrations are verified an
 
 ---
 
-## 5. Unresolved Items & Clinical Considerations
+## 5. Unresolved Items, What is NOT Done, & Clinical Considerations
 
-The following items are unresolved and require operational, clinical, and architectural attention before transitioning from **pilot candidate pending sign-off** to full production deployment:
+The following items are unresolved and require operational, clinical, and architectural attention before any clinical pilot deployment or production use. The system is an in-progress prototype and is **NOT pilot-ready**:
+
+### 5.0. What is NOT Done (Prerequisites for Pilot Readiness)
+Before any clinical pilot deployment or production trial, the following mandatory items are NOT done and remain strictly pending:
+1. **Live Gemini Smoke Success:** Real network calls against Google Gemini API failed due to upstream quota/rate exhaustion (`RESOURCE_EXHAUSTED` / HTTP 429) and short timeouts. End-to-end live testing with real LLM inference and tool orchestration has not succeeded in production environments.
+2. **Native-Speaker Review of Hindi and Kannada:** Regional translations of clinical alerts, emergency phrasing, and doctor notes must undergo formal review and verification by native-speaking medical professionals and linguists.
+3. **Clinician Review of Nutrient Limits and Emergency Rules:** Nutrient limits (e.g., fruit sugar thresholds for diabetics, potassium/phosphorus caps in CKD) and emergency SOS detection regex patterns have not been formally reviewed and signed off by certified clinicians and nephrologists.
+4. **External Provider Terms & BAA Review:** Google Gemini Business Associate Agreement (BAA) and clinical data privacy terms have not been executed.
+5. **Real Doctor Review in Production Data:** The doctor review queue workflows and clinical intervention lifecycle have only been exercised on synthetic fixtures and scratch test databases, never with practicing physicians on real clinical production data.
 
 ### 5.1. Native-Speaker Review of Regional Language Strings
 - **Context:** Emergency phrases and UI copy are localized across English, Hindi (`hi`), and Kannada (`kn`) in `server/src/services/emergencyPhrases.ts` and `client/src/i18n/assistantStrings.ts`.

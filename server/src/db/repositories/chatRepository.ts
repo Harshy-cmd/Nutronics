@@ -882,58 +882,42 @@ export const chatRepository = {
 
   followUpDoctorReview(params: {
     doctorId: string;
-    targetId: string | number;
+    targetId?: string | number;
+    messageId?: string | number;
     note?: string;
   }): { ok: boolean; status: "FOLLOWED_UP"; idempotent?: boolean } {
+    const rawId = params.messageId ?? params.targetId;
+    const messageId = Number(rawId);
+    if (!messageId || isNaN(messageId)) {
+      const err = new Error("Invalid message ID") as any;
+      err.status = 400;
+      throw err;
+    }
+
     if (params.note && params.note.length > 1000) {
       const err = new Error("Clinical note exceeds 1000 characters maximum") as any;
       err.status = 400;
       throw err;
     }
-    const cleanNote = params.note ? params.note.replace(/<[^>]*>/g, "").trim() : null;
+    // Store note as plain text; rely on client-side output escaping
+    const plainTextNote = params.note ? params.note.trim() : null;
 
-    const targetRows = db.prepare(`
+    // (b) Find existing queue row by message ID only. Never create new queue rows from follow-up.
+    const queueRow = db.prepare(`
       SELECT * FROM review_queue 
-      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
-    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+      WHERE item_type = 'MESSAGE' AND item_id = ?
+      ORDER BY id DESC LIMIT 1
+    `).get(String(messageId)) as any;
 
-    let primaryRow = targetRows[0];
-    let messageId: number;
-    let patientId: string;
-
-    if (!primaryRow) {
-      const msgRow = db.prepare(`
-        SELECT id, user_id, conversation_id FROM messages WHERE id = ?
-      `).get(Number(params.targetId) || -1) as any;
-
-      if (!msgRow) {
-        const err = new Error("Review item not found") as any;
-        err.status = 404;
-        throw err;
-      }
-
-      messageId = msgRow.id;
-      patientId = msgRow.user_id;
-
-      const queueInsert = db.prepare(`
-        INSERT INTO review_queue(
-          user_id, conversation_id, item_type, item_id, status, reason_code, reason
-        ) VALUES(?, ?, 'MESSAGE', ?, 'PENDING', 'LEGACY', 'Legacy message review')
-      `).run(patientId, msgRow.conversation_id, String(messageId));
-
-      primaryRow = {
-        id: queueInsert.lastInsertRowid,
-        user_id: patientId,
-        conversation_id: msgRow.conversation_id,
-        item_type: "MESSAGE",
-        item_id: String(messageId),
-        status: "PENDING",
-      };
-    } else {
-      messageId = Number(primaryRow.item_id);
-      patientId = primaryRow.user_id;
+    if (!queueRow) {
+      const err = new Error("Review queue item not found for message") as any;
+      err.status = 404;
+      throw err;
     }
 
+    const patientId = queueRow.user_id;
+
+    // Assignment check FIRST before executing review event
     const assignment = db.prepare(`
       SELECT 1 FROM doctor_patient_assignments WHERE doctor_id = ? AND patient_id = ?
     `).get(params.doctorId, patientId);
@@ -965,13 +949,13 @@ export const chatRepository = {
       db.prepare(`
         INSERT INTO review_events(queue_item_id, message_id, patient_id, doctor_id, action, note)
         VALUES(?, ?, ?, ?, 'FOLLOW_UP', ?)
-      `).run(primaryRow.id, messageId, patientId, params.doctorId, cleanNote);
+      `).run(queueRow.id, messageId, patientId, params.doctorId, plainTextNote);
 
       db.prepare(`
         UPDATE review_queue 
         SET status = 'FOLLOWED_UP', resolved_at = CURRENT_TIMESTAMP, doctor_notes = ?
         WHERE item_type = 'MESSAGE' AND item_id = ?
-      `).run(cleanNote, String(messageId));
+      `).run(plainTextNote, String(messageId));
 
       db.exec("COMMIT;");
       return { ok: true, status: "FOLLOWED_UP" };

@@ -802,4 +802,49 @@ describe("Doctor Review Queue Component (Step 7)", () => {
     expect(container.textContent).toContain("Followed Up");
     expect(container.textContent).toContain("Consulted patient via phone. Pomegranate juice is safe in moderation with amlodipine.");
   });
+
+  it("escapes HTML in clinical notes and renders as safe plain text", async () => {
+    const itemWithHtmlNote: DoctorReviewItem = {
+      id: 105,
+      messageId: 505,
+      patientId: "patient-1",
+      patientName: "Aarav Sharma",
+      question: "Can I drink pomegranate juice?",
+      answer: "Operating offline.",
+      primaryReason: "SPECIAL_POPULATION_FLAGGED",
+      joinedReasons: "SPECIAL_POPULATION_FLAGGED",
+      status: "FOLLOWED_UP",
+      createdAt: "2026-11-23T10:00:00Z",
+      latestEvent: {
+        id: 99,
+        action: "FOLLOW_UP",
+        note: "<script>alert('xss')</script><b>Bold Note</b>",
+        createdAt: "2026-11-23T10:15:00Z",
+      },
+      isOfflineGuidance: true,
+    };
+
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("/api/doctor/reviews?status=FOLLOWED_UP")) {
+        return { ok: true, status: 200, json: async () => ({ items: [itemWithHtmlNote] }) } as Response;
+      }
+      return { ok: true, status: 200, json: async () => ({ items: [] }) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(<DoctorQueue data={{ items: [] }} refresh={vi.fn()} notify={vi.fn()} />);
+    });
+
+    const followedUpTab = container.querySelector("#tab-followed_up") as HTMLButtonElement;
+    await act(async () => {
+      followedUpTab.click();
+    });
+
+    // Verify plain text contains the escaped script text
+    expect(container.textContent).toContain("<script>alert('xss')</script><b>Bold Note</b>");
+    // Verify no actual script or b elements were injected into the container
+    expect(container.querySelectorAll("script")).toHaveLength(0);
+    expect(container.querySelectorAll("b")).toHaveLength(0);
+  });
 });

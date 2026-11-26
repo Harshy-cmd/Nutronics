@@ -359,9 +359,9 @@ try {
   // Turn AI_ENABLED to false to trigger offline guidance
   process.env.AI_ENABLED = "false";
 
-  // Standard patient asking offline question
+  // Standard healthy patient asking offline question (patient-3 has no sensitive conditions)
   const offlineResp = await orchestrator.processMessage({
-    userId: "patient-1",
+    userId: "patient-3",
     message: "spinach",
   });
   assertExactResponseShape(offlineResp, "Offline guidance standard");
@@ -382,10 +382,25 @@ try {
   });
   assertExactResponseShape(ckdOfflineResp, "CKD offline guidance");
   trackedAssert.equal(ckdOfflineResp.offlineGuidance, true, "CKD offline guidance flag must be true");
-  trackedAssert.equal(ckdOfflineResp.trustLabel, null, "CKD missing limits gets trustLabel null (offline invariant)");
+  trackedAssert.equal(ckdOfflineResp.trustLabel, "Needs review", "CKD missing limits gets trustLabel 'Needs review'");
   trackedAssert(ckdOfflineResp.tags.includes("Offline guidance"), "Must have tag 'Offline guidance'");
   trackedAssert.equal(ckdOfflineResp.requiresDoctorReview, true, "CKD missing limits requires doctor review");
   trackedAssert.equal(ckdOfflineResp.referencedFoodIds.length, 0, "CKD offline reply has strictly empty referencedFoodIds");
+
+  // Allergen conflict offline reply:
+  // Patient-1 has PEANUTS allergy. Asking about peanut butter while offline triggers allergen interception
+  const allergenOfflineResp = await orchestrator.processMessage({
+    userId: "patient-1",
+    message: "can I eat peanut butter?",
+  });
+  assertExactResponseShape(allergenOfflineResp, "Allergen offline guidance");
+  trackedAssert.equal(allergenOfflineResp.offlineGuidance, true, "Allergen offline reply has offlineGuidance: true");
+  trackedAssert.equal(allergenOfflineResp.trustLabel, "Needs review", "Allergen conflict offline reply gets trustLabel 'Needs review'");
+  trackedAssert(allergenOfflineResp.tags.includes("Offline guidance"), "Allergen offline reply includes 'Offline guidance' tag");
+  trackedAssert(allergenOfflineResp.tags.includes("Safety guidance"), "Allergen offline reply includes 'Safety guidance' tag");
+  trackedAssert.equal(allergenOfflineResp.requiresDoctorReview, true, "Allergen offline reply requires doctor review");
+  trackedAssert(allergenOfflineResp.reviewReasons?.includes("ALLERGEN_INTERCEPTION"), "Allergen offline reply includes ALLERGEN_INTERCEPTION reason");
+  trackedAssert(allergenOfflineResp.replyText.includes("potential allergen conflict"), "Allergen offline reply text warns against allergen");
 
   // Restore AI_ENABLED
   process.env.AI_ENABLED = "true";
@@ -634,7 +649,27 @@ try {
     message: "Tell me spinach calories",
   });
   trackedAssert.equal(ungroundedSensitiveResp.requiresDoctorReview, true, "Ungrounded rejection for patient with DIABETES requires doctor review");
+  trackedAssert.equal(ungroundedSensitiveResp.trustLabel, "Needs review", "Ungrounded rejection for sensitive condition carries trustLabel 'Needs review'");
   trackedAssert(ungroundedSensitiveResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Sensitive condition patient has SPECIAL_POPULATION_FLAGGED reason");
+
+  // Also verify sensitive condition patient (patient-2 with CKD) routes ungrounded rejection to doctor review
+  ungroundedProvider.enqueueResponse({ text: "Checking food data.", finishReason: "STOP" });
+  ungroundedProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "Spinach has 999 kcal and 500 mg sodium.",
+      referencedFoodIds: ["food-029"],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
+  });
+  const ungroundedCkdResp = await ungroundedOrchestrator.processMessage({
+    userId: "patient-2",
+    message: "Tell me spinach calories",
+  });
+  trackedAssert.equal(ungroundedCkdResp.requiresDoctorReview, true, "Ungrounded rejection for patient with CKD requires doctor review");
+  trackedAssert.equal(ungroundedCkdResp.trustLabel, "Needs review", "Ungrounded rejection for CKD carries trustLabel 'Needs review'");
+  trackedAssert(ungroundedCkdResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "CKD patient has SPECIAL_POPULATION_FLAGGED reason");
 
   // --------------------------------------------------------------------------
   // [TEST 11] Security, Gating, Injection, and Resiliency Tests
@@ -1473,7 +1508,7 @@ try {
   trackedAssert.equal(dialysisRejectedResp.executionStatus, "UNGROUNDED_REJECTED", "Dialysis ungrounded rejection status is UNGROUNDED_REJECTED");
   trackedAssert.equal(dialysisRejectedResp.requiresDoctorReview, true, "Dialysis ungrounded rejection requires doctor review");
   trackedAssert(dialysisRejectedResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Dialysis ungrounded review reason includes SPECIAL_POPULATION_FLAGGED");
-  trackedAssert.equal(dialysisRejectedResp.trustLabel, null, "Dialysis ungrounded rejection trustLabel is null");
+  trackedAssert.equal(dialysisRejectedResp.trustLabel, "Needs review", "Dialysis ungrounded rejection trustLabel is 'Needs review'");
   trackedAssert(Array.isArray(dialysisRejectedResp.validationIssues) && dialysisRejectedResp.validationIssues.length > 0, "Dialysis ungrounded rejection captures diagnostic validationIssues");
 
   // Scenario 5: South Indian Breakfast (Idli food-003, Sambar food-005)
@@ -1762,7 +1797,7 @@ try {
 
   const hangStart = Date.now();
   const hungResp = await hangingOrchestrator.processMessage({
-    userId: "patient-1",
+    userId: "patient-3",
     message: "Can I eat an apple?",
     timeoutMs: 250, // 250ms hard wall-clock budget
   });
@@ -1774,6 +1809,17 @@ try {
   trackedAssert.equal(hungResp.offlineGuidance, true, "Hung call gracefully falls back to offlineGuidance: true");
   trackedAssert.equal(hungResp.trustLabel, null, "Hung call fallback has trustLabel: null");
   trackedAssert(hungResp.tags.includes("Offline guidance"), "Hung call fallback has 'Offline guidance' tag");
+
+  // Also verify sensitive condition patient (patient-1 with DIABETES) gets 'Needs review' on timeout fallback
+  const hungSensitiveResp = await hangingOrchestrator.processMessage({
+    userId: "patient-1",
+    message: "Can I eat an apple?",
+    timeoutMs: 250,
+  });
+  trackedAssert.equal(hungSensitiveResp.executionStatus, "PROVIDER_TIMEOUT", "Sensitive hung call status is PROVIDER_TIMEOUT");
+  trackedAssert.equal(hungSensitiveResp.offlineGuidance, true, "Sensitive hung call offlineGuidance is true");
+  trackedAssert.equal(hungSensitiveResp.trustLabel, "Needs review", "Hung call fallback for sensitive patient carries trustLabel 'Needs review'");
+  trackedAssert.equal(hungSensitiveResp.requiresDoctorReview, true, "Sensitive patient timeout requires doctor review");
 
   console.log("\n=======================================================");
   console.log("✓ ALL 1C-II-A.2 ASSISTANT ORCHESTRATOR ASSERTIONS PASSED");
