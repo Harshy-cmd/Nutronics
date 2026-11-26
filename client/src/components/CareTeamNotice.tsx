@@ -31,6 +31,10 @@ export function CareTeamNotice({
   lang,
 }: CareTeamNoticeProps) {
   const parsedLabel = parseTrustLabel(trustLabel);
+  // Offline invariant: offline guidance never surfaces a "Needs review" tier label;
+  // review state falls back cleanly to "Sent to your care team for review." or offline AI-off guidance.
+  const effectiveLabel =
+    offlineGuidance === true && parsedLabel === "Needs review" ? null : parsedLabel;
   const strings = getAssistantStrings(lang);
 
   let message: string | null = null;
@@ -41,12 +45,12 @@ export function CareTeamNotice({
       strings.careTeamRejectedNotice ||
       "A clinician reviewed this answer and could not confirm it. Please contact your care team.";
     variantKey = "rejected";
-  } else if (parsedLabel === "Needs review") {
+  } else if (effectiveLabel === "Needs review") {
     message =
       strings.careTeamNeedsReviewNotice ||
       "A clinician may review this answer. Please check with your care team before changing your diet or medicines.";
     variantKey = "needs-review";
-  } else if (!parsedLabel && (reviewState === "PENDING" || requiresDoctorReview === true)) {
+  } else if (!effectiveLabel && (reviewState === "PENDING" || requiresDoctorReview === true)) {
     message =
       strings.careTeamPendingReviewNotice ||
       "Sent to your care team for review.";

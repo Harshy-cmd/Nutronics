@@ -133,7 +133,7 @@ describe("CareTeamNotice Presentational Component", () => {
     expect(html).toContain("Sent to your care team for review.");
   });
 
-  it("renders variant (c) when offlineGuidance is true and aiConsentOff is true", () => {
+  it("renders variant (c) when offlineGuidance is true and aiConsentOff is true and no review is pending", () => {
     const html = renderToStaticMarkup(
       <CareTeamNotice
         trustLabel={null}
@@ -143,8 +143,52 @@ describe("CareTeamNotice Presentational Component", () => {
         aiConsentOff={true}
       />
     );
+    expect(html).toContain("care-team-notice-offline-ai-off");
     expect(html).toContain("AI answers are off, so this is general guidance.");
     expect(html).not.toContain("approved");
+  });
+
+  it("renders 'Sent to your care team for review.' for offline reply with requiresDoctorReview=true and null trustLabel", () => {
+    const htmlConsentOn = renderToStaticMarkup(
+      <CareTeamNotice
+        trustLabel={null}
+        requiresDoctorReview={true}
+        reviewState="NONE"
+        offlineGuidance={true}
+        aiConsentOff={false}
+      />
+    );
+    expect(htmlConsentOn).toContain("care-team-notice-pending-review");
+    expect(htmlConsentOn).toContain("Sent to your care team for review.");
+    expect(htmlConsentOn).not.toContain("A clinician may review");
+
+    const htmlConsentOff = renderToStaticMarkup(
+      <CareTeamNotice
+        trustLabel={null}
+        requiresDoctorReview={true}
+        reviewState="NONE"
+        offlineGuidance={true}
+        aiConsentOff={true}
+      />
+    );
+    expect(htmlConsentOff).toContain("care-team-notice-pending-review");
+    expect(htmlConsentOff).toContain("Sent to your care team for review.");
+    expect(htmlConsentOff).not.toContain("AI answers are off, so this is general guidance.");
+  });
+
+  it("suppresses 'Needs review' notice on offline replies even if a stale Needs review label is passed", () => {
+    const html = renderToStaticMarkup(
+      <CareTeamNotice
+        trustLabel="Needs review"
+        requiresDoctorReview={true}
+        reviewState="PENDING"
+        offlineGuidance={true}
+        aiConsentOff={false}
+      />
+    );
+    expect(html).toContain("care-team-notice-pending-review");
+    expect(html).toContain("Sent to your care team for review.");
+    expect(html).not.toContain("A clinician may review");
   });
 
   it("renders nothing when no variant condition is met", () => {

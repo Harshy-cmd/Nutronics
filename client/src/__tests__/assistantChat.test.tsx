@@ -47,12 +47,14 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
   }
 
   function setupFetchMock(options?: {
+    consentStatus?: "GRANTED" | "NOT_GRANTED";
     history?: AssistantHistoryMessage[];
     askResponse?: any;
     askStatus?: number;
     askError?: string;
   }) {
     const historyData = options?.history ?? [];
+    const consentStatus = options?.consentStatus ?? "GRANTED";
 
     const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
       const urlStr = url.toString();
@@ -66,8 +68,8 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
           ok: true,
           status: 200,
           json: async () => ({
-            status: "GRANTED",
-            version: "1.0",
+            status: consentStatus,
+            version: consentStatus === "GRANTED" ? "1.0" : null,
             requiredVersion: "1.0",
           }),
         } as Response;
@@ -562,5 +564,135 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     // Verify no doctor note is leaked
     expect(container.textContent).not.toContain("doctor_notes");
     expect(container.textContent).not.toContain("doctorNotes");
+  });
+
+  it("shows 'Sent to your care team for review.' and no amber TrustBadge on offline reply with requiresDoctorReview=true and trustLabel=null", async () => {
+    setupFetchMock({
+      askResponse: {
+        reply: "General CKD caution guidance while assistant is offline.",
+        answer: "General CKD caution guidance while assistant is offline.",
+        conversationId: "conv-offline-review",
+        trustLabel: null,
+        tags: ["Offline guidance"],
+        offlineGuidance: true,
+        requiresDoctorReview: true,
+        replyKind: "OFFLINE",
+      },
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "Can I eat a banana with CKD?");
+    });
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(assistantBubble).not.toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge")).toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge-needs-review")).toBeNull();
+    expect(assistantBubble!.textContent).toContain("Offline guidance");
+    expect(assistantBubble!.textContent).toContain("Sent to your care team for review.");
+    expect(assistantBubble!.querySelector('[data-testid="care-team-notice-pending-review"]')).not.toBeNull();
+  });
+
+  it("shows 'AI answers are off, so this is general guidance.' when offline, consent is declined, and no review is pending", async () => {
+    setupFetchMock({
+      consentStatus: "NOT_GRANTED",
+      askResponse: {
+        reply: "Spinach is a leafy vegetable rich in iron.",
+        answer: "Spinach is a leafy vegetable rich in iron.",
+        conversationId: "conv-offline-noconsent",
+        trustLabel: null,
+        tags: ["Offline guidance"],
+        offlineGuidance: true,
+        requiresDoctorReview: false,
+        replyKind: "OFFLINE",
+      },
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    // Decline consent in modal ("No thanks")
+    const buttons = Array.from(document.querySelectorAll("button"));
+    const declineBtn = buttons.find((b) => b.textContent?.includes("No thanks"));
+    expect(declineBtn).toBeDefined();
+    await act(async () => {
+      declineBtn!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "Tell me about spinach");
+    });
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(assistantBubble).not.toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge")).toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge-needs-review")).toBeNull();
+    expect(assistantBubble!.querySelector('[data-testid="care-team-notice-offline-ai-off"]')).not.toBeNull();
+    expect(assistantBubble!.textContent).toContain("AI answers are off, so this is general guidance.");
+  });
+
+  it("never renders an amber 'Needs review' TrustBadge for any offline reply even if stale trustLabel='Needs review' arrives", async () => {
+    setupFetchMock({
+      history: [
+        {
+          id: "msg-offline-stale",
+          question: "Old offline turn",
+          answer: "Offline guidance text.",
+          status: "PENDING",
+          trustLabel: "Needs review",
+          tags: ["Offline guidance"],
+          replyKind: "OFFLINE",
+          offlineGuidance: true,
+          reviewState: "PENDING",
+          requiresDoctorReview: true,
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(assistantBubble).not.toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge")).toBeNull();
+    expect(assistantBubble!.querySelector(".trust-badge-needs-review")).toBeNull();
+    expect(assistantBubble!.textContent).not.toContain("Needs review");
+    expect(assistantBubble!.textContent).toContain("Sent to your care team for review.");
   });
 });

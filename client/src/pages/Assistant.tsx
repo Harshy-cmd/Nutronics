@@ -60,18 +60,21 @@ export function Assistant({
           "/patient/assistant/history"
         );
         if (isMounted && res?.messages && Array.isArray(res.messages)) {
-          const loaded: ChatMessage[] = res.messages.map((m) => ({
-            id: m.id,
-            question: m.question,
-            answer: m.answer,
-            // Invariant: never compute, default or upgrade trust label client-side
-            trustLabel: parseTrustLabel(m.trustLabel),
-            tags: Array.isArray(m.tags) ? m.tags : [],
-            replyKind: m.replyKind || null,
-            offlineGuidance: Boolean(m.offlineGuidance),
-            reviewState: m.reviewState || "NONE",
-            requiresDoctorReview: Boolean(m.requiresDoctorReview),
-          }));
+          const loaded: ChatMessage[] = res.messages.map((m) => {
+            const isOffline = Boolean(m.offlineGuidance);
+            return {
+              id: m.id,
+              question: m.question,
+              answer: m.answer,
+              // Invariant: never compute, default or upgrade trust label client-side; offline replies always have null label
+              trustLabel: isOffline ? null : parseTrustLabel(m.trustLabel),
+              tags: Array.isArray(m.tags) ? m.tags : [],
+              replyKind: m.replyKind || null,
+              offlineGuidance: isOffline,
+              reviewState: m.reviewState || "NONE",
+              requiresDoctorReview: Boolean(m.requiresDoctorReview),
+            };
+          });
           setMessages(loaded);
         }
       } catch {
@@ -123,7 +126,8 @@ export function Assistant({
       }
 
       const replyText = res.reply || res.answer || "";
-      const safeTrustLabel = parseTrustLabel(res.trustLabel);
+      const isOffline = Boolean(res.offlineGuidance);
+      const safeTrustLabel = isOffline ? null : parseTrustLabel(res.trustLabel);
 
       setMessages((prev) =>
         prev.map((item) =>
@@ -135,7 +139,7 @@ export function Assistant({
                 trustLabel: safeTrustLabel,
                 tags: Array.isArray(res.tags) ? res.tags : [],
                 replyKind: res.replyKind || null,
-                offlineGuidance: Boolean(res.offlineGuidance),
+                offlineGuidance: isOffline,
                 requiresDoctorReview: Boolean(res.requiresDoctorReview),
                 isPending: false,
               }
@@ -341,9 +345,9 @@ export function Assistant({
                   </div>
 
                   {/* Trust Badge & Neutral Tags */}
-                  {(m.trustLabel || (m.tags && m.tags.length > 0)) && (
+                  {((!m.offlineGuidance && m.trustLabel) || (m.tags && m.tags.length > 0)) && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {m.reviewState !== "REJECTED" && (
+                      {m.reviewState !== "REJECTED" && !m.offlineGuidance && (
                         <TrustBadge label={m.trustLabel} lang={userLang} />
                       )}
                       {m.tags.map((tag) => (
