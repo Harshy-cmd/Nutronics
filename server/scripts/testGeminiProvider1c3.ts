@@ -1733,8 +1733,22 @@ async function runTests() {
     "Fallback text for Q1 never contains 'condition-aware' when context is disallowed"
   );
   assert(
-    fallbackQ1.trustLabel === null,
-    "Fallback trustLabel is strictly null on provider failure"
+    fallbackQ1.trustLabel === "Needs review",
+    "Fallback trustLabel for CKD profile is 'Needs review' on provider failure"
+  );
+
+  // Healthy profile on Q1 fallback carries trustLabel: null
+  db.prepare(`
+    INSERT OR IGNORE INTO users (id, name, email, password, role, conditions, allergies)
+    VALUES ('patient-healthy', 'Healthy Patient', 'healthy@example.com', 'dummy_hash', 'PATIENT', '[]', '[]')
+  `).run();
+  const fallbackQ1Healthy = await fallbackOrch.processMessage({
+    userId: "patient-healthy",
+    message: "How many calories are in 150g of banana?",
+  });
+  assert(
+    fallbackQ1Healthy.trustLabel === null,
+    "Fallback trustLabel for healthy profile is strictly null on provider failure"
   );
 
   // 2. Clinical topic question (Q2: CKD & Potassium)
@@ -1765,8 +1779,8 @@ async function runTests() {
     "Fallback for clinical question flags SPECIAL_POPULATION_FLAGGED in reviewReasons"
   );
   assert(
-    fallbackQ2.trustLabel === null,
-    "Fallback trustLabel remains null on provider failure"
+    fallbackQ2.trustLabel === "Needs review",
+    "Fallback trustLabel for clinical CKD question is 'Needs review' on provider failure"
   );
 
   // 3. Confirm fallback enqueues to review queue via chatRepository
@@ -2145,7 +2159,7 @@ async function runTests() {
     "Healthy profile asking potassium receives cautious clinical offline guidance"
   );
 
-  // (7) CKD profile while provider fails -> ENQUEUED with SPECIAL_POPULATION_FLAGGED
+  // (7) CKD profile while provider fails -> ENQUEUED with SPECIAL_POPULATION_FLAGGED and trustLabel 'Needs review'
   const potassiumOfflineCKD = await offlineOrch.processMessage({
     userId: "patient-1",
     message: "How much potassium is in a banana?",
@@ -2159,19 +2173,19 @@ async function runTests() {
     "CKD profile on offline fallback flags SPECIAL_POPULATION_FLAGGED"
   );
   assert(
-    potassiumOfflineCKD.trustLabel === null,
-    "CKD profile on offline fallback strictly returns trustLabel: null"
+    potassiumOfflineCKD.trustLabel === "Needs review",
+    "CKD profile on offline fallback carries trustLabel 'Needs review'"
   );
 
-  // (8) Null provider path with CKD profile & high-risk query -> trustLabel strictly null, enqueued
+  // (8) Null provider path with CKD profile & high-risk query -> trustLabel 'Needs review', enqueued
   const nullProviderOrch = new AssistantOrchestrator(null as any);
   const nullProviderCKD = await nullProviderOrch.processMessage({
     userId: "patient-1",
     message: "Can someone with kidney disease eat bananas?",
   });
   assert(
-    nullProviderCKD.trustLabel === null,
-    "Null provider with CKD profile strictly returns trustLabel: null (offline invariant)"
+    nullProviderCKD.trustLabel === "Needs review",
+    "Null provider with CKD profile returns trustLabel: 'Needs review'"
   );
   assert(
     nullProviderCKD.requiresDoctorReview === true,
@@ -2182,7 +2196,7 @@ async function runTests() {
     "Null provider with CKD profile flags SPECIAL_POPULATION_FLAGGED"
   );
 
-  // (8b) Consent-off path with CKD profile & high-risk query -> trustLabel strictly null, enqueued
+  // (8b) Consent-off path with CKD profile & high-risk query -> trustLabel 'Needs review', enqueued
   const prevTerms = process.env.AI_PROVIDER_TERMS_VERIFIED;
   process.env.AI_PROVIDER_TERMS_VERIFIED = "false";
   db.prepare(`
@@ -2201,8 +2215,8 @@ async function runTests() {
   process.env.AI_PROVIDER_TERMS_VERIFIED = prevTerms;
 
   assert(
-    consentOffCKD.trustLabel === null,
-    "Consent-off path with CKD profile strictly returns trustLabel: null (offline invariant)"
+    consentOffCKD.trustLabel === "Needs review",
+    "Consent-off path with CKD profile returns trustLabel: 'Needs review'"
   );
   assert(
     consentOffCKD.offlineGuidance === true,
@@ -2253,7 +2267,7 @@ async function runTests() {
     "Query 'glycemic index of banana' receives cautious clinical guidance text"
   );
 
-  // (11) "diabetic, blood sugar" on offline fallback path -> ENQUEUED with SPECIAL_POPULATION_FLAGGED
+  // (11) "diabetic, blood sugar" on offline fallback path -> ENQUEUED with SPECIAL_POPULATION_FLAGGED and 'Needs review'
   const diabeticOffline = await offlineOrch.processMessage({
     userId: "patient-healthy",
     message: "I am diabetic, how does this affect blood sugar?",
@@ -2263,8 +2277,8 @@ async function runTests() {
     "Query 'diabetic, blood sugar' on offline fallback requires doctor review"
   );
   assert(
-    diabeticOffline.trustLabel === null,
-    "Query 'diabetic, blood sugar' on offline fallback returns trustLabel: null"
+    diabeticOffline.trustLabel === "Needs review",
+    "Query 'diabetic, blood sugar' on offline fallback returns trustLabel: 'Needs review'"
   );
   assert(
     diabeticOffline.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"),
