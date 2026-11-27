@@ -136,10 +136,12 @@ export function filterAssistantOutput(
   userId: string,
   replyText: string,
   referencedFoodIds: string[] = [],
-  allowContext: boolean = canSendPatientContext(userId)
+  allowContext: boolean = canSendPatientContext(userId),
+  options?: { isThirdPartyQuery?: boolean }
 ): SafetyCheckResult {
+  const isThirdPartyQuery = Boolean(options?.isThirdPartyQuery);
   const user = userRepository.getById(userId);
-  const patientAllergies = (user?.allergies || []).map((a) => a.toUpperCase());
+  const patientAllergies = isThirdPartyQuery ? [] : (user?.allergies || []).map((a) => a.toUpperCase());
 
   // 1. Server-side Allergen Screening
   if (patientAllergies.length > 0) {
@@ -355,8 +357,8 @@ export function filterAssistantOutput(
     );
   }
 
-  // 3. Clinical Limits & Conditions Check for Referenced Foods
-  if (user && referencedFoodIds.length > 0) {
+  // 3. Clinical Limits & Conditions Check for Referenced Foods (ignored when asking about a third party)
+  if (!isThirdPartyQuery && user && referencedFoodIds.length > 0) {
     for (const foodId of referencedFoodIds) {
       const food = foodRepository.getById(foodId);
       if (food) {
@@ -372,6 +374,17 @@ export function filterAssistantOutput(
         }
       }
     }
+  }
+
+  // Third-party phrasing guard: rewrite wording that assumes the patient is pregnant or on dialysis
+  if (isThirdPartyQuery) {
+    sanitized = sanitized
+      .replace(/\b(?:during|for|in)\s+your\s+(pregnancy|trimester|dialysis)\b/gi, "for someone managing $1")
+      .replace(/\byour\s+(pregnancy|trimester|dialysis)\b/gi, "that person's $1")
+      .replace(/\b(?:since|because|as|given)\s+you(?:'re|\s+are)\s+(pregnant|on\s+dialysis|breastfeeding|lactating)\b/gi, "when someone is $1")
+      .replace(/\byou(?:'re|\s+are)\s+(pregnant|on\s+dialysis|breastfeeding|lactating)\b/gi, "the person is $1")
+      .replace(/\byour\s+(ob\/?gyn|obstetrician|nephrologist|dietitian|doctor)\b/gi, "their $1")
+      .replace(/\byour\s+diet\b/gi, "their diet");
   }
 
   sanitized = stripInternalFoodIds(sanitized);

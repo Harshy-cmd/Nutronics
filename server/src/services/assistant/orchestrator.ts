@@ -19,7 +19,7 @@ import {
   checkHighRisk,
   HIGH_RISK_FOOD_ADVICE_PATTERNS,
   CLINICAL_FALLBACK_ENQUEUE_PATTERNS,
-  matchesConditionWithThirdPartyGuard,
+  isThirdPartyAttributedCondition,
 } from "./highRiskGate.js";
 import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
 import { checkDeterministicPreCallRoute, checkPromptInjectionRoute } from "./deterministicRoutes.js";
@@ -304,6 +304,8 @@ export class AssistantOrchestrator {
       isHighRiskCondition = true;
     }
 
+    const isThirdPartyQuery = isThirdPartyAttributedCondition(message, HIGH_RISK_FOOD_ADVICE_PATTERNS);
+
     // STEP 4b: Deterministic Pre-Call Clinical & Safety Routes (zero LLM calls)
     const deterministicRoute = checkDeterministicPreCallRoute(message, language, intent);
     if (deterministicRoute.matched) {
@@ -337,6 +339,7 @@ export class AssistantOrchestrator {
       userId,
       allowPatientContext: allowContext,
       userQuestion: message,
+      isThirdPartyQuery,
     });
     const toolGroundTruths: NutrientGroundTruth[] = [];
     const derivedGroundTruths: DerivedMetricGroundTruth[] = [];
@@ -347,6 +350,7 @@ export class AssistantOrchestrator {
 
     const systemPrompt = buildSystemPrompt({
       allowContext,
+      isThirdPartyQuery,
       user: allowContext && user ? {
         conditions: user.conditions,
         allergies: user.allergies,
@@ -603,11 +607,15 @@ export class AssistantOrchestrator {
         closestMatchFoodIds
       );
 
+      const thirdPartyNote = isThirdPartyQuery
+        ? `\n\nTHIRD-PARTY ATTRIBUTION NOTE:\n- The user is asking about another person (not themselves). Do NOT assume or state that the user themselves is pregnant, on dialysis, or has CKD, and phrase any clinical caveats for that person.`
+        : "";
+
       const synthesisPrompt = `USER QUESTION:
 ${redactedUserMsg.redactedText}
 
 VERIFIED TOOL EVIDENCE:
-${toolEvidenceText}
+${toolEvidenceText}${thirdPartyNote}
 
 ${PASS2_SAFETY_INSTRUCTIONS}`;
 
@@ -745,7 +753,13 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       const allReferencedIds = Array.from(
         new Set([...referencedFoodIds, ...synthesisIds])
       );
-      const safetyFilter = filterAssistantOutput(userId, parsedSynthesis.replyText, allReferencedIds, allowContext);
+      const safetyFilter = filterAssistantOutput(
+        userId,
+        parsedSynthesis.replyText,
+        allReferencedIds,
+        allowContext,
+        { isThirdPartyQuery }
+      );
 
       let finalReplyText = parsedSynthesis.replyText;
       if (!safetyFilter.passed) {
@@ -780,9 +794,8 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         c.includes("CKD") || c.includes("DIALYSIS") || c.includes("PREGNANCY")
       );
       const normalizedMessage = normalizeText(message);
-      const queryMatchesHighRiskFoodAdvice = matchesConditionWithThirdPartyGuard(
-        normalizedMessage,
-        HIGH_RISK_FOOD_ADVICE_PATTERNS
+      const queryMatchesHighRiskFoodAdvice = HIGH_RISK_FOOD_ADVICE_PATTERNS.some((p) =>
+        p.test(normalizedMessage)
       );
 
       if (hasFoodReference && (hasHighRiskStoredCondition || queryMatchesHighRiskFoodAdvice)) {
@@ -953,8 +966,9 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         SENSITIVE_CONDITIONS.some((sc) => c.toUpperCase().includes(sc))
       )
     );
+    const normalizedMsg = normalizeText(message);
     const queryMatchesHighRisk =
-      matchesConditionWithThirdPartyGuard(message, CLINICAL_FALLBACK_ENQUEUE_PATTERNS) ||
+      CLINICAL_FALLBACK_ENQUEUE_PATTERNS.some((p) => p.test(normalizedMsg)) ||
       isHighRiskCondition;
 
     if (queryMatchesHighRisk || hasSensitiveCondition) {
@@ -1011,8 +1025,14 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
     const referencedFoodIds: string[] = []; // Invariant: offline guidance never references legacy foods
 
     // Check allergen conflicts and medical boundaries on user query and offline guidance text
-    const safetyFilterMsg = filterAssistantOutput(userId, message, []);
-    const safetyFilterReply = filterAssistantOutput(userId, replyText, []);
+    // Ignore patient-profile allergen conflicts when the query is attributed to a third party
+    const isThirdPartyOffline = isThirdPartyAttributedCondition(message, HIGH_RISK_FOOD_ADVICE_PATTERNS);
+    const safetyFilterMsg = filterAssistantOutput(userId, message, [], allowContext, {
+      isThirdPartyQuery: isThirdPartyOffline,
+    });
+    const safetyFilterReply = filterAssistantOutput(userId, replyText, [], allowContext, {
+      isThirdPartyQuery: isThirdPartyOffline,
+    });
     const safetyFilter = !safetyFilterMsg.passed ? safetyFilterMsg : safetyFilterReply;
 
     if (!safetyFilter.passed) {

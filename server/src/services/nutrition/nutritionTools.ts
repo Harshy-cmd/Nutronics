@@ -55,6 +55,7 @@ export interface NutritionToolContext {
   userId: string;
   allowPatientContext: boolean;
   userQuestion?: string;
+  isThirdPartyQuery?: boolean;
 }
 
 // --------------------------------------------------------------------------
@@ -352,9 +353,9 @@ export function createNutritionTools(context: NutritionToolContext) {
         };
       }
 
-      // Fetch patient's clinical safety profile server-side regardless of consent flag!
-      // (Safety filtering of recommended alternatives must ALWAYS protect the patient)
-      const user = userRepository.getById(userId);
+      // Fetch patient's clinical safety profile server-side unless the query is attributed to a third party
+      const applyPatientProfile = !context.isThirdPartyQuery;
+      const user = applyPatientProfile ? userRepository.getById(userId) : null;
       const patientAllergies = (user?.allergies || []).map((a) => a.toUpperCase());
       const dietaryRestrictions = (user?.dietaryRestrictions || []).map((r) => r.toUpperCase());
 
@@ -439,6 +440,17 @@ export function createNutritionTools(context: NutritionToolContext) {
      */
     async get_patient_dietary_context(input: GetPatientDietaryContextInput = {}) {
       getPatientDietaryContextSchema.parse(input);
+
+      if (context.isThirdPartyQuery) {
+        return {
+          consented: allowPatientContext,
+          thirdPartyQuery: true,
+          conditions: [],
+          allergies: [],
+          clinicalLimits: {},
+          message: "Query asks about another person; patient profile is not applicable.",
+        };
+      }
 
       if (!allowPatientContext) {
         return {

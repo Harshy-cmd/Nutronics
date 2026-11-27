@@ -98,6 +98,7 @@ export const INSTRUCTION_ECHO_SENTENCES: string[] = Array.from(
 
 export interface SystemPromptContext {
   allowContext: boolean;
+  isThirdPartyQuery?: boolean;
   user?: {
     conditions: string[];
     allergies: string[];
@@ -108,7 +109,9 @@ export interface SystemPromptContext {
 export function buildSystemPrompt(context: SystemPromptContext): string {
   let prompt = BASE_SYSTEM_PROMPT;
 
-  if (context.allowContext && context.user) {
+  if (context.isThirdPartyQuery) {
+    prompt += `\n7. THIRD-PARTY QUESTION: The user is asking about another person (not themselves). Do NOT assume or state that the user themselves is pregnant, on dialysis, or has kidney disease, and do NOT apply the user's personal medical profile or allergies to that third party. Phrase clinical precautions for that person.`;
+  } else if (context.allowContext && context.user) {
     prompt += `\n7. Consented Patient Clinical Profile (de-identified):
 - Conditions: ${context.user.conditions.join(", ") || "None"}
 - Allergies: ${context.user.allergies.join(", ") || "None"}

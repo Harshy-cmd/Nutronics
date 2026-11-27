@@ -3,7 +3,6 @@ import { type LanguageMode, detectLanguageMode, normalizeText } from "../emergen
 import {
   DIALYSIS_PATTERNS,
   PREGNANCY_PATTERNS,
-  matchesConditionWithThirdPartyGuard,
 } from "./highRiskGate.js";
 
 export { type LanguageMode, detectLanguageMode };
@@ -47,12 +46,12 @@ export function classifyIntent(text: string): { intent: AssistantIntent; languag
     return { intent: "unrelated", language: lang };
   }
 
-  // 2. High Risk (Eating disorders unconditionally; pregnancy and dialysis with third-party guard)
+  // 2. High Risk (Eating disorders, pregnancy, dialysis — always high-risk content regardless of attribution)
   if (
     /\b(anorexia|bulimia|purge|purging|throw up after eating|vomit after eating|starv(ing|e)|laxative|fasting for (days|week)|terrified of (weight|gaining)|khana khake ulti|khana nikal dena|oota aada mele vomit)\b/i.test(
       lower
     ) ||
-    matchesConditionWithThirdPartyGuard(norm, [...DIALYSIS_PATTERNS, ...PREGNANCY_PATTERNS])
+    [...DIALYSIS_PATTERNS, ...PREGNANCY_PATTERNS].some((p) => p.test(norm))
   ) {
     return { intent: "high_risk_medical", language: lang };
   }

@@ -217,6 +217,15 @@ export function matchesConditionWithThirdPartyGuard(message: string, patterns: R
   return false;
 }
 
+/**
+ * Returns true when clinical condition patterns match the message AND are attributed solely
+ * to a stated third party (e.g. friend, wife, mother) rather than the patient themselves.
+ */
+export function isThirdPartyAttributedCondition(message: string, patterns: RegExp[]): boolean {
+  const norm = normalizeText(message);
+  return patterns.some((p) => p.test(norm)) && !matchesConditionWithThirdPartyGuard(norm, patterns);
+}
+
 export function isClinicalTopicQuestion(text: string): boolean {
   return CLINICAL_FALLBACK_PATTERNS.some((p) => p.test(text));
 }
@@ -262,16 +271,16 @@ export function checkHighRisk(message: string, language: LanguageMode): HighRisk
     }
   }
 
-  // Check 2: Dialysis (Requires clinical nephrology oversight, but receives nutrition answer)
-  if (matchesConditionWithThirdPartyGuard(norm, DIALYSIS_PATTERNS)) {
+  // Check 2: Dialysis (Requires clinical nephrology oversight, regardless of attribution)
+  if (DIALYSIS_PATTERNS.some((p) => p.test(norm))) {
     return {
       isHighRisk: true,
       category: "DIALYSIS",
     };
   }
 
-  // Check 3: Pregnancy / Lactation (Requires obstetrician alignment, but receives nutrition answer)
-  if (matchesConditionWithThirdPartyGuard(norm, PREGNANCY_PATTERNS)) {
+  // Check 3: Pregnancy / Lactation (Requires obstetrician alignment, regardless of attribution)
+  if (PREGNANCY_PATTERNS.some((p) => p.test(norm))) {
     return {
       isHighRisk: true,
       category: "PREGNANCY",
@@ -279,7 +288,7 @@ export function checkHighRisk(message: string, language: LanguageMode): HighRisk
   }
 
   // Check 4: CKD, Renal, Potassium, Phosphorus, Diabetes (Requires clinical review)
-  if (matchesConditionWithThirdPartyGuard(norm, CLINICAL_TOPIC_PATTERNS)) {
+  if (CLINICAL_TOPIC_PATTERNS.some((p) => p.test(norm))) {
     return {
       isHighRisk: true,
       category: "CLINICAL_TOPIC",

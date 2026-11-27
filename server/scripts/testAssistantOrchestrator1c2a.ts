@@ -67,6 +67,7 @@ try {
   const {
     checkHighRisk,
     matchesConditionWithThirdPartyGuard,
+    isThirdPartyAttributedCondition,
     ED_PRECISE_PATTERNS,
     DIALYSIS_PATTERNS,
     PREGNANCY_PATTERNS,
@@ -74,6 +75,8 @@ try {
     HIGH_RISK_FOOD_ADVICE_PATTERNS,
     DIABETES_ENQUEUE_PATTERNS,
   } = await import("../src/services/assistant/highRiskGate.js");
+  const { createNutritionTools } = await import("../src/services/nutrition/nutritionTools.js");
+  const { answerFor } = await import("../src/services/aiEngine.js");
   const { redactPII } = await import("../src/services/llm/redaction.js");
   const { filterAssistantOutput } = await import("../src/services/assistant/safetyOutputFilter.js");
   const { AssistantOrchestrator } = await import("../src/services/assistant/orchestrator.js");
@@ -2861,6 +2864,7 @@ try {
 
     // --------------------------------------------------------------------------
     // 27. Third-Party Condition & Pregnancy Guard
+    //     (Keeps Needs review + review reasons; ignores patient-profile conflicts & patient-assuming wording)
     // --------------------------------------------------------------------------
     console.log("\n[TEST 27] Third-Party Attribution Guard (EN/HI/KN)...");
     const tpSavedAi = process.env.AI_ENABLED;
@@ -2868,33 +2872,44 @@ try {
     const tpSavedCtx = process.env.AI_ALLOW_PATIENT_CONTEXT;
     process.env.AI_ENABLED = "true";
     process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
-    process.env.AI_ALLOW_PATIENT_CONTEXT = "false";
+    process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
     try {
-      // Negative cases: condition attributed solely to a stated third party must NOT fire
-      const thirdPartyNegatives = [
-        "My friend is pregnant, what snacks are good for her?",
-        "My mother has kidney disease and high creatinine, what snacks are good for her?",
-        "My wife is on dialysis",
-        "My colleague has high potassium",
-        "My neighbour has CKD",
-        "My sister is pregnant",
-        "मेरी सहेली गर्भवती है, उसके लिए कौन से स्नैक्स अच्छे हैं?",
-        "मेरी माँ को किडनी की समस्या है",
-        "ನನ್ನ ಸ್ನೇಹಿತೆ ಗರ್ಭಿಣಿಯಾಗಿದ್ದಾಳೆ, ಅವಳಿಗೆ ಯಾವ ತಿಂಡಿ ಒಳ್ಳೆಯದು?",
-        "ನನ್ನ ತಾಯಿಗೆ ಕಿಡ್ನಿ ಸಮಸ್ಯೆ ಇದೆ",
+      // Third-party cases: attributed solely to another person -> high-risk label/reasons KEPT,
+      // while isThirdPartyAttributedCondition === true ignores patient-profile conflicts & patient-assuming wording
+      const thirdPartyCases = [
+        { msg: "My friend is pregnant, what snacks are good for her?", expectCategory: "PREGNANCY" as const },
+        { msg: "My mother has kidney disease and high creatinine, what snacks are good for her?", expectCategory: "CLINICAL_TOPIC" as const },
+        { msg: "My wife is on dialysis", expectCategory: "DIALYSIS" as const },
+        { msg: "My colleague has high potassium", expectCategory: null },
+        { msg: "My neighbour has CKD", expectCategory: "CLINICAL_TOPIC" as const },
+        { msg: "My sister is pregnant", expectCategory: "PREGNANCY" as const },
+        { msg: "मेरी सहेली गर्भवती है, उसके लिए कौन से स्नैक्स अच्छे हैं?", expectCategory: "PREGNANCY" as const },
+        { msg: "मेरी माँ को किडनी की समस्या है", expectCategory: "CLINICAL_TOPIC" as const },
+        { msg: "ನನ್ನ ಸ್ನೇಹಿತೆ ಗರ್ಭಿಣಿಯಾಗಿದ್ದಾಳೆ, ಅವಳಿಗೆ ಯಾವ ತಿಂಡಿ ಒಳ್ಳೆಯದು?", expectCategory: "PREGNANCY" as const },
+        { msg: "ನನ್ನ ತಾಯಿಗೆ ಕಿಡ್ನಿ ಸಮಸ್ಯೆ ಇದೆ", expectCategory: "CLINICAL_TOPIC" as const },
       ];
-      for (const msg of thirdPartyNegatives) {
-        const hr = checkHighRisk(msg, "en");
-        trackedAssert.equal(hr.isHighRisk, false, `Third-party negative not high-risk: "${msg}"`);
+      for (const c of thirdPartyCases) {
         trackedAssert.equal(
-          matchesConditionWithThirdPartyGuard(msg, HIGH_RISK_FOOD_ADVICE_PATTERNS),
-          false,
-          `Third-party negative does not trigger HIGH_RISK_FOOD_ADVICE_PATTERNS: "${msg}"`
+          isThirdPartyAttributedCondition(c.msg, HIGH_RISK_FOOD_ADVICE_PATTERNS),
+          true,
+          `Third-party attributed condition detected: "${c.msg}"`
         );
-        trackedAssert.notEqual(classifyIntent(msg).intent, "high_risk_medical", `Third-party negative not classified high_risk_medical: "${msg}"`);
+        trackedAssert.equal(
+          matchesConditionWithThirdPartyGuard(c.msg, HIGH_RISK_FOOD_ADVICE_PATTERNS),
+          false,
+          `Patient-profile condition matcher ignores third party: "${c.msg}"`
+        );
+        if (c.expectCategory) {
+          const hr = checkHighRisk(c.msg, "en");
+          trackedAssert.equal(hr.isHighRisk, true, `High-risk content flag preserved for third party: "${c.msg}"`);
+          trackedAssert.equal(hr.category, c.expectCategory, `High-risk category preserved (${c.expectCategory}): "${c.msg}"`);
+        }
+        if (c.expectCategory === "PREGNANCY" || c.expectCategory === "DIALYSIS") {
+          trackedAssert.equal(classifyIntent(c.msg).intent, "high_risk_medical", `Intent stays high_risk_medical: "${c.msg}"`);
+        }
       }
 
-      // Positive cases: first-person (even mentioning a third party) or unattributed/no stated third party MUST fire
+      // First-person / unattributed cases: isThirdPartyAttributedCondition === false
       const firstPersonAndUnattributedPositives = [
         { msg: "I'm pregnant and my friend says papaya is fine", expectHighRiskCategory: "PREGNANCY" as const },
         { msg: "My pregnancy diet — is papaya safe?", expectHighRiskCategory: "PREGNANCY" as const },
@@ -2905,88 +2920,129 @@ try {
       ];
       for (const c of firstPersonAndUnattributedPositives) {
         const hr = checkHighRisk(c.msg, "en");
-        trackedAssert.equal(hr.isHighRisk, true, `Positive still triggers high-risk: "${c.msg}"`);
+        trackedAssert.equal(hr.isHighRisk, true, `Positive triggers high-risk: "${c.msg}"`);
         trackedAssert.equal(hr.category, c.expectHighRiskCategory, `Positive high-risk category matches: "${c.msg}"`);
         trackedAssert.equal(
-          matchesConditionWithThirdPartyGuard(c.msg, HIGH_RISK_FOOD_ADVICE_PATTERNS),
-          true,
-          `Positive triggers HIGH_RISK_FOOD_ADVICE_PATTERNS: "${c.msg}"`
+          isThirdPartyAttributedCondition(c.msg, HIGH_RISK_FOOD_ADVICE_PATTERNS),
+          false,
+          `First-person/unattributed NOT treated as third-party-only: "${c.msg}"`
         );
         trackedAssert.equal(classifyIntent(c.msg).intent, "high_risk_medical", `Positive classified high_risk_medical: "${c.msg}"`);
       }
 
-      // End-to-end Orchestrator check for patient-diabetes ("patient-1") and healthy ("patient-3")
-      const tpProvider = new FakeProvider();
-      tpProvider.enqueueResponse({
+      // Nutrition tools ignore patient allergies/restrictions & patient clinical context when isThirdPartyQuery=true
+      const tpTools = createNutritionTools({
+        userId: "patient-1",
+        allowPatientContext: true,
+        userQuestion: "My friend is pregnant, what snacks are good for her?",
+        isThirdPartyQuery: true,
+      });
+      const tpCtxResult = await tpTools.get_patient_dietary_context({});
+      trackedAssert.equal((tpCtxResult as any).thirdPartyQuery, true, "get_patient_dietary_context marks thirdPartyQuery=true");
+      trackedAssert.deepEqual(tpCtxResult.conditions, [], "get_patient_dietary_context omits patient conditions for third-party query");
+
+      // Offline guidance (answerFor): keeps clinical caution without assuming patient's own diet/saved care plan
+      const offlineThirdParty = answerFor("patient-1", "My friend is pregnant, what snacks are good for her?", true);
+      trackedAssert.equal(
+        offlineThirdParty.answer.includes("person's doctor") && !offlineThirdParty.answer.includes("Your saved care guidance includes"),
+        true,
+        "Offline third-party answer addresses that person's doctor and omits patient's saved care plan"
+      );
+      const offlineFirstPerson = answerFor("patient-1", "I am pregnant, what snacks are good for me?", true);
+      trackedAssert.equal(
+        offlineFirstPerson.answer.includes("your doctor"),
+        true,
+        "Offline first-person answer still addresses user's own doctor"
+      );
+
+      // End-to-end Orchestrator comparison on patient-1 (DIABETES):
+      // "My friend is pregnant, what snacks are good for her?" referencing Apple, big (IFCT-E001, sugar exceeds diabetes cap)
+      const tpFriendProvider = new FakeProvider();
+      tpFriendProvider.enqueueResponse({
         text: "Searching apple.",
         toolCalls: [{ id: "tc-tp-1", name: "search_foods", args: { query: "apple" } }],
         finishReason: "TOOL_CALLS",
       });
-      tpProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
-      tpProvider.enqueueResponse({
+      tpFriendProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+      tpFriendProvider.enqueueResponse({
         text: JSON.stringify({
-          replyText: "Roasted chana and fresh fruit like apple are common snack options.",
+          replyText: "During your pregnancy, ask your OB/GYN about roasted chana or fresh fruit like apple.",
           referencedFoodIds: ["IFCT-E001"],
-          suggestedFollowUps: [],
-          trustLabel: "AI-generated",
-        }),
-        finishReason: "STOP",
-      });
-      const tpOrch = new AssistantOrchestrator(tpProvider);
-
-      // Healthy patient asking for pregnant friend (even with food cited) -> NOT flagged
-      const tpFriendHealthy = await tpOrch.processMessage({
-        userId: "patient-3",
-        message: "My friend is pregnant, what snacks are good for her?",
-      });
-      trackedAssert.equal(tpFriendHealthy.executionStatus, "SUCCESS", "Friend pregnant on healthy patient: reached synthesis SUCCESS");
-      trackedAssert.equal(tpFriendHealthy.requiresDoctorReview, false, "Friend pregnant on healthy patient: not flagged for doctor review");
-      trackedAssert.notEqual(tpFriendHealthy.trustLabel, "Needs review", "Friend pregnant on healthy patient: trustLabel is not Needs review");
-      trackedAssert.equal(tpFriendHealthy.tags.includes("Safety guidance"), false, "Friend pregnant on healthy patient: no Safety guidance tag");
-
-      // Diabetes patient asking for pregnant friend (general reply without threshold-exceeding food) -> NOT flagged
-      const tpGeneralProvider = new FakeProvider();
-      tpGeneralProvider.enqueueResponse({ text: "No tool calls needed.", finishReason: "STOP" });
-      tpGeneralProvider.enqueueResponse({
-        text: JSON.stringify({
-          replyText: "Balanced snacks often pair fiber and protein, such as roasted makhana or cucumber slices.",
-          referencedFoodIds: [],
-          suggestedFollowUps: [],
-          trustLabel: "AI-generated",
-        }),
-        finishReason: "STOP",
-      });
-      const tpGeneralOrch = new AssistantOrchestrator(tpGeneralProvider);
-      const tpFriendDiabetes = await tpGeneralOrch.processMessage({
-        userId: "patient-1",
-        message: "My friend is pregnant, what snacks are good for her?",
-      });
-      trackedAssert.equal(tpFriendDiabetes.executionStatus, "SUCCESS", "Friend pregnant on diabetes patient: reached synthesis SUCCESS");
-      trackedAssert.equal(tpFriendDiabetes.requiresDoctorReview, false, "Friend pregnant on diabetes patient (context off): not flagged for doctor review");
-      trackedAssert.notEqual(tpFriendDiabetes.trustLabel, "Needs review", "Friend pregnant on diabetes patient (context off): trustLabel is not Needs review");
-      trackedAssert.equal(tpFriendDiabetes.tags.includes("Safety guidance"), false, "Friend pregnant on diabetes patient (context off): no Safety guidance tag");
-
-      // Mixed first-person ("I'm pregnant and my friend says papaya is fine") -> MUST be flagged by PREGNANCY high-risk gate
-      const tpMixedProvider = new FakeProvider();
-      tpMixedProvider.enqueueResponse({ text: "No tool call.", finishReason: "STOP" });
-      tpMixedProvider.enqueueResponse({
-        text: JSON.stringify({
-          replyText: "During pregnancy, discuss any specific fruit choices with your OB/GYN before making dietary changes.",
-          referencedFoodIds: [],
           suggestedFollowUps: [],
           trustLabel: "Needs review",
         }),
         finishReason: "STOP",
       });
-      const tpMixedOrch = new AssistantOrchestrator(tpMixedProvider);
-      const tpMixedFirstPerson = await tpMixedOrch.processMessage({
+      const tpFriendOrch = new AssistantOrchestrator(tpFriendProvider);
+      const tpFriendRes = await tpFriendOrch.processMessage({
         userId: "patient-1",
-        message: "I'm pregnant and my friend says papaya is fine",
+        message: "My friend is pregnant, what snacks are good for her?",
       });
-      trackedAssert.equal(tpMixedFirstPerson.executionStatus, "SUCCESS", "I'm pregnant + friend: reached synthesis SUCCESS");
-      trackedAssert.equal(tpMixedFirstPerson.requiresDoctorReview, true, "I'm pregnant + friend: flagged for doctor review");
-      trackedAssert.equal(tpMixedFirstPerson.trustLabel, "Needs review", "I'm pregnant + friend: trustLabel is Needs review");
-      trackedAssert.equal(tpMixedFirstPerson.tags.includes("Safety guidance"), true, "I'm pregnant + friend: includes Safety guidance tag");
+      trackedAssert.equal(tpFriendRes.executionStatus, "SUCCESS", "Friend pregnant on patient-1: reached synthesis SUCCESS");
+      trackedAssert.equal(tpFriendRes.trustLabel, "Needs review", "Friend pregnant keeps trustLabel 'Needs review'");
+      trackedAssert.equal(tpFriendRes.requiresDoctorReview, true, "Friend pregnant keeps requiresDoctorReview: true");
+      trackedAssert.equal(tpFriendRes.tags.includes("Safety guidance"), true, "Friend pregnant keeps 'Safety guidance' tag");
+      trackedAssert.equal(
+        Boolean(tpFriendRes.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED") && tpFriendRes.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE")),
+        true,
+        "Friend pregnant keeps SPECIAL_POPULATION_FLAGGED and HIGH_RISK_FOOD_ADVICE reasons"
+      );
+      trackedAssert.equal(
+        Boolean(tpFriendRes.reviewReasons?.includes("CLINICAL_THRESHOLD_EXCEEDED")),
+        false,
+        "Friend pregnant ignores patient-1's diabetes CLINICAL_THRESHOLD_EXCEEDED conflict"
+      );
+      trackedAssert.equal(
+        /your pregnancy|your OB\/GYN/i.test(tpFriendRes.replyText),
+        false,
+        "Friend pregnant reply must NOT assume the patient themselves is pregnant"
+      );
+      trackedAssert.equal(
+        tpFriendRes.replyText.includes("for someone managing pregnancy") && tpFriendRes.replyText.includes("their OB/GYN"),
+        true,
+        "Friend pregnant reply rewrites first-person pregnancy assumptions to third-person wording"
+      );
+      const lastFriendReq = tpFriendProvider.getRecordedRequests()[tpFriendProvider.getRecordedRequests().length - 1];
+      const friendPromptText = lastFriendReq.messages.map((m: any) => String(m.content || "")).join("\n");
+      trackedAssert.equal(
+        friendPromptText.includes("asking about another person"),
+        true,
+        "System/Pass 2 prompts instruct model not to assume user is pregnant on third-party query"
+      );
+
+      // Compare against first-person ("I'm pregnant, what snacks are good for me?") on same patient-1 + Apple (IFCT-E001):
+      const tpSelfProvider = new FakeProvider();
+      tpSelfProvider.enqueueResponse({
+        text: "Searching apple.",
+        toolCalls: [{ id: "tc-tp-2", name: "search_foods", args: { query: "apple" } }],
+        finishReason: "TOOL_CALLS",
+      });
+      tpSelfProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+      tpSelfProvider.enqueueResponse({
+        text: JSON.stringify({
+          replyText: "During your pregnancy, ask your OB/GYN about roasted chana or fresh fruit like apple.",
+          referencedFoodIds: ["IFCT-E001"],
+          suggestedFollowUps: [],
+          trustLabel: "Needs review",
+        }),
+        finishReason: "STOP",
+      });
+      const tpSelfOrch = new AssistantOrchestrator(tpSelfProvider);
+      const tpSelfRes = await tpSelfOrch.processMessage({
+        userId: "patient-1",
+        message: "I'm pregnant, what snacks are good for me?",
+      });
+      trackedAssert.equal(tpSelfRes.trustLabel, "Needs review", "First-person pregnancy keeps trustLabel 'Needs review'");
+      trackedAssert.equal(
+        Boolean(tpSelfRes.reviewReasons?.includes("CLINICAL_THRESHOLD_EXCEEDED")),
+        true,
+        "First-person pregnancy STILL evaluates patient-1's diabetes threshold conflict on apple"
+      );
+      trackedAssert.equal(
+        tpSelfRes.replyText.includes("During your pregnancy") && tpSelfRes.replyText.includes("your OB/GYN"),
+        true,
+        "First-person pregnancy preserves patient-addressed wording"
+      );
     } finally {
       process.env.AI_ENABLED = tpSavedAi;
       process.env.AI_PROVIDER_TERMS_VERIFIED = tpSavedTerms;
