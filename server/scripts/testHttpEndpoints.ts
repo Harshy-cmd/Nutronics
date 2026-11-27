@@ -415,12 +415,35 @@ async function runHttpTests() {
     }
     console.log('✓ Doctor request for unassigned patient details rejected with 403 Forbidden');
 
-    // Verification Queue Scoping: Unassigned patient's pending chat items must be absent from queue
+    // Verification Queue Scoping: Unassigned patient's pending chat & review_queue items must be absent from queue
     db.prepare(`
       INSERT INTO chat(user_id, question, answer, status)
       VALUES(?,?,?,'PENDING')
     `).run(unassignedPatientId, 'Is ginger safe for me?', 'Ginger is generally safe in culinary amounts.');
     const unassignedChatId = (db.prepare('SELECT last_insert_rowid() as id').get() as any).id;
+
+    const { chatRepository } = await import('../src/db/repositories/chatRepository.js');
+    const unassignedConvId = chatRepository.createConversation(unassignedPatientId);
+    const unassignedQId = chatRepository.addMessage({
+      conversationId: unassignedConvId,
+      userId: unassignedPatientId,
+      role: 'user',
+      content: 'Is ginger safe for me?',
+    });
+    const unassignedMsgId = chatRepository.addMessage({
+      conversationId: unassignedConvId,
+      userId: unassignedPatientId,
+      role: 'assistant',
+      content: 'Ginger can be reviewed with your care team.',
+      trustLabel: 'Needs review',
+    });
+    chatRepository.enqueueMessageReview({
+      userId: unassignedPatientId,
+      conversationId: unassignedConvId,
+      messageId: unassignedMsgId,
+      questionMessageId: unassignedQId,
+      reviewReasons: ['SPECIAL_POPULATION_FLAGGED'],
+    });
 
     const queueBeforeAssignRes = await fetch(`http://localhost:${port}/api/doctor/verification-queue`, {
       headers: { Authorization: `Bearer ${doctorToken}` },

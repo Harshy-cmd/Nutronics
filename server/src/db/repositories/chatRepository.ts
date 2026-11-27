@@ -471,6 +471,21 @@ export const chatRepository = {
     });
   },
 
+  /**
+   * Counts distinct pending MESSAGE review_queue items for patients assigned to doctorId
+   * (matching getDoctorReviews(doctorId, 'PENDING') grouping by item_id).
+   */
+  getDoctorPendingReviewCount(doctorId: string): number {
+    const row = db.prepare(`
+      SELECT COUNT(DISTINCT rq.item_id) AS n
+      FROM review_queue rq
+      JOIN users u ON u.id = rq.user_id
+      JOIN doctor_patient_assignments dpa ON dpa.patient_id = rq.user_id
+      WHERE dpa.doctor_id = ? AND rq.item_type = 'MESSAGE' AND rq.status = 'PENDING'
+    `).get(doctorId) as { n?: number } | undefined;
+    return row?.n ?? 0;
+  },
+
   approveDoctorReview(params: {
     doctorId: string;
     targetId: string | number;

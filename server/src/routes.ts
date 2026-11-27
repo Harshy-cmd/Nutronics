@@ -37,14 +37,7 @@ export function attachRoutes(app: Express) {
     }));
     res.json({
       patients,
-      queue:
-        get(
-          `SELECT COUNT(*) n 
-           FROM chat c 
-           JOIN doctor_patient_assignments dpa ON dpa.patient_id = c.user_id 
-           WHERE dpa.doctor_id = ? AND c.status = 'PENDING'`,
-          doctorId,
-        )?.n || 0,
+      queue: doctorId ? chatRepository.getDoctorPendingReviewCount(doctorId) : 0,
     });
   });
 

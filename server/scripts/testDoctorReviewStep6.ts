@@ -1079,6 +1079,94 @@ async function runTestSuite() {
     tracked.equal(foundFollowedUpItem.latestEvent?.action, "FOLLOW_UP", "Latest event action is FOLLOW_UP");
     console.log("✓ Section 14 follow-up invariants verified (403 unassigned, 409 non-offline, 400 note limit, HTML stripping, idempotency, patient history safety, queue filtering)");
 
+    // --- SECTION 15: Doctor Dashboard "Awaiting your review" Queue Count ---
+    console.log("\n--- SECTION 15: Doctor Dashboard Pending Review Queue Count ---");
+    // Unassigned Patient B has pending item that must NOT appear in Doctor A's dashboard queue
+    const convDashB = chatRepository.createConversation(patBId);
+    const qDashB = chatRepository.addMessage({ conversationId: convDashB, userId: patBId, role: "user", content: "Pat B dashboard isolation check?" });
+    const aDashB = chatRepository.addMessage({ conversationId: convDashB, userId: patBId, role: "assistant", content: "Pat B pending answer.", trustLabel: "Needs review" });
+    chatRepository.enqueueMessageReview({
+      userId: patBId,
+      conversationId: convDashB,
+      messageId: aDashB,
+      questionMessageId: qDashB,
+      reviewReasons: ["HIGH_RISK_FOOD_ADVICE"],
+      assignedDoctorId: docBId,
+    });
+
+    const resDocADash0 = await fetch(`${baseUrl}/api/doctor/dashboard`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    tracked.equal(resDocADash0.status, 200, "GET /api/doctor/dashboard returns 200");
+    const docADash0 = await resDocADash0.json() as any;
+    const resDocAPending0 = await fetch(`${baseUrl}/api/doctor/reviews?status=PENDING`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    const docAPending0 = await resDocAPending0.json() as any;
+    tracked.equal(
+      docADash0.queue,
+      docAPending0.items.length,
+      "Dashboard queue count matches /api/doctor/reviews?status=PENDING length before multi-reason insert"
+    );
+
+    // Insert ONE message for Patient A with TWO separate review_queue rows (different reason_code, same item_id) -> must increment queue by ONLY 1
+    const qDashA = chatRepository.addMessage({ conversationId: convA, userId: patAId, role: "user", content: "Grouped dashboard queue count check?" });
+    const aDashA = chatRepository.addMessage({ conversationId: convA, userId: patAId, role: "assistant", content: "Two reasons one message.", trustLabel: "Needs review" });
+    chatRepository.enqueueReview({
+      userId: patAId,
+      conversationId: convA,
+      itemType: "MESSAGE",
+      itemId: String(aDashA),
+      questionMessageId: qDashA,
+      reasonCode: "SPECIAL_POPULATION_FLAGGED",
+      flaggedReason: "SPECIAL_POPULATION_FLAGGED",
+      assignedDoctorId: docAId,
+    });
+    chatRepository.enqueueReview({
+      userId: patAId,
+      conversationId: convA,
+      itemType: "MESSAGE",
+      itemId: String(aDashA),
+      questionMessageId: qDashA,
+      reasonCode: "HIGH_RISK_FOOD_ADVICE",
+      flaggedReason: "HIGH_RISK_FOOD_ADVICE",
+      assignedDoctorId: docAId,
+    });
+
+    const resDocADash1 = await fetch(`${baseUrl}/api/doctor/dashboard`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    const docADash1 = await resDocADash1.json() as any;
+    tracked.equal(
+      docADash1.queue,
+      docADash0.queue + 1,
+      "Two pending review_queue rows for the same message count as +1 (grouped by message) on doctor dashboard"
+    );
+
+    // Approving that message decrements dashboard queue back by 1
+    await fetch(`${baseUrl}/api/doctor/reviews/${aDashA}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Approved in Section 15" }),
+    });
+    const resDocADashAfterApprove = await fetch(`${baseUrl}/api/doctor/dashboard`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    const docADashAfterApprove = await resDocADashAfterApprove.json() as any;
+    tracked.equal(docADashAfterApprove.queue, docADash0.queue, "Approving message decrements doctor dashboard queue");
+
+    // Revoking restores pending status and increments dashboard queue back up
+    await fetch(`${baseUrl}/api/doctor/reviews/${aDashA}/revoke`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenDocA}` },
+      body: JSON.stringify({ note: "Revoked in Section 15" }),
+    });
+    const resDocADashAfterRevoke = await fetch(`${baseUrl}/api/doctor/dashboard`, {
+      headers: { Authorization: `Bearer ${tokenDocA}` },
+    });
+    const docADashAfterRevoke = await resDocADashAfterRevoke.json() as any;
+    tracked.equal(docADashAfterRevoke.queue, docADash0.queue + 1, "Revoking approval increments doctor dashboard queue back up");
+
   } finally {
     server.close();
   }
