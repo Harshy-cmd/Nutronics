@@ -2146,6 +2146,91 @@ try {
     process.env.AI_PROVIDER_TERMS_VERIFIED = savedDetTerms;
   }
 
+  // --------------------------------------------------------------------------
+  // [TEST 19] Food Relevance Evidence Labelling in Pass 2 (Item 3)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 19] Food Relevance Evidence Labelling (masala dosa -> Ragi Dosa, biryani, potato palya)");
+  const relSavedAi = process.env.AI_ENABLED;
+  const relSavedTerms = process.env.AI_PROVIDER_TERMS_VERIFIED;
+  process.env.AI_ENABLED = "true";
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+  userRepository.setConsent("patient-1", true, CURRENT_CONSENT_VERSION);
+
+  try {
+    const masalaProvider = new FakeProvider();
+    masalaProvider.enqueueResponse({
+      text: "Searching dosa.",
+      toolCalls: [{ id: "c-dosa", name: "search_foods", args: { query: "dosa" } }],
+      finishReason: "TOOL_CALLS",
+    });
+    masalaProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+    masalaProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText:
+          "Masala dosa is not in the clinical database; the closest match is Ragi Dosa (1 dosa, 60g): 159.9 kcal, 3 g protein, 28.3 g carbs.",
+        referencedFoodIds: ["food-003"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+
+    const masalaOrch = new AssistantOrchestrator(masalaProvider);
+    const masalaResp = await masalaOrch.processMessage({
+      userId: "patient-1",
+      message: "I love making Sunday masala dosa with potato palya and coconut chutney. How can I tweak it?",
+    });
+    const masalaPass2Reqs = masalaProvider.getRecordedRequests();
+    const masalaPass2Prompt = masalaPass2Reqs[masalaPass2Reqs.length - 1].messages
+      .map((m) => m.content)
+      .join("\n");
+    trackedAssert(
+      masalaPass2Prompt.includes("CLOSEST MATCH, NOT THE REQUESTED FOOD"),
+      "Pass 2 evidence labels Ragi Dosa as 'CLOSEST MATCH, NOT THE REQUESTED FOOD' for masala dosa question"
+    );
+    trackedAssert(
+      masalaPass2Prompt.includes("Ragi Dosa"),
+      "Pass 2 evidence identifies the matched food name (Ragi Dosa)"
+    );
+    trackedAssert(
+      masalaResp.replyText.includes("Ragi Dosa"),
+      "Orchestrator preserves closest-match clarification in final reply"
+    );
+
+    const biryaniProvider = new FakeProvider();
+    biryaniProvider.enqueueResponse({
+      text: "Searching biryani.",
+      toolCalls: [{ id: "c-biryani", name: "search_foods", args: { query: "biryani" } }],
+      finishReason: "TOOL_CALLS",
+    });
+    biryaniProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+    biryaniProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "Nutritional information is not available for biryani in the clinical database.",
+        referencedFoodIds: [],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const biryaniOrch = new AssistantOrchestrator(biryaniProvider);
+    await biryaniOrch.processMessage({
+      userId: "patient-1",
+      message: "How do I eat biryani and sweets without spiking my sugar?",
+    });
+    const biryaniPass2Reqs = biryaniProvider.getRecordedRequests();
+    const biryaniPass2Prompt = biryaniPass2Reqs[biryaniPass2Reqs.length - 1].messages
+      .map((m) => m.content)
+      .join("\n");
+    trackedAssert(
+      biryaniPass2Prompt.includes("Food not found in clinical database."),
+      "Biryani search produces NOT_FOUND evidence in Pass 2"
+    );
+  } finally {
+    process.env.AI_ENABLED = relSavedAi;
+    process.env.AI_PROVIDER_TERMS_VERIFIED = relSavedTerms;
+  }
+
   console.log("\n=======================================================");
   console.log("✓ ALL 1C-II-A.2 ASSISTANT ORCHESTRATOR ASSERTIONS PASSED");
   console.log(`✓ Total assertions executed and passed: ${totalAssertions}`);

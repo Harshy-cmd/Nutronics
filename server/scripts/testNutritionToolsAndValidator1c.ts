@@ -737,6 +737,85 @@ try {
   trackedAssert(recorded !== undefined, "Request must be recorded");
   trackedAssert.equal(recorded.messages[0].content, "Can I eat oats?", "Recorded request message must match");
 
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 12] Food Search Relevance Evaluation (masala dosa, biryani, potato palya)");
+
+  const { evaluateFoodMatchRelevance } = await import("../src/services/nutrition/foodRelevance.js");
+
+  const masalaVsRagi = evaluateFoodMatchRelevance({
+    foodName: "Ragi Dosa",
+    foodCategory: "Cereals and Millets",
+    query: "masala dosa",
+    userQuestion: "Can I eat masala dosa?",
+  });
+  trackedAssert.equal(masalaVsRagi.relevance, "CLOSEST_MATCH", "masala dosa vs Ragi Dosa is CLOSEST_MATCH");
+
+  const genericDosaQuestionMasala = evaluateFoodMatchRelevance({
+    foodName: "Ragi Dosa",
+    foodCategory: "Cereals and Millets",
+    query: "dosa",
+    userQuestion: "I love making Sunday masala dosa with potato palya and coconut chutney",
+  });
+  trackedAssert.equal(genericDosaQuestionMasala.relevance, "CLOSEST_MATCH", "query='dosa' with question asking 'masala dosa' flags Ragi Dosa as CLOSEST_MATCH");
+
+  const biryaniVsPulao = evaluateFoodMatchRelevance({
+    foodName: "Vegetable Pulao",
+    foodCategory: "Rice Dishes",
+    query: "biryani",
+    userQuestion: "How do I enjoy biryani and sweets?",
+  });
+  trackedAssert.equal(biryaniVsPulao.relevance, "NO_OVERLAP", "biryani vs Vegetable Pulao has NO_OVERLAP (triggers NOT_FOUND)");
+
+  const palyaVsSweetPotato = evaluateFoodMatchRelevance({
+    foodName: "Sweet Potato",
+    foodCategory: "Roots and Tubers",
+    query: "potato palya",
+    userQuestion: "How can I tweak masala dosa with potato palya?",
+  });
+  trackedAssert.equal(palyaVsSweetPotato.relevance, "CLOSEST_MATCH", "potato palya vs Sweet Potato is CLOSEST_MATCH");
+
+  const palyaVsIdli = evaluateFoodMatchRelevance({
+    foodName: "Steamed Idli",
+    foodCategory: "Cereals and Millets",
+    query: "potato palya",
+    userQuestion: "How many calories in potato palya?",
+  });
+  trackedAssert.equal(palyaVsIdli.relevance, "NO_OVERLAP", "potato palya vs Steamed Idli has NO_OVERLAP");
+
+  const idliExact = evaluateFoodMatchRelevance({
+    foodName: "Steamed Idli",
+    foodCategory: "Cereals and Millets",
+    query: "idli",
+    userQuestion: "Low-sodium breakfast swap for idli",
+  });
+  trackedAssert.equal(idliExact.relevance, "EXACT_MATCH", "idli vs Steamed Idli remains EXACT_MATCH");
+
+  const masalaContextTools = createNutritionTools({
+    userId: "patient-1",
+    allowPatientContext: true,
+    userQuestion: "I love making Sunday masala dosa with potato palya and coconut chutney for the family.",
+  });
+
+  const dosaSearchRes = await masalaContextTools.search_foods({ query: "dosa" });
+  trackedAssert.equal(dosaSearchRes.status, "CLOSEST_MATCH", "search_foods('dosa') for masala dosa question returns CLOSEST_MATCH");
+  trackedAssert.equal(
+    dosaSearchRes.closestMatchNotice,
+    "CLOSEST MATCH, NOT THE REQUESTED FOOD",
+    "search_foods attaches CLOSEST MATCH notice"
+  );
+
+  const biryaniSearchRes = await masalaContextTools.search_foods({ query: "biryani" });
+  trackedAssert.equal(biryaniSearchRes.status, "NOT_FOUND", "search_foods('biryani') returns NOT_FOUND");
+
+  const potatoSearchRes = await masalaContextTools.search_foods({ query: "potato" });
+  trackedAssert.equal(potatoSearchRes.status, "CLOSEST_MATCH", "search_foods('potato') for potato palya question returns CLOSEST_MATCH");
+
+  const palyaDirectSearchRes = await masalaContextTools.search_foods({ query: "potato palya" });
+  trackedAssert(
+    palyaDirectSearchRes.status === "NOT_FOUND" || palyaDirectSearchRes.status === "CLOSEST_MATCH",
+    "search_foods('potato palya') returns NOT_FOUND or CLOSEST_MATCH (never EXACT_MATCH)"
+  );
+
   console.log("\n=======================================================");
   console.log("✓ ALL 1C-I NUTRITION TOOLS & VALIDATOR ASSERTIONS PASSED");
   console.log(`✓ Total assertions executed and passed: ${totalAssertions}`);

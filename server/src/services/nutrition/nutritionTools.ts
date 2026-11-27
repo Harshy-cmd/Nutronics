@@ -2,6 +2,7 @@ import { z } from "zod";
 import { foodRepository, FoodItem } from "../../db/repositories/foodRepository.js";
 import { userRepository, ParsedUser } from "../../db/repositories/userRepository.js";
 import { checkAllergyConflicts, CanonicalAllergen } from "../thresholdEngine.js";
+import { evaluateFoodMatchRelevance } from "./foodRelevance.js";
 
 // Helper to wrap database strings in untrusted data delimiters
 export function wrapUntrusted(text: string | null | undefined): string {
@@ -53,6 +54,7 @@ export type GetApprovedDietPlanInput = z.infer<typeof getApprovedDietPlanSchema>
 export interface NutritionToolContext {
   userId: string;
   allowPatientContext: boolean;
+  userQuestion?: string;
 }
 
 // --------------------------------------------------------------------------
@@ -68,9 +70,31 @@ export function createNutritionTools(context: NutritionToolContext) {
      */
     async search_foods(input: SearchFoodsInput) {
       const parsed = searchFoodsSchema.parse(input);
-      const results = foodRepository.searchFoods(parsed.query, parsed.limit);
+      const rawResults = foodRepository.searchFoods(parsed.query, parsed.limit);
 
-      if (results.length === 0) {
+      if (rawResults.length === 0) {
+        return {
+          status: "NOT_FOUND",
+          query: parsed.query,
+          items: [],
+          message: "No verified foods found matching query.",
+        };
+      }
+
+      // Filter out irrelevant (NO_OVERLAP) results and classify EXACT_MATCH vs CLOSEST_MATCH
+      const evaluated = rawResults
+        .map((r) => ({
+          item: r,
+          relevance: evaluateFoodMatchRelevance({
+            foodName: r.name,
+            foodCategory: r.category,
+            query: parsed.query,
+            userQuestion: context.userQuestion,
+          }),
+        }))
+        .filter((entry) => entry.relevance.relevance !== "NO_OVERLAP");
+
+      if (evaluated.length === 0) {
         return {
           status: "NOT_FOUND",
           query: parsed.query,
@@ -82,12 +106,12 @@ export function createNutritionTools(context: NutritionToolContext) {
       // Check for ambiguity: multiple items where user query is generic or multiple categories match
       const genericTerms = new Set(["rice", "dal", "bread", "oil", "curry", "milk", "sweet"]);
       const isGeneric = genericTerms.has(parsed.query.toLowerCase().trim());
-      if (isGeneric && results.length >= 3) {
+      if (isGeneric && evaluated.length >= 3) {
         return {
           status: "AMBIGUOUS",
           query: parsed.query,
           message: `Query "${parsed.query}" matches multiple distinct foods. Top options listed below.`,
-          candidates: results.slice(0, 3).map((r) => ({
+          candidates: evaluated.slice(0, 3).map(({ item: r }) => ({
             id: r.id,
             name: wrapUntrusted(r.name),
             category: wrapUntrusted(r.category),
@@ -97,14 +121,20 @@ export function createNutritionTools(context: NutritionToolContext) {
         };
       }
 
+      const topIsClosestOnly = evaluated[0].relevance.relevance === "CLOSEST_MATCH" &&
+        !evaluated.some((e) => e.relevance.relevance === "EXACT_MATCH");
+
       return {
-        status: "FOUND",
+        status: topIsClosestOnly ? "CLOSEST_MATCH" : "FOUND",
+        matchQuality: topIsClosestOnly ? "CLOSEST_MATCH" : "EXACT_MATCH",
+        closestMatchNotice: topIsClosestOnly ? "CLOSEST MATCH, NOT THE REQUESTED FOOD" : undefined,
         query: parsed.query,
-        count: results.length,
-        items: results.map((r) => ({
+        count: evaluated.length,
+        items: evaluated.map(({ item: r, relevance }) => ({
           id: r.id,
           name: wrapUntrusted(r.name),
           category: wrapUntrusted(r.category),
+          matchQuality: relevance.relevance,
           servingSize: wrapUntrusted(r.servingSize),
           servingGrams: r.servingGrams,
           source: r.source,

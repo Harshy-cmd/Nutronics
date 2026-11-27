@@ -146,7 +146,8 @@ export class AssistantOrchestrator {
    * Strictly avoids model-generated text and includes verified numbers, portions, and sources.
    */
   private formatVerifiedToolEvidence(
-    executed: { toolName: string; args: any; result: any }[]
+    executed: { toolName: string; args: any; result: any }[],
+    closestMatchFoodIds: Set<string> = new Set()
   ): string {
     if (!executed || executed.length === 0) {
       return "No tool results available.";
@@ -159,7 +160,9 @@ export class AssistantOrchestrator {
 
       if (toolName === "get_food_nutrition" && result.status === "SUCCESS") {
         const grams = result.grams ?? result.portionRequested?.effectiveGrams ?? 100;
+        const isClosest = closestMatchFoodIds.has(result.food_id);
         const lines: string[] = [
+          ...(isClosest ? [`CLOSEST MATCH, NOT THE REQUESTED FOOD:`] : []),
           `Tool: get_food_nutrition`,
           `  Food ID: ${result.food_id}`,
           `  Name: ${result.name}`,
@@ -181,10 +184,12 @@ export class AssistantOrchestrator {
         sections.push(lines.join("\n"));
       } else if (
         toolName === "search_foods" &&
-        (result.status === "FOUND" || result.status === "SUCCESS") &&
+        (result.status === "FOUND" || result.status === "CLOSEST_MATCH" || result.status === "SUCCESS") &&
         result.items
       ) {
+        const isClosestSearch = result.status === "CLOSEST_MATCH" || result.matchQuality === "CLOSEST_MATCH";
         const lines: string[] = [
+          ...(isClosestSearch ? [`CLOSEST MATCH, NOT THE REQUESTED FOOD (query: "${args?.query || result.query}"):`] : []),
           `Tool: search_foods (query: "${args?.query || result.query}")`,
         ];
         for (const item of result.items) {
@@ -197,8 +202,9 @@ export class AssistantOrchestrator {
           if (typeof item.proteinG === "number") nutStrs.push(`protein: ${item.proteinG} g`);
           if (typeof item.carbsG === "number") nutStrs.push(`carbs: ${item.carbsG} g`);
           const nutDisplay = nutStrs.length > 0 ? ` [${nutStrs.join(", ")}]` : "";
+          const itemLabel = item.matchQuality === "CLOSEST_MATCH" ? " [CLOSEST MATCH, NOT THE REQUESTED FOOD]" : "";
           lines.push(
-            `  Food ID: ${item.id}, Name: ${item.name}, Serving: ${item.servingSize || "100g"}, Portion basis: ${itemGrams} g, Source: ${item.source}${nutDisplay}`
+            `  Food ID: ${item.id}, Name: ${item.name}${itemLabel}, Serving: ${item.servingSize || "100g"}, Portion basis: ${itemGrams} g, Source: ${item.source}${nutDisplay}`
           );
         }
         sections.push(lines.join("\n"));
@@ -318,10 +324,15 @@ export class AssistantOrchestrator {
     }));
 
     // STEP 7: Pass 1 - Tool Execution Loop (Cap at 4 iterations)
-    const tools = createNutritionTools({ userId, allowPatientContext: allowContext });
+    const tools = createNutritionTools({
+      userId,
+      allowPatientContext: allowContext,
+      userQuestion: message,
+    });
     const toolGroundTruths: NutrientGroundTruth[] = [];
     const derivedGroundTruths: DerivedMetricGroundTruth[] = [];
     const referencedFoodIds: Set<string> = new Set();
+    const closestMatchFoodIds: Set<string> = new Set();
     let hasUnverifiedOrEstimatedFood = false;
 
     const systemPrompt = buildSystemPrompt({
@@ -518,9 +529,18 @@ export class AssistantOrchestrator {
                 hasUnverifiedOrEstimatedFood = true;
               }
             }
-          } else if (toolResult && toolResult.status === "FOUND" && toolResult.items) {
+          } else if (
+            toolResult &&
+            (toolResult.status === "FOUND" || toolResult.status === "CLOSEST_MATCH") &&
+            toolResult.items
+          ) {
             for (const item of toolResult.items) {
-              if (item.id) referencedFoodIds.add(item.id);
+              if (item.id) {
+                referencedFoodIds.add(item.id);
+                if (toolResult.status === "CLOSEST_MATCH" || item.matchQuality === "CLOSEST_MATCH") {
+                  closestMatchFoodIds.add(item.id);
+                }
+              }
               if (item.isEstimated) hasUnverifiedOrEstimatedFood = true;
               const itemGrams = item.nutrientBasis === "per_serving" ? (item.servingGrams || 100) : 100;
               if (typeof item.calories === "number") {
@@ -567,7 +587,10 @@ export class AssistantOrchestrator {
         throw timeoutErr;
       }
 
-      const toolEvidenceText = this.formatVerifiedToolEvidence(executedToolResults);
+      const toolEvidenceText = this.formatVerifiedToolEvidence(
+        executedToolResults,
+        closestMatchFoodIds
+      );
 
       const synthesisPrompt = `USER QUESTION:
 ${redactedUserMsg.redactedText}
