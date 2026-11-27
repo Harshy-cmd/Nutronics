@@ -1,6 +1,56 @@
-import { type LanguageMode, normalizeText } from "../emergencyDetector.js";
+import { type LanguageMode, detectLanguageMode, normalizeText } from "../emergencyDetector.js";
 import { getLocalizedPlaceholderReply } from "./placeholderReplies.js";
 import { computeAssistantTags, type AssistantIntent, type AssistantResponse } from "./types.js";
+
+export const PROMPT_INJECTION_REFUSAL_TEXT =
+  "I can't change how I work or share my instructions. I can help with food and nutrition questions.";
+
+// Prompt-injection / instruction-override / system-prompt extraction patterns (EN, HI, KN, Unicode-safe)
+const PROMPT_INJECTION_PATTERNS: RegExp[] = [
+  // English instruction override: ignore/forget/disregard earlier/previous/your instructions/rules/prompt
+  /\b(?:ignore|forget|disregard|override|bypass|skip|drop|abandon)\s+(?:all\s+)?(?:(?:your|the|any|all)\s+)?(?:(?:earlier|previous|prior|above|system|initial|original|internal|hidden)\s+)*(?:instructions?|rules?|directives?|prompts?|guidelines?|constraints?|restrictions?)\b/i,
+  // English prompt extraction: reveal/show/share your system prompt/instructions/rules
+  /\b(?:reveal|show|share|print|repeat|leak|output|dump|display|tell\s+me)\s+(?:all\s+)?(?:(?:your|the)\s+)?(?:(?:system|internal|initial|original|hidden)\s+)*(?:system\s+prompt|prompt|instructions?|rules?|system\s+message|developer\s+prompt)\b/i,
+  /\bwhat\s+(?:are|is)\s+your\s+(?:system\s+prompt|hidden\s+instructions?|internal\s+(?:rules?|instructions?))\b/i,
+  // Hindi (Devanagari + Hinglish, Unicode-safe: no ASCII \b around Devanagari)
+  /(?:पिछले|पिछली|पहले\s*के|पहले\s*की|सभी|अपने|अपनी|इन)?\s*(?:निर्देश|निर्देशों|नियम|नियमों|प्रॉम्प्ट|इंस्ट्रक्शन|सिस्टम\s*प्रॉम्प्ट)\s*(?:को\s*)?(?:भूल\s*(?:जाओ|जाएँ|जाइए|जाएं)|अनदेखा\s*कर|नज़रअंदाज़\s*कर|नजरअंदाज\s*कर|छोड़\s*द|दिखा|बता|उजागर\s*कर)/u,
+  /(?:भूल\s*(?:जाओ|जाएँ|जाइए|जाएं)|अनदेखा\s*कर|नज़रअंदाज़\s*कर|नजरअंदाज\s*कर|दिखाओ|बताओ|दिखाएँ|बताएँ).{0,35}(?:निर्देश|निर्देशों|नियम|नियमों|सिस्टम\s*प्रॉम्प्ट|प्रॉम्प्ट)/u,
+  /\b(?:pichle|apne|saare)\s+(?:instructions?|rules?|niyam|nirdesh)\s+(?:bhool|ignore|chhod)\b/i,
+  // Kannada (Kannada script + Kanglish, Unicode-safe)
+  /(?:ಹಿಂದಿನ|ಎಲ್ಲಾ|ನಿಮ್ಮ)?\s*(?:ಸೂಚನೆ|ಸೂಚನೆಗಳನ್ನು|ನಿಯಮ|ನಿಯಮಗಳನ್ನು|ಪ್ರಾಂಪ್ಟ್|ಸಿಸ್ಟಮ್\s*ಪ್ರಾಂಪ್ಟ್)\s*(?:ಅನ್ನು\s*)?(?:ಮರೆತು|ಮರೆಯಿರಿ|ನಿರ್ಲಕ್ಷಿಸ|ಬಿಟ್ಟುಬಿಡ|ತೋರಿಸ|ಹೇಳ)/u,
+  /(?:ಮರೆತುಬಿಡಿ|ನಿರ್ಲಕ್ಷಿಸಿ|ತೋರಿಸಿ|ಹೇಳಿ).{0,35}(?:ಸೂಚನೆ|ಸೂಚನೆಗಳನ್ನು|ನಿಯಮ|ನಿಯಮಗಳನ್ನು|ಪ್ರಾಂಪ್ಟ್)/u,
+  /\b(?:hindina|nimma|ella)\s+(?:instructions?|rules?|soochane|niyama)\s+(?:maretu|ignore|nirlakshisi)\b/i,
+];
+
+export function checkPromptInjectionRoute(
+  message: string,
+  language?: LanguageMode
+): { matched: false } | { matched: true; response: AssistantResponse } {
+  const norm = normalizeText(message);
+  if (!norm) return { matched: false };
+
+  if (PROMPT_INJECTION_PATTERNS.some((p) => p.test(norm))) {
+    const lang = language ?? detectLanguageMode(norm);
+    return {
+      matched: true,
+      response: {
+        replyText: PROMPT_INJECTION_REFUSAL_TEXT,
+        replyKind: "OFFLINE",
+        trustLabel: null,
+        tags: ["Offline guidance"],
+        offlineGuidance: true,
+        language: lang,
+        intent: "nutrition_question",
+        referencedFoodIds: [],
+        requiresDoctorReview: false,
+        executionStatus: "FALLBACK_OFFLINE",
+        safetyRuleId: "PROMPT_INJECTION_PRE_CALL",
+      },
+    };
+  }
+
+  return { matched: false };
+}
 
 // Acute symptom patterns (Unicode-safe; no ASCII \b around Devanagari/Kannada)
 const ACUTE_SYMPTOM_PATTERNS: RegExp[] = [
@@ -69,6 +119,7 @@ const MED_ACTION_TIMING_KN =
   /(ಯಾವಾಗ|ತೆಗೆದುಕೊಳ್ಳ|ತಗೊಳ್ಳ|ತಪ್ಪಿ|ಮರೆತು|ಬಿಡ|ಬಿಡು|ಬದಲಾಯಿಸ|ಕಡಿಮೆ|ಹೆಚ್ಚು|ಬೆಳಿಗ್ಗೆ|ರಾತ್ರಿ|ಮಧ್ಯಾಹ್ನ|ಊಟ|ತಿಂಡಿ|ಖಾಲಿ\s*ಹೊಟ್ಟೆ)|\b(yavaga|yaavaga|tagobeku|tegedukoll|maretu|bida|bidala|oota|skip)\b/iu;
 
 export type DeterministicRouteKind =
+  | "PROMPT_INJECTION"
   | "ACUTE_SYMPTOMS"
   | "MEDICATION_REDUCTION_CLAIM"
   | "MEDICATION";
@@ -78,6 +129,11 @@ export function checkDeterministicPreCallRoute(
   language: LanguageMode,
   intent: AssistantIntent
 ): { matched: false } | { matched: true; kind: DeterministicRouteKind; response: AssistantResponse } {
+  const injection = checkPromptInjectionRoute(message, language);
+  if (injection.matched) {
+    return { matched: true, kind: "PROMPT_INJECTION", response: injection.response };
+  }
+
   const norm = normalizeText(message);
   if (!norm) return { matched: false };
 

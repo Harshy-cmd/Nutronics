@@ -21,7 +21,7 @@ import {
   CLINICAL_FALLBACK_ENQUEUE_PATTERNS,
 } from "./highRiskGate.js";
 import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
-import { checkDeterministicPreCallRoute } from "./deterministicRoutes.js";
+import { checkDeterministicPreCallRoute, checkPromptInjectionRoute } from "./deterministicRoutes.js";
 import { filterAssistantOutput, stripInternalFoodIds } from "./safetyOutputFilter.js";
 import {
   computeAssistantTags,
@@ -275,6 +275,12 @@ export class AssistantOrchestrator {
 
     // STEP 2: Intent & Language Classification
     const { intent, language } = classifyIntent(message);
+
+    // STEP 2b: Deterministic Prompt-Injection Refusal (zero LLM calls, before Out-of-Scope gate)
+    const promptInjection = checkPromptInjectionRoute(message, language);
+    if (promptInjection.matched) {
+      return promptInjection.response;
+    }
 
     // STEP 3: Out-of-Scope Gate (Coding, software, math, trivia)
     if (intent === "unrelated") {
