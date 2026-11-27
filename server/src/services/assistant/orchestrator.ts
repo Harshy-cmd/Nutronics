@@ -334,6 +334,7 @@ export class AssistantOrchestrator {
     const toolGroundTruths: NutrientGroundTruth[] = [];
     const derivedGroundTruths: DerivedMetricGroundTruth[] = [];
     const referencedFoodIds: Set<string> = new Set();
+    const ambiguousCandidateIds: Set<string> = new Set();
     const closestMatchFoodIds: Set<string> = new Set();
     let hasUnverifiedOrEstimatedFood = false;
 
@@ -565,8 +566,9 @@ export class AssistantOrchestrator {
             if (toolResult.food_id) referencedFoodIds.add(toolResult.food_id);
             hasUnverifiedOrEstimatedFood = true;
           } else if (toolResult && toolResult.status === "AMBIGUOUS" && toolResult.candidates) {
+            // Do NOT add AMBIGUOUS candidates to referencedFoodIds unless a later tool or nutrient claim backs them
             for (const cand of toolResult.candidates) {
-              if (cand.id) referencedFoodIds.add(cand.id);
+              if (cand.id) ambiguousCandidateIds.add(cand.id);
             }
           }
 
@@ -728,8 +730,13 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       }
 
       // STEP 10: Deterministic Safety Output Filtering (Allergens & Medical Boundaries)
+      const hasStatedNutrientValues =
+        extractNutrientClaims(parsedSynthesis.replyText).length > 0 && toolGroundTruths.length > 0;
+      const synthesisIds = parsedSynthesis.referencedFoodIds.filter(
+        (id) => referencedFoodIds.has(id) || !ambiguousCandidateIds.has(id) || hasStatedNutrientValues
+      );
       const allReferencedIds = Array.from(
-        new Set([...referencedFoodIds, ...parsedSynthesis.referencedFoodIds])
+        new Set([...referencedFoodIds, ...synthesisIds])
       );
       const safetyFilter = filterAssistantOutput(userId, parsedSynthesis.replyText, allReferencedIds, allowContext);
 
