@@ -730,7 +730,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       const allReferencedIds = Array.from(
         new Set([...referencedFoodIds, ...parsedSynthesis.referencedFoodIds])
       );
-      const safetyFilter = filterAssistantOutput(userId, parsedSynthesis.replyText, allReferencedIds);
+      const safetyFilter = filterAssistantOutput(userId, parsedSynthesis.replyText, allReferencedIds, allowContext);
 
       let finalReplyText = parsedSynthesis.replyText;
       if (!safetyFilter.passed) {

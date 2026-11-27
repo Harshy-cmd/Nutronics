@@ -15,9 +15,11 @@ export const UNPERSONALIZED_PROFILE_NOTICE =
 
 export const PASS2_SAFETY_INSTRUCTIONS = `SAFETY AND FORMAT INSTRUCTIONS:
 - Base your final response strictly and solely on the VERIFIED TOOL EVIDENCE provided above.
-- Answer ONLY the specific nutrients or metrics asked about by the user, unless the user explicitly requests a full nutritional breakdown. Do not volunteer an exhaustive list of unasked nutrients.
+- Answer ONLY the specific numbers, nutrients, or metrics requested by the user, unless the user explicitly requests a full nutritional breakdown. Do not volunteer unasked nutrients or unsolicited numbers.
 - State only nutrient quantities explicitly present in the tool evidence for the requested food portion.
-- Do NOT compute totals, cumulative weekly or daily sums, or percentages of limits (e.g. do not multiply daily portions or calculate % of allowances).
+- Do NOT compute totals, cumulative weekly or daily sums, or percentages of limits (e.g. do not multiply daily portions or calculate % of allowances); include a combined total ONLY if both component values and that total are explicitly present in VERIFIED TOOL EVIDENCE.
+- Do NOT give advice on what foods to choose instead or suggest alternatives unless the user asked for substitutes or swaps.
+- Do NOT include warnings or predictions about blood sugar effects (such as saying a food will spike or raise blood sugar).
 - Do NOT state general dietary limits, threshold targets, or allowances unless explicitly provided in the evidence.
 - Maintain a direct, objective clinical tone. Do NOT include conversational greetings (e.g. 'Hello', 'Hi', 'Hope you are well').
 - If the requested food was not found or has unverified data, state clearly that nutritional information is not available.

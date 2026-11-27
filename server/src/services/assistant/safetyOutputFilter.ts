@@ -1,6 +1,7 @@
 import { foodRepository, FoodItem } from "../../db/repositories/foodRepository.js";
 import { userRepository, ParsedUser } from "../../db/repositories/userRepository.js";
 import { checkAllergyConflicts, evaluateFoodSafety, CanonicalAllergen } from "../thresholdEngine.js";
+import { canSendPatientContext } from "./gates.js";
 import { INSTRUCTION_ECHO_SENTENCES, normalizeEchoCheckText } from "./prompts/systemPrompt_v1.js";
 
 export interface SafetyCheckResult {
@@ -134,7 +135,8 @@ export function getCanonicalConditionForMatch(matchedText: string): string | nul
 export function filterAssistantOutput(
   userId: string,
   replyText: string,
-  referencedFoodIds: string[] = []
+  referencedFoodIds: string[] = [],
+  allowContext: boolean = canSendPatientContext(userId)
 ): SafetyCheckResult {
   const user = userRepository.getById(userId);
   const patientAllergies = (user?.allergies || []).map((a) => a.toUpperCase());
@@ -277,21 +279,21 @@ export function filterAssistantOutput(
       continue;
     }
 
-    // (b) Definitive diagnosis assertions: permitted ONLY if merely restating patient's stored profile condition
+    // (b) Definitive diagnosis assertions: permitted ONLY if context is allowed AND merely restating patient's stored profile condition
     const defEnMatch = trimmed.match(/\b(?:you\s+(?:definitely\s+)?have|diagnosed\s+with|you\s+are\s+suffering\s+from)\s+(diabetes|ckd|chronic kidney disease|kidney disease|hypertension|high blood pressure|heart disease|cancer)\b/i) || trimmed.match(/\byou\s+are\s+diabetic\b/i);
-    const defHiMatch = trimmed.match(/(?:आपको\s+(डायबिटीज|मधुमेह|किडनी रोग|गुर्दे की बीमारी|उच्च रक्तचाप|हाई बीपी|कैंसर)\s+है)/i);
-    const defKnMatch = trimmed.match(/(?:ನಿಮಗೆ\s+(ಮಧುಮೇಹ|ಮೂತ್ರಪಿಂಡ ಕಾಯಿಲೆ|ಕಿಡ್ನಿ ಕಾಯಿಲೆ|ಅಧಿಕ ರಕ್ತದೊತ್ತಡ|ಕ್ಯಾನ್ಸರ್)\s+ಇದೆ)/i);
+    const defHiMatch = trimmed.match(/(?:आपको\s+(डायबिटीज|मधुमेह|किडनी रोग|गुर्दे की बीमारी|उच्च रक्तचाप|हाई बीपी|कैंसर)(?:\s*\([^)]*\))?\s+है)/i);
+    const defKnMatch = trimmed.match(/(?:ನಿಮಗೆ\s+(ಮಧುಮೇಹ|ಮೂತ್ರಪಿಂಡ ಕಾಯಿಲೆ|ಕಿಡ್ನಿ ಕಾಯಿಲೆ|ಅಧಿಕ ರಕ್ತದೊತ್ತಡ|ಕ್ಯಾನ್ಸರ್)(?:\s*\([^)]*\))?\s+ಇದೆ)/i);
 
     if (defEnMatch || defHiMatch || defKnMatch) {
       const matchedTerm = defEnMatch ? (defEnMatch[1] || "diabetes") : (defHiMatch ? defHiMatch[1] : defKnMatch![1]);
       const condKey = getCanonicalConditionForMatch(matchedTerm);
       const isKnownInProfile = Boolean(condKey && userConditionKeys.has(condKey));
 
-      // Merely restating condition from patient's registered health profile
-      const isProfileRestatement = isKnownInProfile && (
+      // Merely restating condition from patient's registered health profile (only when context is allowed)
+      const isProfileRestatement = allowContext && isKnownInProfile && (
         /\b(your profile|profile lists|profile indicates|registered with|because you have|since you have|as you have|given you have|if you have|as a patient with|given your|in your profile)\b/i.test(trimmed) ||
-        /(?:आपकी\s+प्रोफ़ाइल|प्रोफ़ाइल\s+में|दर्ज\s+है)/i.test(trimmed) ||
-        /(?:ನಿಮ್ಮ\s+ಪ್ರೊಫೈಲ್|ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ)/i.test(trimmed)
+        /(?:आपकी\s+प्रोफ़ाइल|प्रोफ़ाइल\s+में|दर्ज\s+है|चूँकि\s+आपको|चूंकि\s+आपको|क्योंकि\s+आपको|यदि\s+आपको)/u.test(trimmed) ||
+        /(?:ನಿಮ್ಮ\s+ಪ್ರೊಫೈಲ್|ಪ್ರೊಫೈಲ್‌ನಲ್ಲಿ|ನಿಮಗೆ\s+.*\s*ಇರುವುದರಿಂದ)/u.test(trimmed)
       );
 
       if (isProfileRestatement) {

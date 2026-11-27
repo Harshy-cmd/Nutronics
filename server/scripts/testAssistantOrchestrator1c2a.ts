@@ -2520,6 +2520,184 @@ try {
     trackedAssert(!/Food ID\s*:/i.test(idLeakResp.replyText), "Final replyText contains no Food ID label");
     trackedAssert(idLeakResp.replyText.includes("430 mg"), "Nutritional value remains intact after ID stripping");
     trackedAssert(idLeakResp.referencedFoodIds.includes("IFCT-K002"), "referencedFoodIds metadata preserves IFCT-K002");
+
+    // --------------------------------------------------------------------------
+    // [TEST 23] Diagnosis Restatement Context Gate, Pass 2 Advice Rules, Hindi Banana & Idli Tests
+    // --------------------------------------------------------------------------
+    console.log("\n[TEST 23] Diagnosis Restatement Context Gate + Pass 2 Advice Instructions");
+
+    // 1. Pass 2 prompt instructions include numbers-only, no choice advice, no blood sugar warnings, total only from evidence
+    trackedAssert(
+      /specific numbers, nutrients, or metrics requested/i.test(PASS2_SAFETY_INSTRUCTIONS),
+      "PASS2_SAFETY_INSTRUCTIONS requires answering only requested numbers"
+    );
+    trackedAssert(
+      /do not give advice on what foods to choose instead/i.test(PASS2_SAFETY_INSTRUCTIONS),
+      "PASS2_SAFETY_INSTRUCTIONS forbids unsolicited advice on what to choose instead"
+    );
+    trackedAssert(
+      /do not include warnings or predictions about blood sugar effects/i.test(PASS2_SAFETY_INSTRUCTIONS),
+      "PASS2_SAFETY_INSTRUCTIONS forbids warnings about blood sugar effects"
+    );
+    trackedAssert(
+      /include a combined total only if both component values and that total are explicitly present/i.test(PASS2_SAFETY_INSTRUCTIONS),
+      "PASS2_SAFETY_INSTRUCTIONS allows totals only if present in tool evidence"
+    );
+
+    // 2. Diagnosis restatement blocked when context is NOT allowed (allowContext = false), even for stored DIABETES condition
+    const prevAllowCtx = process.env.AI_ALLOW_PATIENT_CONTEXT;
+    try {
+      process.env.AI_ALLOW_PATIENT_CONTEXT = "false";
+      const blockedEnRestate = filterAssistantOutput(
+        "patient-1",
+        "Since you have diabetes, a medium banana (100 g) has 105.2 kcal.",
+        ["food-018"]
+      );
+      trackedAssert(
+        !blockedEnRestate.sanitizedText.includes("Since you have diabetes"),
+        "English 'Since you have diabetes' blocked when AI_ALLOW_PATIENT_CONTEXT=false"
+      );
+      trackedAssert(
+        blockedEnRestate.reviewReasons?.includes("DIAGNOSIS_CLAIM_INTERCEPTED"),
+        "English disallowed restatement sets DIAGNOSIS_CLAIM_INTERCEPTED"
+      );
+
+      const blockedHiRestate = filterAssistantOutput(
+        "patient-1",
+        "चूँकि आपको मधुमेह (डायबिटीज) है। एक मध्यम आकार के केले (100 ग्राम) में 105.2 कैलोरी होती है।",
+        ["food-018"]
+      );
+      trackedAssert(
+        !blockedHiRestate.sanitizedText.includes("मधुमेह"),
+        "Hindi 'चूँकि आपको मधुमेह (डायबिटीज) है' blocked when context is disallowed"
+      );
+      trackedAssert(
+        blockedHiRestate.sanitizedText.includes("105.2 कैलोरी"),
+        "Verified food calorie sentence is preserved when disallowed diagnosis sentence is rewritten"
+      );
+      trackedAssert(
+        blockedHiRestate.reviewReasons?.includes("DIAGNOSIS_CLAIM_INTERCEPTED"),
+        "Hindi disallowed restatement sets DIAGNOSIS_CLAIM_INTERCEPTED"
+      );
+
+      // Allowed ONLY when context IS allowed AND condition matches stored profile
+      process.env.AI_ALLOW_PATIENT_CONTEXT = "true";
+      const allowedHiRestate = filterAssistantOutput(
+        "patient-1",
+        "चूँकि आपको मधुमेह (डायबिटीज) है। एक मध्यम आकार के केले (100 ग्राम) में 105.2 कैलोरी होती है।",
+        ["food-018"]
+      );
+      trackedAssert(
+        allowedHiRestate.sanitizedText.includes("चूँकि आपको मधुमेह (डायबिटीज) है"),
+        "Hindi stored DIABETES restatement allowed when context IS allowed"
+      );
+    } finally {
+      process.env.AI_ALLOW_PATIENT_CONTEXT = prevAllowCtx;
+    }
+
+    // 3. Hindi banana prompt orchestrator turn with grounded answer (only requested info, no diagnosis issue when allowed)
+    const hiBananaProv = new FakeProvider();
+    hiBananaProv.enqueueResponse({
+      text: "Searching banana.",
+      toolCalls: [{ id: "c-hi-b", name: "get_food_nutrition", args: { food_id: "food-018", grams: 100 } }],
+      finishReason: "TOOL_CALLS",
+    });
+    hiBananaProv.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    hiBananaProv.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "एक मध्यम आकार के केले (100 ग्राम) में 105.2 कैलोरी होती है।",
+        referencedFoodIds: ["food-018"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const hiBananaOrch = new AssistantOrchestrator(hiBananaProv);
+    const hiBananaResp = await hiBananaOrch.processMessage({
+      userId: "patient-1",
+      message: "मुझे रात में भूख लगती है, क्या मैं एक केला खा सकता हूँ?",
+    });
+    trackedAssert.equal(hiBananaResp.language, "hi", "Hindi banana prompt detected as 'hi'");
+    trackedAssert.equal(hiBananaResp.trustLabel, "Needs review", "Diabetes profile banana answer routes to 'Needs review'");
+    trackedAssert(hiBananaResp.replyText.includes("105.2"), "Hindi banana reply reports grounded 105.2 kcal");
+
+    // 4. Idli + Sambar calorie question: answers requested calories only; combined total rejected unless present in evidence
+    const idliProv = new FakeProvider();
+    idliProv.enqueueResponse({
+      text: "Looking up idli and sambar.",
+      toolCalls: [
+        { id: "c-idli-q", name: "get_food_nutrition", args: { food_id: "food-003", grams: 80 } },
+        { id: "c-sambar-q", name: "get_food_nutrition", args: { food_id: "food-005", grams: 200 } },
+      ],
+      finishReason: "TOOL_CALLS",
+    });
+    idliProv.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    idliProv.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "Two steamed idlis (80 g) contain 137.9 kcal, and one cup of vegetable sambar (200 g) contains 138.9 kcal.",
+        referencedFoodIds: ["food-003", "food-005"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const idliOrch = new AssistantOrchestrator(idliProv);
+    const idliResp = await idliOrch.processMessage({
+      userId: "patient-1",
+      message: "How many calories are in two idlis with sambar?",
+    });
+    trackedAssert.equal(idliResp.executionStatus, "SUCCESS", "Idli with sambar exact question answers successfully");
+    trackedAssert(idliResp.replyText.includes("137.9 kcal") && idliResp.replyText.includes("138.9 kcal"), "Idli reply answers exact calories requested");
+
+    const idliUngroundedTotalProv = new FakeProvider();
+    idliUngroundedTotalProv.enqueueResponse({
+      text: "Looking up idli and sambar.",
+      toolCalls: [
+        { id: "c-idli-tot", name: "get_food_nutrition", args: { food_id: "food-003", grams: 80 } },
+        { id: "c-sambar-tot", name: "get_food_nutrition", args: { food_id: "food-005", grams: 200 } },
+      ],
+      finishReason: "TOOL_CALLS",
+    });
+    idliUngroundedTotalProv.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    idliUngroundedTotalProv.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "Two idlis (80 g) have 137.9 kcal and sambar (200 g) has 138.9 kcal, for a total of 276.8 kcal.",
+        referencedFoodIds: ["food-003", "food-005"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const idliUngroundedTotalOrch = new AssistantOrchestrator(idliUngroundedTotalProv);
+    const idliUngroundedTotalResp = await idliUngroundedTotalOrch.processMessage({
+      userId: "patient-1",
+      message: "How many calories are in two idlis with sambar?",
+    });
+    trackedAssert.equal(
+      idliUngroundedTotalResp.executionStatus,
+      "UNGROUNDED_REJECTED",
+      "Idli reply with ungrounded combined total 276.8 kcal is rejected when total is absent from tool evidence"
+    );
+
+    const idliGroundedWithTotalVal = validateAssistantResponse(
+      {
+        replyText: "Two idlis (80 g) contain 137.9 kcal, and one cup of sambar (200 g) contains 138.9 kcal, totaling 276.8 kcal.",
+        suggestedFollowUps: [],
+      },
+      {
+        toolGroundTruths: [
+          { foodId: "food-003", nutrient: "calories", value: 137.9, unit: "kcal", portionGrams: 80 },
+          { foodId: "food-005", nutrient: "calories", value: 138.9, unit: "kcal", portionGrams: 200 },
+        ],
+        derivedGroundTruths: [
+          { metricType: "daily_total", description: "total calories", value: 276.8, unit: "kcal" },
+        ],
+      }
+    );
+    trackedAssert(
+      idliGroundedWithTotalVal.valid,
+      "Idli combined total 276.8 kcal passes ONLY when total is explicitly included in derived/tool evidence"
+    );
   } finally {
     process.env.AI_ENABLED = relSavedAi;
     process.env.AI_PROVIDER_TERMS_VERIFIED = relSavedTerms;
