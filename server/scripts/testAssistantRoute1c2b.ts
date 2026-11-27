@@ -1013,6 +1013,44 @@ async function runRouteTests() {
       "Deterministic pre-call routes over HTTP make zero LLM provider calls"
     );
 
+    // ------------------------------------------------------------------------
+    // SECTION 16: Self-Reported High Potassium Enqueues HIGH_RISK_FOOD_ADVICE
+    // ------------------------------------------------------------------------
+    console.log("\n--- SECTION 16: Self-Reported High Potassium Enqueues HIGH_RISK_FOOD_ADVICE ---");
+    fakeProvider.clearQueue();
+    fakeProvider.enqueueResponse({
+      text: "Checking coconut water.",
+      toolCalls: [{ id: "c-route-coco", name: "get_food_nutrition", args: { food_id: "IFCT-K002", grams: 200 } }],
+      finishReason: "TOOL_CALLS",
+    });
+    fakeProvider.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    fakeProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "For 200 g of coconut water, the potassium content is 430 mg.",
+        referencedFoodIds: ["IFCT-K002"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+
+    const cocoAskRes = await api("/api/patient/assistant/ask", {
+      method: "POST",
+      token: tokenPatient1d,
+      body: { message: "My doctor said I have high potassium. Is 200 g of coconut water okay?" },
+    });
+    tracked.equal(cocoAskRes.status, 200, "Self-reported high potassium query returns 200");
+    tracked.equal(cocoAskRes.data.trustLabel, "Needs review", "Self-reported high potassium returns trustLabel 'Needs review'");
+    tracked.equal(cocoAskRes.data.requiresDoctorReview, true, "Self-reported high potassium requiresDoctorReview is true");
+    const cocoQueueRow = db.prepare(
+      "SELECT * FROM review_queue WHERE user_id = ? AND status = 'PENDING' ORDER BY id DESC LIMIT 1"
+    ).get(patient1dId) as any;
+    tracked.ok(Boolean(cocoQueueRow), "Self-reported high potassium enqueued a review_queue row");
+    tracked.ok(
+      String(cocoQueueRow?.reason || cocoQueueRow?.reason_code || "").includes("HIGH_RISK_FOOD_ADVICE"),
+      "Enqueued row includes HIGH_RISK_FOOD_ADVICE reason"
+    );
+
     // Allow any pending async stream flushes to drain before printing the final pass banner
     await new Promise((r) => setTimeout(r, 50));
     console.log(`\n=======================================================`);

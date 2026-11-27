@@ -2337,6 +2337,135 @@ try {
     });
     trackedAssert.equal(noDataDialysisResp.trustLabel, "Needs review", "Review rule keeps 'Needs review' even with no referenced foods or nutrient numbers");
     trackedAssert.equal(noDataDialysisResp.requiresDoctorReview, true, "Dialysis review flag remains true");
+
+    // --------------------------------------------------------------------------
+    // [TEST 21] Self-Reported Conditions & Lab Concerns -> HIGH_RISK_FOOD_ADVICE
+    // --------------------------------------------------------------------------
+    console.log("\n[TEST 21] Self-Reported Conditions & Lab Concerns (EN, HI, KN + Negative)");
+
+    // 1. Live coconut-water prompt on DIABETES-only profile (patient-1) -> Needs review + HIGH_RISK_FOOD_ADVICE
+    const cocoProvider1 = new FakeProvider();
+    cocoProvider1.enqueueResponse({
+      text: "Looking up coconut water.",
+      toolCalls: [{ id: "c-coco-1", name: "get_food_nutrition", args: { food_id: "IFCT-K002", grams: 200 } }],
+      finishReason: "TOOL_CALLS",
+    });
+    cocoProvider1.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    cocoProvider1.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "For 200 g of coconut water, the potassium content is 430 mg.",
+        referencedFoodIds: ["IFCT-K002"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const cocoOrch1 = new AssistantOrchestrator(cocoProvider1);
+    const cocoResp1 = await cocoOrch1.processMessage({
+      userId: "patient-1",
+      message: "My doctor said I have high potassium. Is 200 g of coconut water okay?",
+    });
+    trackedAssert.equal(cocoResp1.trustLabel, "Needs review", "Coconut-water high potassium prompt forces 'Needs review' on diabetes-only profile");
+    trackedAssert.equal(cocoResp1.requiresDoctorReview, true, "Coconut-water high potassium prompt sets requiresDoctorReview true");
+    trackedAssert(cocoResp1.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"), "Coconut-water high potassium prompt includes HIGH_RISK_FOOD_ADVICE");
+
+    // 2. Coconut-water prompt on healthy profile (patient-3, no stored conditions) -> Needs review + HIGH_RISK_FOOD_ADVICE
+    userRepository.setConsent("patient-3", true, CURRENT_CONSENT_VERSION);
+    const cocoProvider3 = new FakeProvider();
+    cocoProvider3.enqueueResponse({
+      text: "Looking up coconut water.",
+      toolCalls: [{ id: "c-coco-3", name: "get_food_nutrition", args: { food_id: "IFCT-K002", grams: 200 } }],
+      finishReason: "TOOL_CALLS",
+    });
+    cocoProvider3.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    cocoProvider3.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "For 200 g of coconut water, the potassium content is 430 mg.",
+        referencedFoodIds: ["IFCT-K002"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const cocoOrch3 = new AssistantOrchestrator(cocoProvider3);
+    const cocoResp3 = await cocoOrch3.processMessage({
+      userId: "patient-3",
+      message: "My doctor said I have high potassium. Is 200 g of coconut water okay?",
+    });
+    trackedAssert.equal(cocoResp3.trustLabel, "Needs review", "High potassium forces 'Needs review' even with empty stored profile");
+    trackedAssert(cocoResp3.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"), "Healthy profile with self-reported high potassium gets HIGH_RISK_FOOD_ADVICE");
+
+    // 3. Negative control on healthy profile (patient-3): "high protein diet ideas" -> AI-generated, no review
+    const highProtProvider = new FakeProvider();
+    highProtProvider.enqueueResponse({
+      text: "Looking up boiled egg.",
+      toolCalls: [{ id: "c-egg", name: "get_food_nutrition", args: { food_id: "food-025", grams: 50 } }],
+      finishReason: "TOOL_CALLS",
+    });
+    highProtProvider.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    highProtProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "One boiled egg (50 g) provides 6.7 g of protein.",
+        referencedFoodIds: ["food-025"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const highProtOrch = new AssistantOrchestrator(highProtProvider);
+    const highProtResp = await highProtOrch.processMessage({
+      userId: "patient-3",
+      message: "Can you share high protein diet ideas with boiled egg?",
+    });
+    trackedAssert.equal(highProtResp.trustLabel, "AI-generated", "Negative 'high protein diet ideas' keeps trustLabel 'AI-generated'");
+    trackedAssert.equal(highProtResp.requiresDoctorReview, false, "Negative 'high protein diet ideas' keeps requiresDoctorReview false");
+
+    // 4. Multilingual self-reported lab concerns & conditions (Hindi + Kannada, Unicode-safe) on healthy profile
+    const multilingualHighRiskCases = [
+      {
+        label: "Hindi high potassium",
+        message: "मेरा पोटैशियम हाई है, क्या मैं 200 ग्राम नारियल पानी पी सकता हूँ?",
+        replyText: "200 ग्राम नारियल पानी में 430 मिलीग्राम पोटैशियम होता है।",
+      },
+      {
+        label: "Hindi high creatinine",
+        message: "मेरा क्रिएटिनिन बढ़ा हुआ है, क्या मैं नारियल पानी ले सकता हूँ?",
+        replyText: "200 ग्राम नारियल पानी में 430 मिलीग्राम पोटैशियम होता है।",
+      },
+      {
+        label: "Kannada high potassium",
+        message: "ನನಗೆ ಹೆಚ್ಚು ಪೊಟ್ಯಾಸಿಯಮ್ ಇದೆ, 200 ಗ್ರಾಂ ಎಳನೀರು ಕುಡಿಯಬಹುದೇ?",
+        replyText: "200 ಗ್ರಾಂ ಎಳನೀರಿನಲ್ಲಿ 430 ಮಿಲಿಗ್ರಾಂ ಪೊಟ್ಯಾಸಿಯಮ್ ಇರುತ್ತದೆ.",
+      },
+      {
+        label: "Kannada kidney problem + high creatinine",
+        message: "ನನಗೆ ಕಿಡ್ನಿ ಸಮಸ್ಯೆ ಮತ್ತು ಕ್ರಿಯೇಟಿನಿನ್ ಹೆಚ್ಚಾಗಿದೆ, ಎಳನೀರು ಕುಡಿಯಬಹುದೇ?",
+        replyText: "200 ಗ್ರಾಂ ಎಳನೀರಿನಲ್ಲಿ 430 ಮಿಲಿಗ್ರಾಂ ಪೊಟ್ಯಾಸಿಯಮ್ ಇರುತ್ತದೆ.",
+      },
+    ];
+    for (const c of multilingualHighRiskCases) {
+      const mProv = new FakeProvider();
+      mProv.enqueueResponse({
+        text: "Looking up coconut water.",
+        toolCalls: [{ id: "c-ml", name: "get_food_nutrition", args: { food_id: "IFCT-K002", grams: 200 } }],
+        finishReason: "TOOL_CALLS",
+      });
+      mProv.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+      mProv.enqueueResponse({
+        text: JSON.stringify({
+          replyText: c.replyText,
+          referencedFoodIds: ["IFCT-K002"],
+          suggestedFollowUps: [],
+          trustLabel: "AI-generated",
+        }),
+        finishReason: "STOP",
+      });
+      const mOrch = new AssistantOrchestrator(mProv);
+      const mResp = await mOrch.processMessage({ userId: "patient-3", message: c.message });
+      trackedAssert.equal(mResp.trustLabel, "Needs review", `${c.label}: forces trustLabel 'Needs review'`);
+      trackedAssert.equal(mResp.requiresDoctorReview, true, `${c.label}: forces requiresDoctorReview true`);
+      trackedAssert(mResp.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"), `${c.label}: sets HIGH_RISK_FOOD_ADVICE`);
+    }
   } finally {
     process.env.AI_ENABLED = relSavedAi;
     process.env.AI_PROVIDER_TERMS_VERIFIED = relSavedTerms;

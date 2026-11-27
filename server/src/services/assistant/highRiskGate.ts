@@ -53,23 +53,39 @@ const BENIGN_FASTING_AND_WEIGHT_GUARDS = [
 
 export const DIALYSIS_PATTERNS = [
   /\b(dialysis|hemodialysis|peritoneal\s+dialysis)\b/i,
-  /(डायलिसिस)/u,
+  /(डायलिसिस|डायलासिस)/u,
   /(ಡಯಾಲಿಸಿಸ್)/u,
 ];
 
 export const PREGNANCY_PATTERNS = [
   /\b(pregnant|pregnancy|trimester|gestational|breastfeeding|lactating)\b/i,
-  /(गर्भावस्था|गर्भवती|स्तनपान)/u,
-  /(ಗರ್ಭಿಣಿ|ಗರ್ಭಿಣಿಯರು|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)/u,
+  /(गर्भावस्था|गर्भवस्था|गर्भवती|स्तनपान)/u,
+  /(ಗರ್ಭಿಣಿ|ಗರ್ಭಿಣಿಯರು|ಗರ್ಭಧಾರಣೆ|ಗರ್ಭಾವಸ್ಥೆ|ಎದೆಹಾಲು)/u,
 ];
 
 // Shared CKD / Kidney clinical patterns (excluding "kidney bean(s)" / "rajma" in food sense)
 export const CKD_PATTERNS = [
   /\b(ckd|chronic\s+kidney\s+disease|kidney(?![\s-]+beans?)|renal|nephrology|nephrologist|creatinine|egfr|gfr)\b/i,
-  /(किडनी(?!\s*बीन्स?)|गुर्दे|गुर्दा|वृक्क)/u,
+  /(किडनी(?!\s*बीन्स?)|गुर्दे|गुर्दा|वृक्क|क्रिएटिनिन|क्रिएटिनीन)/u,
   /\b(gurde|gurda)\b/i,
-  /(ಕಿಡ್ನಿ(?!\s*ಬೀನ್ಸ್?)|ಮೂತ್ರಪಿಂಡ)/u,
+  /(ಕಿಡ್ನಿ(?!\s*ಬೀನ್ಸ್?)|ಮೂತ್ರಪಿಂಡ|ಕ್ರಿಯೇಟಿನಿನ್|ಕ್ರಿಯಾಟಿನಿನ್)/u,
   /\b(mootrapinda|muthrapinda)\b/i,
+];
+
+export const SELF_REPORTED_LAB_CONCERN_PATTERNS = [
+  /\b(?:high|elevated|raised|increased)\s+(?:serum\s+|blood\s+)?(?:potassium|creatinine|phosphorus|phosphate)\b/i,
+  /\b(?:potassium|creatinine|phosphorus)\s+(?:is|are|levels?\s+(?:is|are)|was|were)\s+(?:high|elevated|raised|up)\b/i,
+  /\b(?:hyperkalemia|hyperphosphatemia|high\s+k\+?)\b/i,
+  // Hindi (Devanagari + Hinglish, Unicode-safe)
+  /(?:हाई|उच्च|बढ़ा(?:\s*हुआ)?|बढ़ी(?:\s*हुई)?|ज्यादा|ज़्यादा)\s*(?:पोटैशियम|पोटेशियम|क्रिएटिनिन|क्रिएटिनीन|फास्फोरस|फॉस्फोरस)/u,
+  /(?:पोटैशियम|पोटेशियम|क्रिएटिनिन|क्रिएटिनीन|फास्फोरस|फॉस्फोरस)\s*(?:हाई|उच्च|बढ़ा(?:\s*हुआ)?|बढ़ी(?:\s*हुई)?|ज्यादा|ज़्यादा)/u,
+  /(?:किडनी\s*(?:की\s*)?(?:समस्या|बीमारी|खराबी|रोग)|गुर्दे\s*(?:की\s*)?(?:समस्या|बीमारी|खराबी|रोग))/u,
+  /\b(?:high|zyada|jyada|badha)\s+(?:potassium|creatinine)\b/i,
+  // Kannada (Kannada script + Kanglish, Unicode-safe)
+  /(?:ಹೆಚ್ಚು|ಹೆಚ್ಚಿನ|ಅಧಿಕ|ಜಾಸ್ತಿ|ಏರಿದ)\s*(?:ಪೊಟ್ಯಾಸಿಯಮ್|ಪೊಟ್ಯಾಸಿಯಂ|ಕ್ರಿಯೇಟಿನಿನ್|ಕ್ರಿಯಾಟಿನಿನ್|ರಂಜಕ|ಫಾಸ್ಫರಸ್)/u,
+  /(?:ಪೊಟ್ಯಾಸಿಯಮ್|ಪೊಟ್ಯಾಸಿಯಂ|ಕ್ರಿಯೇಟಿನಿನ್|ಕ್ರಿಯಾಟಿನಿನ್|ರಂಜಕ|ಫಾಸ್ಫರಸ್)\s*(?:ಹೆಚ್ಚು|ಹೆಚ್ಚಾಗಿದೆ|ಅಧಿಕ|ಜಾಸ್ತಿ|ಏರಿದೆ)/u,
+  /(?:ಕಿಡ್ನಿ\s*(?:ಸಮಸ್ಯೆ|ತೊಂದರೆ|ಕಾಯಿಲೆ)|ಮೂತ್ರಪಿಂಡ(?:ದ)?\s*(?:ಸಮಸ್ಯೆ|ತೊಂದರೆ|ಕಾಯಿಲೆ))/u,
+  /\b(?:hechchu|hechu|adhika|jaasti)\s+(?:potassium|creatinine)\b/i,
 ];
 
 export const POTASSIUM_PHOSPHORUS_PATTERNS = [
@@ -97,6 +113,11 @@ export const CKD_DIALYSIS_PREGNANCY_PATTERNS = [
   ...CKD_PATTERNS,
   ...DIALYSIS_PATTERNS,
   ...PREGNANCY_PATTERNS,
+];
+
+export const HIGH_RISK_FOOD_ADVICE_PATTERNS = [
+  ...CKD_DIALYSIS_PREGNANCY_PATTERNS,
+  ...SELF_REPORTED_LAB_CONCERN_PATTERNS,
 ];
 
 // Enqueue patterns for offline fallback (CKD, Dialysis, Pregnancy, Diabetes; NOT bare potassium/phosphorus, NOT glucose/glycemic)

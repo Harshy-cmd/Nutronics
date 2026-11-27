@@ -2,7 +2,7 @@ import { z } from "zod";
 import { type LLMProvider, type LLMMessage, type LLMRequestOptions, type LLMToolDeclaration } from "../llm/types.js";
 import { FakeProvider } from "../llm/fakeProvider.js";
 import { redactPII } from "../llm/redaction.js";
-import { checkEmergency, type LanguageMode } from "../emergencyDetector.js";
+import { checkEmergency, normalizeText, type LanguageMode } from "../emergencyDetector.js";
 import { userRepository } from "../../db/repositories/userRepository.js";
 import { foodRepository } from "../../db/repositories/foodRepository.js";
 import { createNutritionTools } from "../nutrition/nutritionTools.js";
@@ -17,7 +17,7 @@ import { classifyIntent } from "./intentClassifier.js";
 import { getScopeRefusalResponse } from "./scopeGate.js";
 import {
   checkHighRisk,
-  CKD_DIALYSIS_PREGNANCY_PATTERNS,
+  HIGH_RISK_FOOD_ADVICE_PATTERNS,
   CLINICAL_FALLBACK_ENQUEUE_PATTERNS,
 } from "./highRiskGate.js";
 import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
@@ -764,7 +764,10 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       const hasHighRiskStoredCondition = storedConditions.some((c: string) =>
         c.includes("CKD") || c.includes("DIALYSIS") || c.includes("PREGNANCY")
       );
-      const queryMatchesHighRiskFoodAdvice = CKD_DIALYSIS_PREGNANCY_PATTERNS.some((p) => p.test(message));
+      const normalizedMessage = normalizeText(message);
+      const queryMatchesHighRiskFoodAdvice = HIGH_RISK_FOOD_ADVICE_PATTERNS.some((p) =>
+        p.test(normalizedMessage)
+      );
 
       if (hasFoodReference && (hasHighRiskStoredCondition || queryMatchesHighRiskFoodAdvice)) {
         finalTrustLabel = "Needs review";
