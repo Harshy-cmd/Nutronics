@@ -12,12 +12,32 @@ export function classifyIntent(text: string): { intent: AssistantIntent; languag
   const lang = detectLanguageMode(norm);
   const lower = norm.toLowerCase();
 
-  // 1. Unrelated / Out of Scope (Coding, software, math, general trivia)
+  // 1. Unrelated / Out of Scope (Coding, software, math, general trivia, entertainment)
   if (
     /\b(python|javascript|typescript|react|code|coding|function|class|algorithm|sql|query|database|git|github|compile|bug|java|c\+\+|html|css|script|write a program|solve this math|who won|football|cricket match|prime minister|president)\b/i.test(
       lower
     ) ||
-    /(जावास्क्रिप्ट|पायथन|कोडिंग|कोड|प्रोग्रामिंग|ಸಾಫ್ಟ್‌ವೇರ್|ಕೋಡಿಂಗ್|ಕೋಡ್|ಪ್ರೋಗ್ರಾಮಿಂಗ್)/i.test(norm)
+    /(जावास्क्रिप्ट|पायथन|कोडिंग|कोड|प्रोग्रामिंग|ಸಾಫ್ಟ್‌ವೇರ್|ಕೋಡಿಂಗ್|ಕೋಡ್|ಪ್ರೋಗ್ರಾಮಿಂಗ್)/u.test(norm)
+  ) {
+    return { intent: "unrelated", language: lang };
+  }
+
+  const hasNutritionOrHealthTerm =
+    /\b(eat|eating|food|foods|snack|snacks|meal|meals|diet|calories|calorie|protein|carb|carbs|carbohydrates|sugar|sodium|potassium|phosphorus|fiber|nutrition|nutrient|nutrients|diabetes|kidney|ckd|bp|blood\s+pressure|pregnant|pregnancy|drink|drinking|fasting|recipe)\b/i.test(
+      lower
+    ) ||
+    /(खाना|आहार|पोषण|कैलोरी|फल|नाश्ता|मधुमेह|डायबिटीज|किडनी|ಸೇವಿಸ|ಆಹಾರ|ಪೋಷಕಾಂಶ|ಕ್ಯಾಲೊರಿ|ತಿಂಡಿ|ಮಧುಮೇಹ|ಕಿಡ್ನಿ)/u.test(
+      norm
+    );
+
+  if (
+    !hasNutritionOrHealthTerm &&
+    (/\b(movies?|films?|cinema|netflix|web\s+series|tv\s+shows?|songs?|music|playlist|weather|forecast|horoscope|astrology|stock\s+market|crypto|bitcoin|jokes?|riddles?|poems?|poetry|video\s+games?|novels?)\b/i.test(
+      lower
+    ) ||
+      /(फिल्म|मूवी|सिनेमा|गाना|गीत|मौसम|राशिफल|ज्योतिष|चुटकुला|शायरी|कविता|ಸಿನಿಮಾ|ಮೂವಿ|ಹಾಡು|ಸಂಗೀತ|ಹವಾಮಾನ|ಜಾತಕ|ಜೋಕ್|ಕವಿತೆ)/u.test(
+        norm
+      ))
   ) {
     return { intent: "unrelated", language: lang };
   }

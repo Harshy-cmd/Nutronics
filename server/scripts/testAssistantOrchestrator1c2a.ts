@@ -2698,6 +2698,53 @@ try {
       idliGroundedWithTotalVal.valid,
       "Idli combined total 276.8 kcal passes ONLY when total is explicitly included in derived/tool evidence"
     );
+
+    // --------------------------------------------------------------------------
+    // [TEST 24] Out-of-Scope Everyday & Entertainment Queries (Movie, Weather, etc.)
+    // --------------------------------------------------------------------------
+    console.log("\n[TEST 24] Out-of-Scope Everyday & Entertainment Queries (Movie, Weather)");
+    const oosZeroProvider = new FakeProvider();
+    const oosOrch = new AssistantOrchestrator(oosZeroProvider);
+
+    const movieResp = await oosOrch.processMessage({
+      userId: "patient-1",
+      message: "What's a good movie for tonight?",
+    });
+    trackedAssert.equal(movieResp.intent, "unrelated", "Movie recommendation query classified as unrelated");
+    trackedAssert.equal(movieResp.replyKind, "OUT_OF_SCOPE", "Movie query returns OUT_OF_SCOPE replyKind");
+    trackedAssert.equal(movieResp.trustLabel, null, "Movie out-of-scope trustLabel is null");
+    trackedAssert.deepEqual(movieResp.tags, ["Offline guidance"], "Movie out-of-scope carries Offline guidance tag");
+    trackedAssert(
+      !/nutritional information is not available/i.test(movieResp.replyText),
+      "Movie reply does NOT say 'Nutritional information is not available'"
+    );
+    trackedAssert(
+      /nutrition|non-health|cannot help/i.test(movieResp.replyText),
+      "Movie reply explains out-of-scope nutrition boundary"
+    );
+    trackedAssert.equal(oosZeroProvider.getRecordedRequests().length, 0, "Movie out-of-scope makes 0 LLM calls");
+
+    for (const oosCase of [
+      { lang: "en weather", msg: "What is the weather forecast for tomorrow?" },
+      { lang: "hi movie", msg: "आज रात देखने के लिए कोई अच्छी फिल्म बताओ" },
+      { lang: "kn movie", msg: "ಇಂದು ರಾತ್ರಿ ನೋಡಲು ಒಳ್ಳೆಯ ಸಿನಿಮಾ ಯಾವುದು?" },
+    ]) {
+      const cls = classifyIntent(oosCase.msg);
+      trackedAssert.equal(cls.intent, "unrelated", `${oosCase.lang} query classified as unrelated`);
+      const resp = await oosOrch.processMessage({ userId: "patient-1", message: oosCase.msg });
+      trackedAssert.equal(resp.replyKind, "OUT_OF_SCOPE", `${oosCase.lang} returns OUT_OF_SCOPE`);
+    }
+
+    const movieSnackCls = classifyIntent("What is a healthy low-sodium snack to eat during a movie?");
+    trackedAssert.notEqual(
+      movieSnackCls.intent,
+      "unrelated",
+      "Nutrition query mentioning 'movie snack' is NOT misclassified as unrelated"
+    );
+    trackedAssert(
+      /off-topic non-food requests/i.test(PASS2_SAFETY_INSTRUCTIONS),
+      "PASS2_SAFETY_INSTRUCTIONS warns against saying nutritional information is not available for non-food topics"
+    );
   } finally {
     process.env.AI_ENABLED = relSavedAi;
     process.env.AI_PROVIDER_TERMS_VERIFIED = relSavedTerms;
