@@ -46,13 +46,25 @@ const VARIETY_MODIFIERS = new Set([
   "butter", "ghee", "almond", "walnut", "cashew", "peanut", "sesame",
 ]);
 
-// Benign adjectives allowed right before a food word in user questions without implying a dish variant
+// Benign adjectives, conversational predicates, and time/frequency tails allowed adjacent to a food word without implying a dish variant
 const BENIGN_PRE_FOOD_WORDS = new Set([
   ...STOP_WORDS,
   ...PREP_DESCRIPTORS,
   "good", "bad", "best", "worst", "smartest", "cheap", "cheapest", "tasty",
   "real", "actual", "heavy", "light", "one", "two", "three", "half", "full",
   "salty", "spicy", "sweetened", "unsweetened", "white", "black", "red", "green",
+  "okay", "ok", "alright", "fine", "allowed", "permitted", "recommended",
+  "unsafe", "unhealthy", "harmful", "helpful", "risky",
+  "today", "tonight", "tomorrow", "yesterday", "now", "daily", "weekly",
+  "often", "regularly", "sometimes", "occasionally", "always", "never",
+  "please", "thank", "thanks", "well", "better", "worse", "really", "actually",
+  "basically", "right", "too", "also", "yet", "though", "enough", "alone",
+  "instead", "before", "after", "during", "while",
+  "doctor", "physician", "dietitian",
+  "do", "does", "did", "will", "would", "could", "might", "may", "help",
+  "work", "affect", "raise", "lower", "spike", "cause", "increase",
+  "drink", "drinking", "consume", "consuming", "take", "taking", "try",
+  "add", "include", "prepare", "cook", "cooking", "serve", "sip",
 ]);
 
 export function stemToken(token: string): string {
@@ -100,33 +112,38 @@ function extractCoreFoodTokens(foodName: string): { allCore: string[]; primaryNa
  */
 function findQuestionModifiersForFood(userQuestion: string | undefined, foodCoreTokens: string[]): string[] {
   if (!userQuestion) return [];
-  const rawTokens = stripUntrustedTags(userQuestion)
+  const clauses = stripUntrustedTags(userQuestion)
     .toLowerCase()
-    .replace(/[^\w\s]/g, " ")
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(stemToken);
+    .split(/[,.;:!?()\[\]"\n।\u0964]+/);
 
   const headSet = new Set(foodCoreTokens);
   const missingModifiers: string[] = [];
 
-  for (let i = 0; i < rawTokens.length; i++) {
-    const tok = rawTokens[i];
-    if (!headSet.has(tok)) continue;
+  for (const clause of clauses) {
+    const rawTokens = clause
+      .replace(/[^\w\s]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(stemToken);
 
-    // Preceding modifier (e.g. "masala dosa" -> "masala")
-    if (i > 0) {
-      const prev = rawTokens[i - 1];
-      if (!BENIGN_PRE_FOOD_WORDS.has(prev) && prev.length >= 3 && !headSet.has(prev)) {
-        missingModifiers.push(prev);
+    for (let i = 0; i < rawTokens.length; i++) {
+      const tok = rawTokens[i];
+      if (!headSet.has(tok)) continue;
+
+      // Preceding modifier (e.g. "masala dosa" -> "masala")
+      if (i > 0) {
+        const prev = rawTokens[i - 1];
+        if (!BENIGN_PRE_FOOD_WORDS.has(prev) && prev.length >= 3 && !headSet.has(prev)) {
+          missingModifiers.push(prev);
+        }
       }
-    }
 
-    // Following dish qualifier (e.g. "potato palya" -> "palya")
-    if (i + 1 < rawTokens.length) {
-      const next = rawTokens[i + 1];
-      if (!BENIGN_PRE_FOOD_WORDS.has(next) && next.length >= 3 && !headSet.has(next)) {
-        missingModifiers.push(next);
+      // Following dish qualifier (e.g. "potato palya" -> "palya")
+      if (i + 1 < rawTokens.length) {
+        const next = rawTokens[i + 1];
+        if (!BENIGN_PRE_FOOD_WORDS.has(next) && next.length >= 3 && !headSet.has(next)) {
+          missingModifiers.push(next);
+        }
       }
     }
   }

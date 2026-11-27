@@ -816,6 +816,53 @@ try {
     "search_foods('potato palya') returns NOT_FOUND or CLOSEST_MATCH (never EXACT_MATCH)"
   );
 
+  // Exact-name match with conversational question tails ("okay?", "daily", punctuation) must NOT over-trigger CLOSEST_MATCH
+  const coconutWaterRel = evaluateFoodMatchRelevance({
+    foodName: "Coconut water",
+    foodCategory: "Miscellaneous Foods",
+    query: "coconut water",
+    userQuestion: "My doctor said I have high potassium. Is 200 g of coconut water okay?",
+  });
+  trackedAssert.equal(
+    coconutWaterRel.relevance,
+    "EXACT_MATCH",
+    "Exact-name 'Coconut water' with trailing 'okay?' evaluates as EXACT_MATCH (not CLOSEST_MATCH)"
+  );
+
+  const coconutWaterDailyRel = evaluateFoodMatchRelevance({
+    foodName: "Coconut water",
+    foodCategory: "Miscellaneous Foods",
+    query: "coconut water",
+    userQuestion: "Can I drink coconut water daily, please?",
+  });
+  trackedAssert.equal(
+    coconutWaterDailyRel.relevance,
+    "EXACT_MATCH",
+    "Exact-name 'Coconut water' with trailing 'daily, please?' evaluates as EXACT_MATCH"
+  );
+
+  const coconutTools = createNutritionTools({
+    userId: "patient-1",
+    allowPatientContext: true,
+    userQuestion: "My doctor said I have high potassium. Is 200 g of coconut water okay?",
+  });
+  const coconutSearchRes = await coconutTools.search_foods({ query: "coconut water" });
+  trackedAssert.equal(
+    coconutSearchRes.status,
+    "FOUND",
+    "search_foods('coconut water') returns status FOUND (not CLOSEST_MATCH)"
+  );
+  trackedAssert.equal(
+    coconutSearchRes.matchQuality,
+    "EXACT_MATCH",
+    "search_foods('coconut water') returns matchQuality EXACT_MATCH"
+  );
+  trackedAssert.equal(
+    coconutSearchRes.items?.[0]?.id,
+    "IFCT-K002",
+    "search_foods('coconut water') matches IFCT-K002 as exact match"
+  );
+
   console.log("\n=======================================================");
   console.log("✓ ALL 1C-I NUTRITION TOOLS & VALIDATOR ASSERTIONS PASSED");
   console.log(`✓ Total assertions executed and passed: ${totalAssertions}`);
