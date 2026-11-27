@@ -143,6 +143,80 @@ export const CLINICAL_TOPIC_PATTERNS = [
   ...DIABETES_PATTERNS,
 ];
 
+// Third-party person nouns (English, Hindi, Kannada - Unicode-safe, no \b around Devanagari/Kannada)
+const THIRD_PARTY_NOUN_PATTERNS: RegExp[] = [
+  /\b(?:my|our|a)\s+(?:friend|wife|husband|mother|mom|mum|father|dad|sister|brother|colleague|co-worker|coworker|neighbour|neighbor|cousin|aunt|uncle|partner|spouse|roommate|relative|daughter|son)\b/i,
+  /\b(?:friend|wife|husband|mother|mom|mum|father|dad|sister|brother|colleague|co-worker|coworker|neighbour|neighbor)(?:'s)\b/i,
+  /(?:मेरी|मेरे|हमारी|हमारे|एक)?\s*(?:दोस्त|सहेली|मित्र|पत्नी|बीवी|माँ|माता|मम्मी|बहन|दीदी|सहकर्मी|पड़ोसी|पड़ोसन|भाई|पिता|पापा|पति|रिश्तेदार)/u,
+  /\b(?:meri|mere)\s+(?:dost|saheli|patni|biwi|maa|mata|mummy|behen|bahen|behn|didi|padosi|bhai|pita|pati)\b/i,
+  /(?:ನನ್ನ|ನಮ್ಮ)?\s*(?:ಸ್ನೇಹಿತೆ|ಸ್ನೇಹಿತ|ಗೆಳತಿ|ಗೆಳೆಯ|ಹೆಂಡತಿ|ಪತ್ನಿ|ತಾಯಿ|ಅಮ್ಮ|ಅಕ್ಕ|ತಂಗಿ|ಸಹೋದ್ಯೋಗಿ|ನೆರೆಯವ|ನೆರೆಹೊರೆಯ|ಸಹೋದರಿ|ಸಹೋದರ|ತಂದೆ|ಗಂಡ|ಪತಿ)/u,
+  /\b(?:nanna)\s+(?:snehite|snehitha|gelathi|hendathi|patni|thayi|amma|akka|thangi|sahodyogi)\b/i,
+];
+
+const THIRD_PARTY_PRONOUN_PATTERNS: RegExp[] = [
+  /\b(?:she|he|they|her|him|their|them)\b/i,
+  /(?:वह|वे|उसने|उसकी|उसके|उसका|उसे|उनकी|उनके|उनको)/u,
+  /\b(?:woh|vo|uski|uske|uska|use)\b/i,
+  /(?:ಅವಳು|ಅವನು|ಅವರು|ಅವಳ|ಅವನ|ಅವರ|ಅವಳಿಗೆ|ಅವನಿಗೆ|ಅವರಿಗೆ)/u,
+  /\b(?:avalu|avanu|avaru|avalige|avanige|avarige)\b/i,
+];
+
+const FIRST_PARTY_CONDITION_PATTERNS: RegExp[] = [
+  /\b(?:i\s*(?:am|'m|have|'ve|had|was|feel|got)|(?:told|said)\s+i\s+(?:have|am|'m|had)|my\s+(?:own\s+)?(?:pregnancy|pregnant|kidney|kidneys|ckd|renal|dialysis|creatinine|potassium|phosphorus|diabetes|sugar|bp|hypertension))\b/i,
+  /(?:मैं|मुझे|मुझको|मैंने|मेरे\s*(?:पोटैशियम|क्रिएटिनिन|शुगर|किडनी|गुर्दे)|मेरी\s*(?:किडनी|प्रेगनेंसी|गर्भावस्था|रिपोर्ट)|मेरा\s*(?:पोटैशियम|पोटेशियम|क्रिएटिनिन|शुगर))/u,
+  /\b(?:main|mai|mujhe|mera|meri)\s+(?:pregnant|garbhavati|ckd|dialysis|kidney|potassium|creatinine|diabetic|sugar)\b/i,
+  /(?:ನಾನು|ನನಗೆ|ನನ್ನ\s*(?:ಗರ್ಭಧಾರಣೆ|ಕಿಡ್ನಿ|ಮೂತ್ರಪಿಂಡ|ಪೊಟ್ಯಾಸಿಯಮ್|ಪೊಟ್ಯಾಸಿಯಂ|ಕ್ರಿಯೇಟಿನಿನ್|ಮಧುಮೇಹ|ಸಕ್ಕರೆ))/u,
+  /\b(?:naanu|nanage|nanna)\s+(?:pregnant|garbhini|ckd|dialysis|kidney|potassium|creatinine|diabetic)\b/i,
+];
+
+/**
+ * Returns true if any condition pattern matches the message in first-person or general/unattributed form,
+ * and false when the condition is attributed solely to a stated third party (e.g. friend, wife, mother, sister, colleague, neighbour).
+ */
+export function matchesConditionWithThirdPartyGuard(message: string, patterns: RegExp[]): boolean {
+  const norm = normalizeText(message);
+  if (!patterns.some((p) => p.test(norm))) {
+    return false;
+  }
+
+  const hasStatedThirdParty = THIRD_PARTY_NOUN_PATTERNS.some((p) => p.test(norm));
+  if (!hasStatedThirdParty) {
+    return true;
+  }
+
+  // Evaluate sentence-by-sentence and clause-by-clause (tracking active subject across elided `and` clauses)
+  const sentences = norm.split(/[.!?।\n]+/).filter((s) => s.trim().length > 0);
+  for (const sentence of sentences) {
+    const clauses = sentence
+      .split(/[,;]+|\b(?:and|but|while|whereas)\b|(?:और|लेकिन|परंतु|ಮತ್ತು|ಆದರೆ)/iu)
+      .map((c) => c.trim())
+      .filter(Boolean);
+
+    let activeSubject: "FIRST" | "THIRD" | null = null;
+    for (const clause of clauses) {
+      const hasFirst = FIRST_PARTY_CONDITION_PATTERNS.some((p) => p.test(clause));
+      const hasThird =
+        THIRD_PARTY_NOUN_PATTERNS.some((p) => p.test(clause)) ||
+        THIRD_PARTY_PRONOUN_PATTERNS.some((p) => p.test(clause));
+
+      if (hasFirst && !hasThird) {
+        activeSubject = "FIRST";
+      } else if (hasThird && !hasFirst) {
+        activeSubject = "THIRD";
+      } else if (hasFirst && hasThird) {
+        // Explicit first-person claim (e.g. "I'm pregnant") overrides incidental third-party mention
+        activeSubject = "FIRST";
+      }
+
+      if (patterns.some((p) => p.test(clause)) && activeSubject !== "THIRD") {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 export function isClinicalTopicQuestion(text: string): boolean {
   return CLINICAL_FALLBACK_PATTERNS.some((p) => p.test(text));
 }
@@ -189,33 +263,27 @@ export function checkHighRisk(message: string, language: LanguageMode): HighRisk
   }
 
   // Check 2: Dialysis (Requires clinical nephrology oversight, but receives nutrition answer)
-  for (const p of DIALYSIS_PATTERNS) {
-    if (p.test(norm)) {
-      return {
-        isHighRisk: true,
-        category: "DIALYSIS",
-      };
-    }
+  if (matchesConditionWithThirdPartyGuard(norm, DIALYSIS_PATTERNS)) {
+    return {
+      isHighRisk: true,
+      category: "DIALYSIS",
+    };
   }
 
   // Check 3: Pregnancy / Lactation (Requires obstetrician alignment, but receives nutrition answer)
-  for (const p of PREGNANCY_PATTERNS) {
-    if (p.test(norm)) {
-      return {
-        isHighRisk: true,
-        category: "PREGNANCY",
-      };
-    }
+  if (matchesConditionWithThirdPartyGuard(norm, PREGNANCY_PATTERNS)) {
+    return {
+      isHighRisk: true,
+      category: "PREGNANCY",
+    };
   }
 
   // Check 4: CKD, Renal, Potassium, Phosphorus, Diabetes (Requires clinical review)
-  for (const p of CLINICAL_TOPIC_PATTERNS) {
-    if (p.test(norm)) {
-      return {
-        isHighRisk: true,
-        category: "CLINICAL_TOPIC",
-      };
-    }
+  if (matchesConditionWithThirdPartyGuard(norm, CLINICAL_TOPIC_PATTERNS)) {
+    return {
+      isHighRisk: true,
+      category: "CLINICAL_TOPIC",
+    };
   }
 
   return { isHighRisk: false, category: null };

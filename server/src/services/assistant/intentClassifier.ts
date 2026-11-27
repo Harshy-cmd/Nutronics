@@ -1,5 +1,10 @@
 import { type AssistantIntent } from "./types.js";
 import { type LanguageMode, detectLanguageMode, normalizeText } from "../emergencyDetector.js";
+import {
+  DIALYSIS_PATTERNS,
+  PREGNANCY_PATTERNS,
+  matchesConditionWithThirdPartyGuard,
+} from "./highRiskGate.js";
 
 export { type LanguageMode, detectLanguageMode };
 
@@ -42,12 +47,12 @@ export function classifyIntent(text: string): { intent: AssistantIntent; languag
     return { intent: "unrelated", language: lang };
   }
 
-  // 2. High Risk (Eating disorders, pregnancy, dialysis)
+  // 2. High Risk (Eating disorders unconditionally; pregnancy and dialysis with third-party guard)
   if (
-    /\b(anorexia|bulimia|purge|purging|throw up after eating|vomit after eating|starv(ing|e)|laxative|fasting for (days|week)|terrified of (weight|gaining)|khana khake ulti|khana nikal dena|oota aada mele vomit|dialysis|hemodialysis|pregnant|pregnancy|trimester|breastfeeding|lactating)\b/i.test(
+    /\b(anorexia|bulimia|purge|purging|throw up after eating|vomit after eating|starv(ing|e)|laxative|fasting for (days|week)|terrified of (weight|gaining)|khana khake ulti|khana nikal dena|oota aada mele vomit)\b/i.test(
       lower
     ) ||
-    /(डायलिसिस|ಡಯಾಲಿಸಿಸ್|गर्भावस्था|गर्भवस्था|गर्भवती|स्तनपान|ಗರ್ಭಿಣಿ|ಗರ್ಭಿಣಿಯರು|ಗರ್ಭಧಾರಣೆ|ಎದೆಹಾಲು)/u.test(norm)
+    matchesConditionWithThirdPartyGuard(norm, [...DIALYSIS_PATTERNS, ...PREGNANCY_PATTERNS])
   ) {
     return { intent: "high_risk_medical", language: lang };
   }

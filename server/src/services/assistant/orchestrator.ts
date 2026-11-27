@@ -19,6 +19,7 @@ import {
   checkHighRisk,
   HIGH_RISK_FOOD_ADVICE_PATTERNS,
   CLINICAL_FALLBACK_ENQUEUE_PATTERNS,
+  matchesConditionWithThirdPartyGuard,
 } from "./highRiskGate.js";
 import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
 import { checkDeterministicPreCallRoute, checkPromptInjectionRoute } from "./deterministicRoutes.js";
@@ -779,8 +780,9 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         c.includes("CKD") || c.includes("DIALYSIS") || c.includes("PREGNANCY")
       );
       const normalizedMessage = normalizeText(message);
-      const queryMatchesHighRiskFoodAdvice = HIGH_RISK_FOOD_ADVICE_PATTERNS.some((p) =>
-        p.test(normalizedMessage)
+      const queryMatchesHighRiskFoodAdvice = matchesConditionWithThirdPartyGuard(
+        normalizedMessage,
+        HIGH_RISK_FOOD_ADVICE_PATTERNS
       );
 
       if (hasFoodReference && (hasHighRiskStoredCondition || queryMatchesHighRiskFoodAdvice)) {
@@ -952,7 +954,8 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       )
     );
     const queryMatchesHighRisk =
-      CLINICAL_FALLBACK_ENQUEUE_PATTERNS.some((p) => p.test(message)) || isHighRiskCondition;
+      matchesConditionWithThirdPartyGuard(message, CLINICAL_FALLBACK_ENQUEUE_PATTERNS) ||
+      isHighRiskCondition;
 
     if (queryMatchesHighRisk || hasSensitiveCondition) {
       requiresReview = true;
