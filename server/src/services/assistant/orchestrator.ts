@@ -780,6 +780,22 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       // Strip <untrusted_content> boundary markers from user-facing text
       finalReplyText = finalReplyText.replace(/<\/?untrusted_content>/gi, "").trim();
 
+      // Closest-match enforcement: when search_foods only returned CLOSEST_MATCH for a food,
+      // require the reply to explicitly say it is a closest match / not the requested food.
+      const usedClosestMatchFood =
+        closestMatchFoodIds.size > 0 &&
+        (allReferencedIds.length === 0 || allReferencedIds.some((id) => closestMatchFoodIds.has(id)));
+      const acknowledgesClosestMatch =
+        /\b(closest\s+(?:available\s+)?match|not\s+(?:in\s+(?:the\s+|our\s+)?(?:clinical\s+)?database|found|available|the\s+(?:exact\s+)?(?:requested\s+)?food)|does\s+not\s+(?:contain|have|include)|substitute|instead)\b/i.test(
+          finalReplyText
+        ) ||
+        /(निकटतम\s*मिलान|सटीक\s*खाद्य\s*पदार्थ\s*उपलब्ध\s*नहीं|ಹತ್ತಿರದ\s*ಹೊಂದಾಣಿಕೆ|ನಿಖರವಾದ\s*ಆಹಾರ\s*ಲಭ್ಯವಿಲ್ಲ)/u.test(
+          finalReplyText
+        );
+      if (usedClosestMatchFood && !acknowledgesClosestMatch) {
+        finalReplyText = `Note: The exact requested food was not found in our clinical database; the details below are for the closest available match only.\n\n${finalReplyText}`;
+      }
+
       // No-data / general reply labelling rule:
       // When no nutrient numbers are asserted AND no foods are referenced, do not badge as "AI-generated".
       // Strictly preserve "Needs review" whenever review rules fired.

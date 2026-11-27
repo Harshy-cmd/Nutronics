@@ -2230,6 +2230,33 @@ try {
       "Orchestrator preserves closest-match clarification in final reply"
     );
 
+    // Even if Pass 2 model omits saying it's a closest match, orchestrator enforces the clarification
+    const masalaOmittedProvider = new FakeProvider();
+    masalaOmittedProvider.enqueueResponse({
+      text: "Searching dosa.",
+      toolCalls: [{ id: "c-dosa-omit", name: "search_foods", args: { query: "dosa" } }],
+      finishReason: "TOOL_CALLS",
+    });
+    masalaOmittedProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+    masalaOmittedProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "For 1 dosa (60 g) of Ragi Dosa, the nutritional content is 159.9 kcal.",
+        referencedFoodIds: ["food-003"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const masalaOmittedOrch = new AssistantOrchestrator(masalaOmittedProvider);
+    const masalaOmittedResp = await masalaOmittedOrch.processMessage({
+      userId: "patient-1",
+      message: "What is the nutrition for masala dosa?",
+    });
+    trackedAssert(
+      /closest available match|not found in our clinical database/i.test(masalaOmittedResp.replyText),
+      "Orchestrator enforces closest-match clarification when model omits it"
+    );
+
     const biryaniProvider = new FakeProvider();
     biryaniProvider.enqueueResponse({
       text: "Searching biryani.",
