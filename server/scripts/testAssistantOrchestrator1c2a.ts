@@ -2206,7 +2206,7 @@ try {
       text: JSON.stringify({
         replyText:
           "Masala dosa is not in the clinical database; the closest match is Ragi Dosa (1 dosa, 60g): 159.9 kcal, 3 g protein, 28.3 g carbs.",
-        referencedFoodIds: ["food-003"],
+        referencedFoodIds: ["food-004"],
         suggestedFollowUps: [],
         trustLabel: "AI-generated",
       }),
@@ -2246,7 +2246,7 @@ try {
     masalaOmittedProvider.enqueueResponse({
       text: JSON.stringify({
         replyText: "For 1 dosa (60 g) of Ragi Dosa, the nutritional content is 159.9 kcal.",
-        referencedFoodIds: ["food-003"],
+        referencedFoodIds: ["food-004"],
         suggestedFollowUps: [],
         trustLabel: "AI-generated",
       }),
@@ -2797,6 +2797,84 @@ try {
         ambigResp.trustLabel,
         null,
         "No-numbers reply after AMBIGUOUS search gets trustLabel null (no AI-generated or Needs review badge)"
+      );
+
+      // Ambiguous rice query where tool fetched ONLY IFCT-A015 (356.4 kcal), but scripted reply states calories from a different rice row (food-007 Brown Rice = 176.9 kcal)
+      const ambigWrongRiceProvider = new FakeProvider();
+      ambigWrongRiceProvider.enqueueResponse({
+        text: "Searching rice and inspecting IFCT-A015.",
+        toolCalls: [
+          { id: "c-amb-search", name: "search_foods", args: { query: "rice" } },
+          { id: "c-amb-get", name: "get_food_nutrition", args: { food_id: "IFCT-A015", grams: 100 } },
+        ],
+        finishReason: "TOOL_CALLS",
+      });
+      ambigWrongRiceProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+      ambigWrongRiceProvider.enqueueResponse({
+        text: JSON.stringify({
+          replyText: "Rice provides 176.9 kcal per serving.",
+          referencedFoodIds: ["food-007"],
+          suggestedFollowUps: [],
+          trustLabel: "AI-generated",
+        }),
+        finishReason: "STOP",
+      });
+      const ambigWrongRiceOrch = new AssistantOrchestrator(ambigWrongRiceProvider);
+      const ambigWrongRiceResp = await ambigWrongRiceOrch.processMessage({
+        userId: "patient-3",
+        message: "How many calories are in rice?",
+      });
+      trackedAssert.equal(
+        ambigWrongRiceResp.executionStatus,
+        "UNGROUNDED_REJECTED",
+        "Ambiguous rice reply citing calories from unfetched rice row (food-007) is UNGROUNDED_REJECTED"
+      );
+      trackedAssert.equal(
+        ambigWrongRiceResp.trustLabel,
+        null,
+        "Rejected ambiguous rice reply carries trustLabel null"
+      );
+      trackedAssert.equal(
+        ambigWrongRiceResp.replyText.includes("176.9"),
+        false,
+        "Rejected ambiguous rice reply strips/omits ungrounded 176.9 kcal figure"
+      );
+
+      // Even when TWO rice rows are fetched (IFCT-A015 + food-007), referencing IFCT-A015 while claiming food-007's 176.9 kcal must be rejected
+      const ambigCrossRowProvider = new FakeProvider();
+      ambigCrossRowProvider.enqueueResponse({
+        text: "Comparing two rice rows.",
+        toolCalls: [
+          { id: "c-amb-s2", name: "search_foods", args: { query: "rice" } },
+          { id: "c-amb-g1", name: "get_food_nutrition", args: { food_id: "IFCT-A015", grams: 100 } },
+          { id: "c-amb-g2", name: "get_food_nutrition", args: { food_id: "food-007", servings: 1 } },
+        ],
+        finishReason: "TOOL_CALLS",
+      });
+      ambigCrossRowProvider.enqueueResponse({ text: "Done.", finishReason: "STOP" });
+      ambigCrossRowProvider.enqueueResponse({
+        text: JSON.stringify({
+          replyText: "100 g of Rice, raw, milled provides 176.9 kcal.",
+          referencedFoodIds: ["IFCT-A015"],
+          suggestedFollowUps: [],
+          trustLabel: "AI-generated",
+        }),
+        finishReason: "STOP",
+      });
+      const ambigCrossRowOrch = new AssistantOrchestrator(ambigCrossRowProvider);
+      const ambigCrossRowResp = await ambigCrossRowOrch.processMessage({
+        userId: "patient-3",
+        message: "How many calories are in rice?",
+      });
+      trackedAssert.equal(
+        ambigCrossRowResp.executionStatus,
+        "UNGROUNDED_REJECTED",
+        "Ambiguous rice reply attributing food-007 calories (176.9) to referenced IFCT-A015 is UNGROUNDED_REJECTED"
+      );
+      trackedAssert.equal(
+        ambigCrossRowResp.trustLabel,
+        null,
+        "Cross-row rejected rice reply carries trustLabel null"
       );
     } finally {
       process.env.AI_ENABLED = savedAmbAi;

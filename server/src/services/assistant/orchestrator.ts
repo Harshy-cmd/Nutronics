@@ -488,11 +488,13 @@ export class AssistantOrchestrator {
               hasUnverifiedOrEstimatedFood = true;
             }
             const requestedGrams = toolResult.portionRequested?.effectiveGrams ?? toolResult.grams ?? 100;
+            const cleanFoodName = toolResult.name ? String(toolResult.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
             if (toolResult.nutrients) {
               for (const [k, v] of Object.entries(toolResult.nutrients)) {
                 if (typeof v === "number") {
                   toolGroundTruths.push({
                     foodId: toolResult.food_id,
+                    foodName: cleanFoodName,
                     nutrient: k,
                     value: v,
                     unit: getStandardNutrientUnit(k) || undefined,
@@ -517,11 +519,13 @@ export class AssistantOrchestrator {
                 if (f.food_id) referencedFoodIds.add(f.food_id);
                 if (f.isEstimated || f.status === "UNVERIFIED") hasUnverifiedOrEstimatedFood = true;
                 const fGrams = f.portionRequested?.effectiveGrams ?? f.grams ?? 100;
+                const cleanCompareName = f.name ? String(f.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
                 if (f.nutrients) {
                   for (const [k, v] of Object.entries(f.nutrients)) {
                     if (typeof v === "number") {
                       toolGroundTruths.push({
                         foodId: f.food_id,
+                        foodName: cleanCompareName,
                         nutrient: k,
                         value: v,
                         unit: getStandardNutrientUnit(k) || undefined,
@@ -557,20 +561,21 @@ export class AssistantOrchestrator {
               }
               if (item.isEstimated) hasUnverifiedOrEstimatedFood = true;
               const itemGrams = item.nutrientBasis === "per_serving" ? (item.servingGrams || 100) : 100;
+              const cleanItemName = item.name ? String(item.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
               if (typeof item.calories === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "calories", value: item.calories, unit: "kcal", portionGrams: itemGrams });
+                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "calories", value: item.calories, unit: "kcal", portionGrams: itemGrams });
               }
               if (typeof item.potassiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "potassium", value: item.potassiumMg, unit: "mg", portionGrams: itemGrams });
+                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "potassium", value: item.potassiumMg, unit: "mg", portionGrams: itemGrams });
               }
               if (typeof item.sodiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "sodium", value: item.sodiumMg, unit: "mg", portionGrams: itemGrams });
+                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "sodium", value: item.sodiumMg, unit: "mg", portionGrams: itemGrams });
               }
               if (typeof item.proteinG === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "protein", value: item.proteinG, unit: "g", portionGrams: itemGrams });
+                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "protein", value: item.proteinG, unit: "g", portionGrams: itemGrams });
               }
               if (typeof item.carbsG === "number") {
-                toolGroundTruths.push({ foodId: item.id, nutrient: "carbs", value: item.carbsG, unit: "g", portionGrams: itemGrams });
+                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "carbs", value: item.carbsG, unit: "g", portionGrams: itemGrams });
               }
             }
           } else if (toolResult && toolResult.status === "UNVERIFIED") {
@@ -687,7 +692,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         };
       }
 
-      // STEP 9: Number Validation against Pass 1 Ground Truths
+      // STEP 9: Number Validation against Pass 1 Ground Truths (scoped to specific referenced food IDs)
       const validationResult = validateAssistantResponse(
         {
           replyText: parsedSynthesis.replyText,
@@ -696,6 +701,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         {
           toolGroundTruths,
           derivedGroundTruths,
+          referencedFoodIds: parsedSynthesis.referencedFoodIds,
         }
       );
 

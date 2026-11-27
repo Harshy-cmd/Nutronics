@@ -863,6 +863,42 @@ try {
     "search_foods('coconut water') matches IFCT-K002 as exact match"
   );
 
+  // Food-ID-scoped numeric validation: reject calories belonging to a different rice row
+  const twoRiceGroundTruths = [
+    { foodId: "IFCT-A015", foodName: "Rice, raw, milled", nutrient: "calories", value: 356.4, unit: "kcal", portionGrams: 100 },
+    { foodId: "food-007", foodName: "Brown Rice", nutrient: "calories", value: 176.9, unit: "kcal", portionGrams: 150 },
+  ];
+
+  const wrongReferencedFoodIdRes = validateNutrientNumbers(
+    "A 100g serving has 356.4 kcal.",
+    { toolGroundTruths: twoRiceGroundTruths, referencedFoodIds: ["food-007"] }
+  );
+  trackedAssert.equal(
+    wrongReferencedFoodIdRes.valid,
+    false,
+    "Validator rejects IFCT-A015 calories (356.4) when referencedFoodIds specifies food-007"
+  );
+
+  const wrongClauseFoodNameRes = validateNutrientNumbers(
+    "150 g of Brown Rice provides 356.4 kcal.",
+    { toolGroundTruths: twoRiceGroundTruths, referencedFoodIds: ["IFCT-A015", "food-007"] }
+  );
+  trackedAssert.equal(
+    wrongClauseFoodNameRes.valid,
+    false,
+    "Validator rejects IFCT-A015 calories (356.4) attributed to Brown Rice even when both rows exist in toolGroundTruths"
+  );
+
+  const accurateTwoRiceRes = validateNutrientNumbers(
+    "100 g of Rice, raw, milled provides 356.4 kcal, while 150 g of Brown Rice provides 176.9 kcal.",
+    { toolGroundTruths: twoRiceGroundTruths, referencedFoodIds: ["IFCT-A015", "food-007"] }
+  );
+  trackedAssert.equal(
+    accurateTwoRiceRes.valid,
+    true,
+    "Validator accepts when each rice row's calories match its own food_id and foodName"
+  );
+
   console.log("\n=======================================================");
   console.log("✓ ALL 1C-I NUTRITION TOOLS & VALIDATOR ASSERTIONS PASSED");
   console.log(`✓ Total assertions executed and passed: ${totalAssertions}`);

@@ -22,6 +22,7 @@
 
 export interface NutrientGroundTruth {
   foodId?: string;
+  foodName?: string;
   nutrient: string; // e.g. 'calories', 'protein', 'sodium', 'carbs', 'fat', 'fiber', 'sugar', 'potassium', 'phosphorus'
   value: number; // ground truth value
   unit?: string; // e.g. 'kcal', 'g', 'mg'
@@ -38,6 +39,7 @@ export interface DerivedMetricGroundTruth {
 export interface ValidatorContext {
   toolGroundTruths: NutrientGroundTruth[];
   derivedGroundTruths?: DerivedMetricGroundTruth[];
+  referencedFoodIds?: string[];
 }
 
 export interface ValidationIssue {
@@ -493,6 +495,107 @@ export function extractNutrientClaims(text: string): ExtractedNutrientClaim[] {
   return claims;
 }
 
+function extractClaimClauseText(claim: ExtractedNutrientClaim, normalizedText: string): string {
+  if (claim.startIndex === undefined || claim.endIndex === undefined) {
+    return normalizedText;
+  }
+  let sentenceStart = 0;
+  for (let i = claim.startIndex - 1; i >= 0; i--) {
+    if (isSentenceTerminator(normalizedText, i)) {
+      sentenceStart = i + 1;
+      break;
+    }
+  }
+  let sentenceEnd = normalizedText.length;
+  for (let i = claim.endIndex; i < normalizedText.length; i++) {
+    if (isSentenceTerminator(normalizedText, i)) {
+      sentenceEnd = i;
+      break;
+    }
+  }
+
+  const sentence = normalizedText.slice(sentenceStart, sentenceEnd);
+  const relStart = claim.startIndex - sentenceStart;
+  const dividerRegex = /(?:;\s*|,\s*(?:while|whereas|however|although|but|and|और|ಮತ್ತು)\s*|\b(?:while|whereas|however|although|but)\s*|(?:जबकि|परंतु|लेकिन|ಆದರೆ)\s*)/gi;
+  let clauseStart = 0;
+  let clauseEnd = sentence.length;
+  let m: RegExpExecArray | null;
+  while ((m = dividerRegex.exec(sentence)) !== null) {
+    const end = m.index + m[0].length;
+    if (end <= relStart) {
+      clauseStart = end;
+    } else if (m.index >= relStart) {
+      clauseEnd = m.index;
+      break;
+    }
+  }
+  return sentence.slice(clauseStart, clauseEnd).toLowerCase();
+}
+
+function foodNameMatchesClause(foodName: string, clauseLower: string, allFoodNames: string[]): boolean {
+  const cleanName = foodName.replace(/<\/?untrusted_content>/gi, "").trim().toLowerCase();
+  if (!cleanName) return false;
+  if (clauseLower.includes(cleanName)) return true;
+
+  // Tokenize each food name into words >= 3 chars; require a distinctive token (not shared with all other foods)
+  const tokenize = (s: string) => s.split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+  const myTokens = tokenize(cleanName);
+  const otherTokenSets = allFoodNames
+    .filter((n) => n.replace(/<\/?untrusted_content>/gi, "").trim().toLowerCase() !== cleanName)
+    .map((n) => new Set(tokenize(n.replace(/<\/?untrusted_content>/gi, "").trim().toLowerCase())));
+
+  const clauseTokens = new Set(tokenize(clauseLower));
+  const distinctiveMatched = myTokens.filter(
+    (tok) => clauseTokens.has(tok) && !otherTokenSets.every((set) => set.has(tok)) && otherTokenSets.some((set) => !set.has(tok))
+  );
+  if (distinctiveMatched.length > 0) return true;
+
+  // Fallback when all tokens are shared across candidate names: require every token in cleanName
+  return myTokens.length > 0 && otherTokenSets.length === 0 && myTokens.every((tok) => clauseTokens.has(tok));
+}
+
+function filterGroundTruthsForFoodScope(
+  claim: ExtractedNutrientClaim,
+  nutrient: string,
+  normalizedText: string,
+  context: ValidatorContext
+): { scopedForNutrient: NutrientGroundTruth[]; scopedAllNutrients: NutrientGroundTruth[] } {
+  const hasFoodIdsInTruths = context.toolGroundTruths.some((gt) => Boolean(gt.foodId));
+  let baseTruths = context.toolGroundTruths;
+
+  // 1. If Pass 2 referenced specific foodIds, restrict validation to those foodIds
+  if (context.referencedFoodIds && context.referencedFoodIds.length > 0 && hasFoodIdsInTruths) {
+    const refSet = new Set(context.referencedFoodIds);
+    baseTruths = baseTruths.filter((gt) => gt.foodId && refSet.has(gt.foodId));
+  }
+
+  let forNutrient = baseTruths.filter((gt) =>
+    gt.nutrient.toLowerCase().startsWith(nutrient.slice(0, 4))
+  );
+
+  // 2. If multiple distinct foods remain, narrow to a single unambiguously named food in the claim's clause
+  const distinctFoods = new Map<string, string>();
+  for (const gt of baseTruths) {
+    if (gt.foodId && gt.foodName && !distinctFoods.has(gt.foodId)) {
+      distinctFoods.set(gt.foodId, gt.foodName);
+    }
+  }
+  if (distinctFoods.size > 1) {
+    const clauseLower = extractClaimClauseText(claim, normalizedText);
+    const allNames = Array.from(distinctFoods.values());
+    const matchedIds = Array.from(distinctFoods.entries())
+      .filter(([, name]) => foodNameMatchesClause(name, clauseLower, allNames))
+      .map(([id]) => id);
+    if (matchedIds.length === 1) {
+      const targetId = matchedIds[0];
+      baseTruths = baseTruths.filter((gt) => gt.foodId === targetId);
+      forNutrient = forNutrient.filter((gt) => gt.foodId === targetId);
+    }
+  }
+
+  return { scopedForNutrient: forNutrient, scopedAllNutrients: baseTruths };
+}
+
 export function validateNutrientNumbers(
   text: string,
   context: ValidatorContext
@@ -528,10 +631,9 @@ export function validateNutrientNumbers(
       continue;
     }
 
-    // Check against tool ground truths for this nutrient
-    const matchingGroundTruths = context.toolGroundTruths.filter(
-      (gt) => gt.nutrient.toLowerCase().startsWith(nutrient!.slice(0, 4))
-    );
+    // Check against tool ground truths scoped to the specific referenced food(s)
+    const { scopedForNutrient: matchingGroundTruths, scopedAllNutrients } =
+      filterGroundTruthsForFoodScope(claim, nutrient, normalizedText, context);
 
     // Also check derived metrics ground truths (e.g. scaled portions or daily totals)
     const matchingDerived = (context.derivedGroundTruths || []).filter((d) => {
@@ -541,7 +643,7 @@ export function validateNutrientNumbers(
 
     if (matchingGroundTruths.length === 0 && matchingDerived.length === 0) {
       // Check for cross-nutrient collision: is this exact number present under a DIFFERENT nutrient in ground truths?
-      const crossCollision = context.toolGroundTruths.find(
+      const crossCollision = scopedAllNutrients.find(
         (gt) =>
           !gt.nutrient.toLowerCase().startsWith(nutrient!.slice(0, 4)) &&
           matchesPrecision(rawNum, gt.value) &&
@@ -559,7 +661,7 @@ export function validateNutrientNumbers(
           claim: fullClaim,
           claimedNumber: rawNum,
           nutrientOrMetric: nutrient,
-          reason: `No ground truth value found for nutrient "${nutrient}" in tool results.`,
+          reason: `No ground truth value found for nutrient "${nutrient}" in tool results for referenced food(s).`,
         });
       }
       continue;
@@ -586,7 +688,7 @@ export function validateNutrientNumbers(
 
     if (!matched) {
       // Check if there is a cross-nutrient collision
-      const crossCollision = context.toolGroundTruths.find(
+      const crossCollision = scopedAllNutrients.find(
         (gt) =>
           !gt.nutrient.toLowerCase().startsWith(nutrient!.slice(0, 4)) &&
           matchesPrecision(rawNum, gt.value) &&
