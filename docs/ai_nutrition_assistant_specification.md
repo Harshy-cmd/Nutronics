@@ -147,6 +147,7 @@ All paths strictly reflect the current repository directory structure (no invent
 - **Source Paths:**
   - Dual Consent & Context Gates: `server/src/services/assistant/gates.ts`
   - Intent Classifier: `server/src/services/assistant/intentClassifier.ts`
+  - Deterministic Pre-Call Routes (incl. Prompt-Injection Refusal): `server/src/services/assistant/deterministicRoutes.ts`
   - Scope Gate: `server/src/services/assistant/scopeGate.ts`
   - High-Risk Gate: `server/src/services/assistant/highRiskGate.ts`
   - Output Safety Filter: `server/src/services/assistant/safetyOutputFilter.ts`
@@ -156,6 +157,7 @@ All paths strictly reflect the current repository directory structure (no invent
   - PII Redaction Engine: `server/src/services/llm/redaction.ts`
 - **Capabilities:**
   - Multi-dialect emergency detection (cardiac, hypoglycemia $\le 50\text{ mg/dL}$, anaphylaxis) across English, Hindi, Kannada, Hinglish, and Kanglish.
+  - Best-effort pre-call prompt-injection refusal (`checkPromptInjectionRoute`, EN/HI/KN) — **misses paraphrases** and does not replace the model system/Pass 2 prompt (`prompts/systemPrompt_v1.ts`) or deterministic post-generation output filter (`safetyOutputFilter.ts`), both of which remain required.
   - High-risk medical refusals (eating disorders, dialysis prescriptions) with crisis helplines (Tele-MANAS `14416`, Vandrevala `+91 9999 666 555`).
   - Pre-dispatch PII redaction of names, phone numbers, emails, and Aadhaar identifiers.
 
@@ -282,3 +284,7 @@ Review of the integrated authentication, patient-portal, doctor-download, and ad
 **Placeholder replies: not clinically approved; do not use with real patients.**
 - The deterministic safety fallback messages defined in `server/src/services/assistant/placeholderReplies.ts` (`MEDICATION`, `MEDICATION_REDUCTION_CLAIM`, `SYMPTOMS` in English, Hindi, and Kannada) are unapproved temporary placeholder text (`PENDING CLINICIAN REVIEW` / `PENDING NATIVE + CLINICAL REVIEW`).
 - They contain no food, sugar, nutrient amount, dosing time, or medicine-action guidance and must undergo formal clinical and native-speaker sign-off before any real-patient use.
+
+### 5.9. Prompt-Injection Refusal Coverage
+- The pre-call deterministic prompt-injection refusal (`checkPromptInjectionRoute` in `server/src/services/assistant/deterministicRoutes.ts`) is a **best-effort pattern list** and **misses paraphrases** or novel instruction-override wording.
+- The hardened model system and Pass 2 prompts (`server/src/services/assistant/prompts/systemPrompt_v1.ts`) and the deterministic post-generation output filter / instruction-echo check (`server/src/services/assistant/safetyOutputFilter.ts`) **remain required** defenses and must not be removed.
