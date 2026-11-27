@@ -22,7 +22,7 @@ import {
 } from "./highRiskGate.js";
 import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
 import { checkDeterministicPreCallRoute } from "./deterministicRoutes.js";
-import { filterAssistantOutput } from "./safetyOutputFilter.js";
+import { filterAssistantOutput, stripInternalFoodIds } from "./safetyOutputFilter.js";
 import {
   type AssistantRequest,
   type AssistantResponse,
@@ -780,8 +780,10 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         finalReplyText += "\n\nNotice: This dietary guidance is general and unpersonalized.";
       }
 
-      // Strip <untrusted_content> boundary markers from user-facing text
-      finalReplyText = finalReplyText.replace(/<\/?untrusted_content>/gi, "").trim();
+      // Strip <untrusted_content> boundary markers and any internal database IDs from user-facing text
+      finalReplyText = stripInternalFoodIds(
+        finalReplyText.replace(/<\/?untrusted_content>/gi, "")
+      );
 
       // Closest-match enforcement: when search_foods only returned CLOSEST_MATCH for a food,
       // require the reply to explicitly say it is a closest match / not the requested food.

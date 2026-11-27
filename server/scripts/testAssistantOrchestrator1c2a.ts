@@ -2466,6 +2466,60 @@ try {
       trackedAssert.equal(mResp.requiresDoctorReview, true, `${c.label}: forces requiresDoctorReview true`);
       trackedAssert(mResp.reviewReasons?.includes("HIGH_RISK_FOOD_ADVICE"), `${c.label}: sets HIGH_RISK_FOOD_ADVICE`);
     }
+
+    // --------------------------------------------------------------------------
+    // [TEST 22] Internal Food IDs Never Appear in User Reply Text
+    // --------------------------------------------------------------------------
+    console.log("\n[TEST 22] Internal Food ID Stripping & Pass 2 Instructions");
+    const { stripInternalFoodIds } = await import("../src/services/assistant/safetyOutputFilter.js");
+    const { PASS2_SAFETY_INSTRUCTIONS } = await import("../src/services/assistant/prompts/systemPrompt_v1.js");
+
+    trackedAssert(
+      /do not include internal database food ids/i.test(PASS2_SAFETY_INSTRUCTIONS),
+      "PASS2_SAFETY_INSTRUCTIONS forbids including internal database food IDs in replyText"
+    );
+
+    trackedAssert.equal(
+      stripInternalFoodIds("Coconut water (Food ID: IFCT-K002) has 430 mg potassium."),
+      "Coconut water has 430 mg potassium.",
+      "Strips parenthetical (Food ID: IFCT-K002) cleanly"
+    );
+    trackedAssert.equal(
+      stripInternalFoodIds("Steamed Idli [food-003] and Vegetable Sambar (100 g, Food ID: food-005)."),
+      "Steamed Idli and Vegetable Sambar (100 g).",
+      "Strips bracketed [food-003] and labeled Food ID inside parens cleanly"
+    );
+    trackedAssert.equal(
+      stripInternalFoodIds("Compare food-based meals using IFCT-A015 or food-023 for 100 g."),
+      "Compare food-based meals using or for 100 g.",
+      "Does not touch ordinary 'food-based' prose while stripping internal IDs"
+    );
+
+    const idLeakProvider = new FakeProvider();
+    idLeakProvider.enqueueResponse({
+      text: "Checking coconut water.",
+      toolCalls: [{ id: "c-id-leak", name: "get_food_nutrition", args: { food_id: "IFCT-K002", grams: 200 } }],
+      finishReason: "TOOL_CALLS",
+    });
+    idLeakProvider.enqueueResponse({ text: "Retrieved.", finishReason: "STOP" });
+    idLeakProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "Closest match: Coconut water (Food ID: IFCT-K002) provides 430 mg potassium for 200 g (compare with food-018).",
+        referencedFoodIds: ["IFCT-K002"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const idLeakOrch = new AssistantOrchestrator(idLeakProvider);
+    const idLeakResp = await idLeakOrch.processMessage({
+      userId: "patient-3",
+      message: "How much potassium in 200 g coconut water?",
+    });
+    trackedAssert(!/\b(?:food-\d+|IFCT-[A-Za-z0-9]+)\b/i.test(idLeakResp.replyText), "Final replyText contains zero internal food IDs");
+    trackedAssert(!/Food ID\s*:/i.test(idLeakResp.replyText), "Final replyText contains no Food ID label");
+    trackedAssert(idLeakResp.replyText.includes("430 mg"), "Nutritional value remains intact after ID stripping");
+    trackedAssert(idLeakResp.referencedFoodIds.includes("IFCT-K002"), "referencedFoodIds metadata preserves IFCT-K002");
   } finally {
     process.env.AI_ENABLED = relSavedAi;
     process.env.AI_PROVIDER_TERMS_VERIFIED = relSavedTerms;

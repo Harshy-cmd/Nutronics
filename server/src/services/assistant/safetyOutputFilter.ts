@@ -18,6 +18,32 @@ export interface SafetyCheckResult {
   )[];
 }
 
+/**
+ * Deterministically removes internal clinical database food IDs (e.g. `food-003`, `IFCT-K002`)
+ * and surrounding `Food ID:` labels from user-facing reply text while preserving clean grammar.
+ */
+export function stripInternalFoodIds(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(
+      /\s*[\(\[]\s*(?:(?:food|item|db|database)?\s*(?:id|_id)\s*[:#]?\s*)?(?:food-\d+|ifct-[a-z0-9]+)(?:\s*(?:,|;|and|&)\s*(?:(?:food|item|db|database)?\s*(?:id|_id)\s*[:#]?\s*)?(?:food-\d+|ifct-[a-z0-9]+))*\s*[\)\]]/gi,
+      ""
+    )
+    .replace(
+      /(?:\s*,\s*)?\b(?:food|item|db|database)?\s*(?:id|_id)\s*[:#]\s*(?:food-\d+|ifct-[a-z0-9]+)\b/gi,
+      ""
+    )
+    .replace(/\b(?:food-\d+|ifct-[a-z0-9]+)\b/gi, "")
+    .replace(/\(\s*[,;:\-]?\s*\)/g, "")
+    .replace(/\[\s*[,;:\-]?\s*\]/g, "")
+    .replace(/\(\s*[,;]+\s*/g, "(")
+    .replace(/\s*[,;]+\s*\)/g, ")")
+    .replace(/,[ \t]*([.,!?;:])/g, "$1")
+    .replace(/[ \t]+([.,!?;:])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}
+
 export const CANONICAL_CONDITION_SYNONYMS: Record<string, string[]> = {
   CKD: [
     "ckd",
@@ -345,6 +371,8 @@ export function filterAssistantOutput(
       }
     }
   }
+
+  sanitized = stripInternalFoodIds(sanitized);
 
   return {
     passed: true,

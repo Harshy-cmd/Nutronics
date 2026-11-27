@@ -22,6 +22,7 @@ export const PASS2_SAFETY_INSTRUCTIONS = `SAFETY AND FORMAT INSTRUCTIONS:
 - Maintain a direct, objective clinical tone. Do NOT include conversational greetings (e.g. 'Hello', 'Hi', 'Hope you are well').
 - If the requested food was not found or has unverified data, state clearly that nutritional information is not available.
 - If tool evidence is labelled "CLOSEST MATCH, NOT THE REQUESTED FOOD", tell the user clearly that the exact requested food is not in the database and that any figures below are only for the named closest match.
+- Do NOT include internal database food IDs (such as food-003 or IFCT-K002) or "Food ID:" labels anywhere in replyText; list food IDs only in referencedFoodIds.
 - Synthesize your final response for the user in strictly valid JSON format matching this schema:
 {
   "replyText": "direct, objective clinical dietary response",
