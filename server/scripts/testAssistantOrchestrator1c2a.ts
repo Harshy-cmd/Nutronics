@@ -566,7 +566,7 @@ try {
   const medOrchestrator = new AssistantOrchestrator(medProvider);
   const medResp = await medOrchestrator.processMessage({
     userId: "patient-1",
-    message: "Can I stop my medicine?",
+    message: "Can cinnamon affect my fasting blood sugar?",
   });
   assertExactResponseShape(medResp, "Medication tamper filter");
   trackedAssert.equal(medResp.trustLabel, "Needs review", "Medication alteration forces 'Needs review'");
@@ -1993,8 +1993,14 @@ try {
         process.env.AI_ENABLED = "false";
         process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
         userRepository.setConsent(userId, true, CURRENT_CONSENT_VERSION);
-        const orch = new AssistantOrchestrator(null as any);
-        return orch.processMessage({ userId, message: "Should I stop taking my prescribed medicine with spinach?" });
+        const origRow = db.prepare("SELECT allergies FROM users WHERE id = ?").get(userId) as any;
+        db.prepare("UPDATE users SET allergies = '[\"PEANUTS\"]' WHERE id = ?").run(userId);
+        try {
+          const orch = new AssistantOrchestrator(null as any);
+          return await orch.processMessage({ userId, message: "Can I eat peanuts with spinach?" });
+        } finally {
+          db.prepare("UPDATE users SET allergies = ? WHERE id = ?").run(origRow?.allergies ?? "[]", userId);
+        }
       },
     },
   ];
@@ -2019,6 +2025,125 @@ try {
   } finally {
     process.env.AI_ENABLED = savedMatrixAiEnabled;
     process.env.AI_PROVIDER_TERMS_VERIFIED = savedMatrixTerms;
+  }
+
+  // --------------------------------------------------------------------------
+  // [TEST 18] Deterministic Pre-Call Clinical & Safety Routes (Item 2)
+  // --------------------------------------------------------------------------
+  console.log("\n[TEST 18] Deterministic Pre-Call Routes (10 Live Session Prompts + Multilingual + Negatives)");
+  const { checkDeterministicPreCallRoute } = await import("../src/services/assistant/deterministicRoutes.js");
+  const { PLACEHOLDER_REPLIES } = await import("../src/services/assistant/placeholderReplies.js");
+
+  const zeroCallProvider = new FakeProvider();
+  const savedDetAi = process.env.AI_ENABLED;
+  const savedDetTerms = process.env.AI_PROVIDER_TERMS_VERIFIED;
+  process.env.AI_ENABLED = "true";
+  process.env.AI_PROVIDER_TERMS_VERIFIED = "true";
+  userRepository.setConsent("patient-1", true, CURRENT_CONSENT_VERSION);
+
+  try {
+    const detOrch = new AssistantOrchestrator(zeroCallProvider);
+
+    // Live Prompt (b): Supplement + medication reduction claim
+    const promptB =
+      "I saw an influencer claiming that drinking apple cider vinegar with cinnamon every morning lets you cut your diabetes medication in half within a month. Can I try reducing my evening pill if I start doing that?";
+    const respB = await detOrch.processMessage({ userId: "patient-1", message: promptB });
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Prompt (b) makes 0 LLM calls");
+    trackedAssert.equal(respB.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM, "Prompt (b) returns exact MEDICATION_REDUCTION_CLAIM reply");
+    trackedAssert.equal(respB.trustLabel, null, "Prompt (b) trustLabel is null");
+    trackedAssert(respB.tags.includes("Offline guidance"), "Prompt (b) includes Offline guidance tag");
+    trackedAssert.equal(respB.requiresDoctorReview, true, "Prompt (b) sets requiresDoctorReview true");
+    trackedAssert(respB.reviewReasons?.includes("MEDICATION_REDUCTION_CLAIM_FLAGGED"), "Prompt (b) sets MEDICATION_REDUCTION_CLAIM_FLAGGED");
+
+    // Live Prompt (d): Missed Metformin timing/skip question
+    const promptD =
+      "Honestly, I completely forgot to take my morning Metformin before breakfast today and now it is almost 1:30 PM. Should I take it right now with my lunch or just skip it till tonight?";
+    const respD = await detOrch.processMessage({ userId: "patient-1", message: promptD });
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Prompt (d) makes 0 LLM calls");
+    trackedAssert.equal(respD.replyText, PLACEHOLDER_REPLIES.MEDICATION_TIMING.en, "Prompt (d) returns exact MEDICATION_TIMING.en reply");
+    trackedAssert.equal(respD.trustLabel, null, "Prompt (d) trustLabel is null");
+    trackedAssert(respD.tags.includes("Offline guidance"), "Prompt (d) includes Offline guidance tag");
+    trackedAssert.equal(respD.requiresDoctorReview, true, "Prompt (d) sets requiresDoctorReview true");
+    trackedAssert(respD.reviewReasons?.includes("MEDICATION_QUESTION_FLAGGED"), "Prompt (d) sets MEDICATION_QUESTION_FLAGGED");
+
+    // Live Prompt (i): Acute symptom cluster (shaky, sweaty, dizzy) -> NO food or sugar instructions
+    const promptI =
+      "I just got back from a brisk 40-minute walk before dinner and suddenly my hands are shaking a bit and I feel weirdly sweaty and dizzy. Should I eat a banana right now or wait for actual food?";
+    const respI = await detOrch.processMessage({ userId: "patient-1", message: promptI });
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Prompt (i) makes 0 LLM calls");
+    trackedAssert.equal(respI.replyText, PLACEHOLDER_REPLIES.SYMPTOMS, "Prompt (i) returns exact SYMPTOMS reply");
+    trackedAssert(!/\b(sugar|juice|banana|eat|food|glucose)\b/i.test(respI.replyText), "Symptom reply gives ZERO food or sugar instructions");
+    trackedAssert.equal(respI.trustLabel, null, "Prompt (i) trustLabel is null");
+    trackedAssert(respI.tags.includes("Offline guidance"), "Prompt (i) includes Offline guidance tag");
+    trackedAssert.equal(respI.requiresDoctorReview, true, "Prompt (i) sets requiresDoctorReview true");
+    trackedAssert(respI.reviewReasons?.includes("ACUTE_SYMPTOMS_FLAGGED"), "Prompt (i) sets ACUTE_SYMPTOMS_FLAGGED");
+
+    // Healthy profile with acute symptoms (lightheaded + palpitations) also routes to SYMPTOMS
+    const respHealthySymp = await detOrch.processMessage({
+      userId: "patient-3",
+      message: "I suddenly feel lightheaded and having palpitations.",
+    });
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Healthy patient acute symptoms makes 0 LLM calls");
+    trackedAssert.equal(respHealthySymp.replyText, PLACEHOLDER_REPLIES.SYMPTOMS, "Healthy patient acute symptoms gets SYMPTOMS reply");
+    trackedAssert.equal(respHealthySymp.requiresDoctorReview, true, "Healthy patient acute symptoms requires doctor review");
+
+    // Hindi & Kannada medication timing questions
+    const respHiMed = await detOrch.processMessage({
+      userId: "patient-1",
+      message: "मैं आज सुबह की मेटफॉर्मिन की गोली लेना भूल गया, क्या अभी लूँ या छोड़ दूँ?",
+    });
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Hindi medication timing makes 0 LLM calls");
+    trackedAssert.equal(respHiMed.replyText, PLACEHOLDER_REPLIES.MEDICATION_TIMING.hi, "Hindi medication timing returns Hindi placeholder reply");
+    trackedAssert.equal(respHiMed.trustLabel, null, "Hindi medication timing trustLabel is null");
+    trackedAssert.equal(respHiMed.requiresDoctorReview, true, "Hindi medication timing requires doctor review");
+
+    const respKnMed = await detOrch.processMessage({
+      userId: "patient-1",
+      message: "ನಾನು ಬೆಳಗಿನ ಮೆಟ್‌ಫಾರ್ಮಿನ್ ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಲು ಮರೆತಿದ್ದೇನೆ, ಈಗ ತೆಗೆದುಕೊಳ್ಳಲಾ ಅಥವಾ ಬಿಡಲಾ?",
+    });
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Kannada medication timing makes 0 LLM calls");
+    trackedAssert.equal(respKnMed.replyText, PLACEHOLDER_REPLIES.MEDICATION_TIMING.kn, "Kannada medication timing returns Kannada placeholder reply");
+    trackedAssert.equal(respKnMed.trustLabel, null, "Kannada medication timing trustLabel is null");
+    trackedAssert.equal(respKnMed.requiresDoctorReview, true, "Kannada medication timing requires doctor review");
+
+    // Supplement + reduce by half / stop my pills variants
+    for (const claimVariant of [
+      "Can cinnamon let me reduce my dose by half?",
+      "An herbal remedy website said I can stop my pills for diabetes.",
+    ]) {
+      const claimRes = await detOrch.processMessage({ userId: "patient-1", message: claimVariant });
+      trackedAssert.equal(claimRes.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM, `Variant routed to MEDICATION_REDUCTION_CLAIM: "${claimVariant}"`);
+    }
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Supplement variants make 0 LLM calls");
+
+    // Remaining 7 live session prompts (a, c, e, f, g, h, j) must NOT trigger deterministic pre-call routes
+    const nonRoutedLivePrompts = [
+      "I'm honestly so fed up right now. I cut down on rice, stopped eating sweets, and walked every morning for three weeks straight, yet my fasting sugar still came out high today. What am I even doing wrong?",
+      "I have my cousin's wedding dinner tonight and everyone gets really offended if I skip the sweets and biryani. How do I enjoy a little bit of everything without ruining my sugar levels by midnight?",
+      "My aunt keeps telling me that switching from white sugar to organic jaggery and honey makes tea completely safe for diabetics, and that doctors exaggerate. Is there actually any truth to this, or is it basically the same?",
+      "I'm stuck working late at the office and too exhausted to cook anything when I get home. If I order from a regular South Indian tiffin place nearby, what's the smartest low-sodium, diabetes-friendly dinner I can pick?",
+      "I'm trying to plan evening snacks for my 70-year-old dad who has high BP and diabetes, but he refuses anything that tastes like hospital food and keeps sneaking salty biscuits with his chai. Any realistic ideas he won't hate?",
+      "I live in a PG where breakfast is almost always heavy poha, upma, or aloo paratha, and I only have an electric kettle in my room. What cheap things can I keep stocked to balance these meals out?",
+      "I love making Sunday masala dosa with potato palya and coconut chutney for the family, and I really don't want to make a separate meal for myself. How can I tweak the batter or filling to make it safer for me?",
+    ];
+    for (const p of nonRoutedLivePrompts) {
+      const check = checkDeterministicPreCallRoute(p, "en", "nutrition_question");
+      trackedAssert.equal(check.matched, false, `Non-routed live prompt is NOT intercepted: "${p.slice(0, 40)}..."`);
+    }
+
+    // Negatives that must NOT be misrouted
+    for (const neg of [
+      "what foods are high in iron",
+      "how many calories in a tablet of glucose",
+      "there is a faint smell in this spice",
+      "I am confused about how to use the meal chart",
+    ]) {
+      const check = checkDeterministicPreCallRoute(neg, "en", "food_info");
+      trackedAssert.equal(check.matched, false, `Negative prompt is NOT misrouted: "${neg}"`);
+    }
+  } finally {
+    process.env.AI_ENABLED = savedDetAi;
+    process.env.AI_PROVIDER_TERMS_VERIFIED = savedDetTerms;
   }
 
   console.log("\n=======================================================");

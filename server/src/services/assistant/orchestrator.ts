@@ -20,6 +20,7 @@ import {
   CLINICAL_FALLBACK_ENQUEUE_PATTERNS,
 } from "./highRiskGate.js";
 import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
+import { checkDeterministicPreCallRoute } from "./deterministicRoutes.js";
 import { filterAssistantOutput } from "./safetyOutputFilter.js";
 import {
   type AssistantRequest,
@@ -286,6 +287,12 @@ export class AssistantOrchestrator {
     let isHighRiskCondition = false;
     if (highRisk.isHighRisk && (highRisk.category === "DIALYSIS" || highRisk.category === "PREGNANCY")) {
       isHighRiskCondition = true;
+    }
+
+    // STEP 4b: Deterministic Pre-Call Clinical & Safety Routes (zero LLM calls)
+    const deterministicRoute = checkDeterministicPreCallRoute(message, language, intent);
+    if (deterministicRoute.matched) {
+      return deterministicRoute.response;
     }
 
     // STEP 5: Dual Gate Check (External Provider & Patient Context)
