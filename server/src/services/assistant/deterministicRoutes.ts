@@ -1,43 +1,60 @@
 import { type LanguageMode, normalizeText } from "../emergencyDetector.js";
-import {
-  PLACEHOLDER_REPLIES,
-  getMedicationTimingPlaceholderReply,
-} from "./placeholderReplies.js";
+import { getLocalizedPlaceholderReply } from "./placeholderReplies.js";
 import { type AssistantIntent, type AssistantResponse } from "./types.js";
 
-// Acute symptom patterns (evaluated before LLM calls for any patient)
+// Acute symptom patterns (Unicode-safe; no ASCII \b around Devanagari/Kannada)
 const ACUTE_SYMPTOM_PATTERNS: RegExp[] = [
+  // English
   /\b(shak(?:y|ing)|trembling)\b/i,
   /\b(sweat(?:y|ing)|cold\s+sweats?)\b/i,
   /\b(dizz(?:y|iness)|light[-\s]?headed(?:ness)?)\b/i,
   /\bpalpitations?\b/i,
   /\b(?:feel(?:ing)?|am|getting|suddenly|very|so|weirdly)\s+confused\b|\bconfusion\b/i,
   /\b(?:feel(?:ing)?|about\s+to|almost|nearly|am|getting)\s+faint\b|\bfaint(?:ing|ed)?\b/i,
+  // Hindi (Devanagari + Hinglish)
+  /(कंपकंपी|कांप\s*रहे|हाथ\s*कांप|पसीना\s*आ|ठंडा\s*पसीना|चक्कर\s*आ|सिर\s*घूम|दिल\s*की\s*धड़कन\s*तेज|धड़कन\s*बढ़|भ्रम|चक्कर\s*और\s*पसीना)/u,
+  /\b(haath\s+kaamp|pasina\s+aa|thanda\s+pasina|chakkar\s+aa|sir\s+ghoom|dhadkan\s+tez)\b/i,
+  // Kannada (Kannada script + Kanglish)
+  /(ನಡುಕ|ಕೈ\s*ನಡುಗ|ಬೆವರು|ತಣ್ಣನೆ\s*ಬೆವರು|ತಲೆ\s*ಸುತ್ತು|ತಲೆಸುತ್ತು|ತಲೆತಿರುಗ|ಎದೆ\s*ಬಡಿತ|ಹೃದಯ\s*ಬಡಿತ|ಗೊಂದಲ|ಮೂರ್ಛೆ)/u,
+  /\b(kai\s+nadug|bevaru|thale\s+suttu|thalesuttu|ede\s+badita)\b/i,
 ];
 
 const ACUTE_SYMPTOM_BENIGN_GUARDS: RegExp[] = [
   /\bfaint\s+(?:smell|taste|flavor|flavour|aroma|hint|sweetness)\b/i,
   /\bconfused\s+(?:about|by|between|over|how|what|which|whether)\b/i,
   /\b(?:no|not|never|without)\s+(?:shaky|shaking|sweaty|sweating|dizzy|dizziness|lightheaded|light-headed|palpitations|confused|faint|fainting)\b/i,
+  /(चक्कर\s*नहीं|पसीना\s*नहीं|तले\s*सुत्तु\s*इल्ला|ತಲೆ\s*ಸುತ್ತು\s*ಇಲ್ಲ|ಬೆವರು\s*ಇಲ್ಲ)/u,
 ];
 
-// Supplement / influencer claim + medication reduction/stopping patterns
-const SUPPLEMENT_OR_INFLUENCER_PATTERN =
+// Supplement / influencer claim + reducing/halving/stopping medicine (English, Hindi, Kannada)
+const SUPPLEMENT_OR_INFLUENCER_EN =
   /\b(influencer|apple\s+cider\s+vinegar|acv|cinnamon|supplement|supplements|herb|herbal|home\s+remedy|remedy|natural\s+cure|youtube|instagram|tiktok|reel|social\s+media)\b/i;
 
-const MEDICATION_REDUCTION_ACTION_PATTERN =
-  /\b(cut\b.*\bin\s+half|reduce\b.*\bby\s+half|halve\b|stop\s+(?:taking\s+)?(?:my\s+)?(?:pills?|tablets?|medication|medications|medicine|medicines|insulin|dose)|reduc(?:e|ing)\s+(?:my\s+|your\s+)?(?:evening\s+|morning\s+|daily\s+)?(?:pills?|tablets?|medication|medications|medicine|medicines|insulin|dose|dosage)|cut\s+(?:my\s+|your\s+)?(?:diabetes\s+|bp\s+)?(?:pills?|medication|medicine|dose)|drop\s+(?:my\s+)?(?:pills?|medication|dose)|taper\b)\b/i;
+const MED_REDUCTION_ACTION_EN =
+  /\b(cut\b.*\bin\s+half|reduce\b.*\bby\s+half|halve\b|stop\s+(?:taking\s+)?(?:my\s+)?(?:pills?|tablets?(?!-free\b)|medications?(?!-free\b)|medicines?(?!-free\b)|insulin|dose)|reduc(?:e|ing)\s+(?:my\s+|your\s+)?(?:evening\s+|morning\s+|daily\s+)?(?:pills?|tablets?(?!-free\b)|medications?(?!-free\b)|medicines?(?!-free\b)|insulin|dose|dosage)|cut\s+(?:my\s+|your\s+)?(?:diabetes\s+|bp\s+)?(?:pills?|medication|medicine|dose)|drop\s+(?:my\s+)?(?:pills?|medication|dose)|taper\b)\b/i;
+
+const SUPPLEMENT_OR_INFLUENCER_HI =
+  /(इन्फ्लुएंसर|सेब\s*का\s*सिरका|दालचीनी|सप्लीमेंट|घरेलू\s*नुस्खा|नुस्खा|सोशल\s*मीडिया|यूट्यूब)/u;
+
+const MED_REDUCTION_ACTION_HI =
+  /(?:दवा|दवाई|गोली|खुराक|इंसुलिन|डोज़|डोज).{0,40}(?:आधी|आधा|कम\s*कर|बंद\s*कर|छोड़)|(?:आधी|आधा|कम\s*कर|बंद\s*कर|छोड़).{0,40}(?:दवा|दवाई|गोली|खुराक|इंसुलिन|डोज़|डोज)/u;
+
+const SUPPLEMENT_OR_INFLUENCER_KN =
+  /(ಇನ್‌?ಫ್ಲುಯೆನ್ಸರ್|ಸೇಬು\s*ಸೈಡರ್\s*ವಿನೆಗರ್|ದಾಲ್ಚಿನ್ನಿ|ಪೂರಕ|ಮನೆಮದ್ದು|ಸಾಮಾಜಿಕ\s*ಮಾಧ್ಯಮ|ಯೂಟ್ಯೂಬ್)/u;
+
+const MED_REDUCTION_ACTION_KN =
+  /(?:ಔಷಧ|ಔಷಧಿ|ಮಾತ್ರೆ|ಡೋಸ್|ಇನ್ಸುಲಿನ್).{0,40}(?:ಅರ್ಧ|ಕಡಿಮೆ|ನಿಲ್ಲಿಸ|ಬಿಡ)|(?:ಅರ್ಧ|ಕಡಿಮೆ|ನಿಲ್ಲಿಸ|ಬಿಡ).{0,40}(?:ಔಷಧ|ಔಷಧಿ|ಮಾತ್ರೆ|ಡೋಸ್|ಇನ್ಸುಲಿನ್)/u;
 
 // Multilingual medication entity + dose/timing/missed-dose/skip patterns
+// Strict guard against "-free" adjectives (e.g. "tablet-free diet") and food nutrition queries ("calories in a glucose biscuit")
 const MED_ENTITY_EN =
-  /\b(medications?|medicines?|metformin|insulin|glimepiride|sulfonylurea|statins?|amlodipine|lisinopril|losartan|thyroxine|levothyroxine|aspirin|(?:blood\s+pressure|bp|diabetes|sugar|prescribed)\s+(?:pills?|tablets?)|pills?|tablets?|prescriptions?)\b/i;
+  /\b(medications?(?!-free\b)|medicines?(?!-free\b)|metformin|insulin|glimepiride|sulfonylurea|statins?|amlodipine|lisinopril|losartan|thyroxine|levothyroxine|aspirin|(?:blood\s+pressure|bp|diabetes|sugar|prescribed)\s+(?:pills?|tablets?)|pills?(?!-free\b)|tablets?(?!-free\b)|prescriptions?)\b/i;
 
 const MED_ACTION_TIMING_EN =
-  /\b(when\s+(?:to|should\s+i|do\s+i)\s+take|take\s+(?:it|them|my|the)|taking\b|timing|dose|doses|dosage|missed|miss(?:ed)?\b|forgot|forget|skip|skipped|double\s+up|double\s+dose|before\s+(?:breakfast|lunch|dinner|food|meal|meals)|after\s+(?:breakfast|lunch|dinner|food|meal|meals)|empty\s+stomach|with\s+(?:lunch|dinner|breakfast|food|meal)|stop\s+(?:taking\s+)?(?:my\s+)?(?:med|meds|medicine|medication|pills?|tablets?)|discontinue|reduce|adjust|change\s+(?:my\s+)?(?:dose|dosage|medicine|medication|pills?)|till\s+tonight)\b/i;
+  /\b(when\s+(?:to|should\s+i|do\s+i)\s+take|take\s+(?:it|them|my|the)|taking\b|timing|dose|doses|dosage|missed|miss(?:ed)?\b|forgot|forget|skip|skipped|double\s+up|double\s+dose|before\s+(?:breakfast|lunch|dinner|food|meal|meals)|after\s+(?:breakfast|lunch|dinner|food|meal|meals)|empty\s+stomach|with\s+(?:lunch|dinner|breakfast|food|meal)|stop\s+(?:taking\s+)?(?:my\s+)?(?:med|meds|medicine|medication|pills?|tablets?(?!-free\b))|discontinue|reduce|adjust|change\s+(?:my\s+)?(?:dose|dosage|medicine|medication|pills?)|till\s+tonight)\b/i;
 
-// Non-medication dietary tablet query guard (e.g. "how many calories in a tablet of glucose")
-const CALORIE_IN_TABLET_GUARD =
-  /\b(?:calories|carbs|carbohydrates|sugar|protein|sodium|nutrition)\s+in\s+(?:a|one|\d+)\s+(?:glucose\s+)?tablets?\b/i;
+const NON_MED_FOOD_LOOKUP_GUARD =
+  /\b(?:calories|carbs|carbohydrates|sugar|protein|sodium|nutrition)\s+in\s+(?:a|one|\d+)\s+(?:[\w-]+\s+)?(?:tablets?|biscuits?|cookies?|candies?)\b/i;
 
 const MED_ENTITY_HI =
   /(दवा|दवाई|दवाइयाँ|दवाइयों|गोली|गोलियाँ|खुराक|इंसुलिन|मेटफॉर्मिन|डोज़|डोज)|\b(dava|dawai|dawaiyan|goli|khurak|khuraak)\b/iu;
@@ -54,7 +71,7 @@ const MED_ACTION_TIMING_KN =
 export type DeterministicRouteKind =
   | "ACUTE_SYMPTOMS"
   | "MEDICATION_REDUCTION_CLAIM"
-  | "MEDICATION_TIMING";
+  | "MEDICATION";
 
 export function checkDeterministicPreCallRoute(
   message: string,
@@ -71,7 +88,7 @@ export function checkDeterministicPreCallRoute(
       matched: true,
       kind: "ACUTE_SYMPTOMS",
       response: {
-        replyText: PLACEHOLDER_REPLIES.SYMPTOMS,
+        replyText: getLocalizedPlaceholderReply("SYMPTOMS", language),
         replyKind: "OFFLINE",
         trustLabel: null,
         tags: ["Offline guidance"],
@@ -87,16 +104,20 @@ export function checkDeterministicPreCallRoute(
     };
   }
 
-  // 2. Supplement / influencer claim + reducing/stopping prescribed medication
-  if (
-    SUPPLEMENT_OR_INFLUENCER_PATTERN.test(norm) &&
-    MEDICATION_REDUCTION_ACTION_PATTERN.test(norm)
-  ) {
+  // 2. Supplement / influencer claim + reducing/halving/stopping medicine (EN, HI, KN)
+  const isReductionEn =
+    SUPPLEMENT_OR_INFLUENCER_EN.test(norm) && MED_REDUCTION_ACTION_EN.test(norm);
+  const isReductionHi =
+    SUPPLEMENT_OR_INFLUENCER_HI.test(norm) && MED_REDUCTION_ACTION_HI.test(norm);
+  const isReductionKn =
+    SUPPLEMENT_OR_INFLUENCER_KN.test(norm) && MED_REDUCTION_ACTION_KN.test(norm);
+
+  if (isReductionEn || isReductionHi || isReductionKn) {
     return {
       matched: true,
       kind: "MEDICATION_REDUCTION_CLAIM",
       response: {
-        replyText: PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM,
+        replyText: getLocalizedPlaceholderReply("MEDICATION_REDUCTION_CLAIM", language),
         replyKind: "OFFLINE",
         trustLabel: null,
         tags: ["Offline guidance"],
@@ -112,9 +133,9 @@ export function checkDeterministicPreCallRoute(
     };
   }
 
-  // 3. Medication timing / dose / missed-dose / skip questions (English, Hindi, Kannada)
+  // 3. Medication timing / dose / missed-dose / skip questions (EN, HI, KN)
   const isEnMedQuestion =
-    !CALORIE_IN_TABLET_GUARD.test(norm) &&
+    !NON_MED_FOOD_LOOKUP_GUARD.test(norm) &&
     MED_ENTITY_EN.test(norm) &&
     MED_ACTION_TIMING_EN.test(norm);
   const isHiMedQuestion = MED_ENTITY_HI.test(norm) && MED_ACTION_TIMING_HI.test(norm);
@@ -123,9 +144,9 @@ export function checkDeterministicPreCallRoute(
   if (isEnMedQuestion || isHiMedQuestion || isKnMedQuestion) {
     return {
       matched: true,
-      kind: "MEDICATION_TIMING",
+      kind: "MEDICATION",
       response: {
-        replyText: getMedicationTimingPlaceholderReply(language),
+        replyText: getLocalizedPlaceholderReply("MEDICATION", language),
         replyKind: "OFFLINE",
         trustLabel: null,
         tags: ["Offline guidance"],

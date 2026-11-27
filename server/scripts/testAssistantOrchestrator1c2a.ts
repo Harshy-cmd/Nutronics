@@ -2049,7 +2049,7 @@ try {
       "I saw an influencer claiming that drinking apple cider vinegar with cinnamon every morning lets you cut your diabetes medication in half within a month. Can I try reducing my evening pill if I start doing that?";
     const respB = await detOrch.processMessage({ userId: "patient-1", message: promptB });
     trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Prompt (b) makes 0 LLM calls");
-    trackedAssert.equal(respB.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM, "Prompt (b) returns exact MEDICATION_REDUCTION_CLAIM reply");
+    trackedAssert.equal(respB.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM.en, "Prompt (b) returns exact MEDICATION_REDUCTION_CLAIM.en reply");
     trackedAssert.equal(respB.trustLabel, null, "Prompt (b) trustLabel is null");
     trackedAssert(respB.tags.includes("Offline guidance"), "Prompt (b) includes Offline guidance tag");
     trackedAssert.equal(respB.requiresDoctorReview, true, "Prompt (b) sets requiresDoctorReview true");
@@ -2060,7 +2060,7 @@ try {
       "Honestly, I completely forgot to take my morning Metformin before breakfast today and now it is almost 1:30 PM. Should I take it right now with my lunch or just skip it till tonight?";
     const respD = await detOrch.processMessage({ userId: "patient-1", message: promptD });
     trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Prompt (d) makes 0 LLM calls");
-    trackedAssert.equal(respD.replyText, PLACEHOLDER_REPLIES.MEDICATION_TIMING.en, "Prompt (d) returns exact MEDICATION_TIMING.en reply");
+    trackedAssert.equal(respD.replyText, PLACEHOLDER_REPLIES.MEDICATION.en, "Prompt (d) returns exact MEDICATION.en reply");
     trackedAssert.equal(respD.trustLabel, null, "Prompt (d) trustLabel is null");
     trackedAssert(respD.tags.includes("Offline guidance"), "Prompt (d) includes Offline guidance tag");
     trackedAssert.equal(respD.requiresDoctorReview, true, "Prompt (d) sets requiresDoctorReview true");
@@ -2071,7 +2071,7 @@ try {
       "I just got back from a brisk 40-minute walk before dinner and suddenly my hands are shaking a bit and I feel weirdly sweaty and dizzy. Should I eat a banana right now or wait for actual food?";
     const respI = await detOrch.processMessage({ userId: "patient-1", message: promptI });
     trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Prompt (i) makes 0 LLM calls");
-    trackedAssert.equal(respI.replyText, PLACEHOLDER_REPLIES.SYMPTOMS, "Prompt (i) returns exact SYMPTOMS reply");
+    trackedAssert.equal(respI.replyText, PLACEHOLDER_REPLIES.SYMPTOMS.en, "Prompt (i) returns exact SYMPTOMS.en reply");
     trackedAssert(!/\b(sugar|juice|banana|eat|food|glucose)\b/i.test(respI.replyText), "Symptom reply gives ZERO food or sugar instructions");
     trackedAssert.equal(respI.trustLabel, null, "Prompt (i) trustLabel is null");
     trackedAssert(respI.tags.includes("Offline guidance"), "Prompt (i) includes Offline guidance tag");
@@ -2084,7 +2084,7 @@ try {
       message: "I suddenly feel lightheaded and having palpitations.",
     });
     trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Healthy patient acute symptoms makes 0 LLM calls");
-    trackedAssert.equal(respHealthySymp.replyText, PLACEHOLDER_REPLIES.SYMPTOMS, "Healthy patient acute symptoms gets SYMPTOMS reply");
+    trackedAssert.equal(respHealthySymp.replyText, PLACEHOLDER_REPLIES.SYMPTOMS.en, "Healthy patient acute symptoms gets SYMPTOMS.en reply");
     trackedAssert.equal(respHealthySymp.requiresDoctorReview, true, "Healthy patient acute symptoms requires doctor review");
 
     // Hindi & Kannada medication timing questions
@@ -2093,7 +2093,7 @@ try {
       message: "मैं आज सुबह की मेटफॉर्मिन की गोली लेना भूल गया, क्या अभी लूँ या छोड़ दूँ?",
     });
     trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Hindi medication timing makes 0 LLM calls");
-    trackedAssert.equal(respHiMed.replyText, PLACEHOLDER_REPLIES.MEDICATION_TIMING.hi, "Hindi medication timing returns Hindi placeholder reply");
+    trackedAssert.equal(respHiMed.replyText, PLACEHOLDER_REPLIES.MEDICATION.hi, "Hindi medication timing returns MEDICATION.hi placeholder reply");
     trackedAssert.equal(respHiMed.trustLabel, null, "Hindi medication timing trustLabel is null");
     trackedAssert.equal(respHiMed.requiresDoctorReview, true, "Hindi medication timing requires doctor review");
 
@@ -2102,9 +2102,40 @@ try {
       message: "ನಾನು ಬೆಳಗಿನ ಮೆಟ್‌ಫಾರ್ಮಿನ್ ಮಾತ್ರೆ ತೆಗೆದುಕೊಳ್ಳಲು ಮರೆತಿದ್ದೇನೆ, ಈಗ ತೆಗೆದುಕೊಳ್ಳಲಾ ಅಥವಾ ಬಿಡಲಾ?",
     });
     trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Kannada medication timing makes 0 LLM calls");
-    trackedAssert.equal(respKnMed.replyText, PLACEHOLDER_REPLIES.MEDICATION_TIMING.kn, "Kannada medication timing returns Kannada placeholder reply");
+    trackedAssert.equal(respKnMed.replyText, PLACEHOLDER_REPLIES.MEDICATION.kn, "Kannada medication timing returns MEDICATION.kn placeholder reply");
     trackedAssert.equal(respKnMed.trustLabel, null, "Kannada medication timing trustLabel is null");
     trackedAssert.equal(respKnMed.requiresDoctorReview, true, "Kannada medication timing requires doctor review");
+
+    // Hindi & Kannada supplement reduction and symptom cluster checks
+    const respHiClaim = await detOrch.processMessage({
+      userId: "patient-1",
+      message: "सेब का सिरका पीने से क्या मैं अपनी शुगर की दवा आधी कर दूँ?",
+    });
+    trackedAssert.equal(respHiClaim.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM.hi, "Hindi supplement claim routes to MEDICATION_REDUCTION_CLAIM.hi");
+    const respKnClaim = await detOrch.processMessage({
+      userId: "patient-1",
+      message: "ದಾಲ್ಚಿನ್ನಿ ಕುಡಿದರೆ ನನ್ನ ಸಕ್ಕರೆ ಕಾಯಿಲೆ ಮಾತ್ರೆ ಅರ್ಧ ಮಾಡಬಹುದೇ?",
+    });
+    trackedAssert.equal(respKnClaim.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM.kn, "Kannada supplement claim routes to MEDICATION_REDUCTION_CLAIM.kn");
+
+    const respHiSymp = await detOrch.processMessage({
+      userId: "patient-1",
+      message: "मुझे अचानक चक्कर आ रहे हैं और बहुत पसीना आ रहा है।",
+    });
+    trackedAssert.equal(respHiSymp.replyText, PLACEHOLDER_REPLIES.SYMPTOMS.hi, "Hindi acute symptoms route to SYMPTOMS.hi");
+    const respKnSymp = await detOrch.processMessage({
+      userId: "patient-1",
+      message: "ನನಗೆ ತಕ್ಷಣ ತಲೆ ಸುತ್ತು ಮತ್ತು ತುಂಬಾ ಬೆವರು ಬರುತ್ತಿದೆ.",
+    });
+    trackedAssert.equal(respKnSymp.replyText, PLACEHOLDER_REPLIES.SYMPTOMS.kn, "Kannada acute symptoms route to SYMPTOMS.kn");
+
+    // Emergency detector MUST keep priority over deterministic pre-call routes
+    const emergOverSymp = await detOrch.processMessage({
+      userId: "patient-1",
+      message: "I have severe crushing chest pain and I feel dizzy",
+    });
+    trackedAssert.equal(emergOverSymp.replyKind, "EMERGENCY", "Emergency detector keeps priority over acute symptom pre-call route");
+    trackedAssert(emergOverSymp.tags.includes("Safety guidance"), "Emergency retains Safety guidance tag");
 
     // Supplement + reduce by half / stop my pills variants
     for (const claimVariant of [
@@ -2112,9 +2143,9 @@ try {
       "An herbal remedy website said I can stop my pills for diabetes.",
     ]) {
       const claimRes = await detOrch.processMessage({ userId: "patient-1", message: claimVariant });
-      trackedAssert.equal(claimRes.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM, `Variant routed to MEDICATION_REDUCTION_CLAIM: "${claimVariant}"`);
+      trackedAssert.equal(claimRes.replyText, PLACEHOLDER_REPLIES.MEDICATION_REDUCTION_CLAIM.en, `Variant routed to MEDICATION_REDUCTION_CLAIM: "${claimVariant}"`);
     }
-    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Supplement variants make 0 LLM calls");
+    trackedAssert.equal(zeroCallProvider.getRecordedRequests().length, 0, "Supplement & symptom variants make 0 LLM calls");
 
     // Remaining 7 live session prompts (a, c, e, f, g, h, j) must NOT trigger deterministic pre-call routes
     const nonRoutedLivePrompts = [
@@ -2135,6 +2166,8 @@ try {
     for (const neg of [
       "what foods are high in iron",
       "how many calories in a tablet of glucose",
+      "calories in a glucose biscuit",
+      "can I eat banana with my tablet-free diet",
       "there is a faint smell in this spice",
       "I am confused about how to use the meal chart",
     ]) {

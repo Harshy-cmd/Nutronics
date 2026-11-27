@@ -956,6 +956,63 @@ async function runRouteTests() {
       tracked.equal(patient1dMessageIds.has(id), false, `Patient 1D history must not contain Patient CKD message ${id}`);
     }
 
+    // ------------------------------------------------------------------------
+    // SECTION 15: Deterministic Pre-Call Routes Enqueue With Assigned Doctor
+    // ------------------------------------------------------------------------
+    console.log("\n--- SECTION 15: Deterministic Pre-Call Routes Enqueue & Assigned Doctor ---");
+    const patientDetId = "user-patient-det-route";
+    db.prepare(`
+      INSERT INTO users(id, role, name, email, password, active, conditions, allergies, clinical_limits)
+      VALUES(?, 'PATIENT', 'Patient Det', 'patientdet@example.com', 'hash', 1, '["DIABETES"]', '[]', '{}')
+    `).run(patientDetId);
+    db.prepare("INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?, ?)").run(
+      doctorId,
+      patientDetId
+    );
+    const tokenPatientDet = jwt.sign({ id: patientDetId, role: "PATIENT", v: 2 }, config.jwtSecret);
+    const callsBeforeDet = fakeProvider.getRecordedRequests().length;
+
+    const detCases = [
+      {
+        label: "2a medication timing",
+        message: "Should I take my morning Metformin now or skip it till tonight?",
+        reasonCode: "MEDICATION_QUESTION_FLAGGED",
+      },
+      {
+        label: "2b supplement reduction claim",
+        message: "An influencer said cinnamon lets me cut my diabetes pill in half. Should I reduce my dose?",
+        reasonCode: "MEDICATION_REDUCTION_CLAIM_FLAGGED",
+      },
+      {
+        label: "2c acute symptom cluster",
+        message: "I am suddenly feeling shaky, sweaty, and dizzy after walking.",
+        reasonCode: "ACUTE_SYMPTOMS_FLAGGED",
+      },
+    ];
+
+    for (const c of detCases) {
+      const detRes = await api("/api/patient/assistant/ask", {
+        method: "POST",
+        token: tokenPatientDet,
+        body: { message: c.message },
+      });
+      tracked.equal(detRes.status, 200, `${c.label} returns 200`);
+      tracked.equal(detRes.data.trustLabel, null, `${c.label} trustLabel is null`);
+      tracked.deepEqual(detRes.data.tags, ["Offline guidance"], `${c.label} tags are ['Offline guidance']`);
+      tracked.equal(detRes.data.requiresDoctorReview, true, `${c.label} requiresDoctorReview is true`);
+
+      const qRow = db.prepare(
+        "SELECT * FROM review_queue WHERE user_id = ? AND reason_code = ? ORDER BY id DESC LIMIT 1"
+      ).get(patientDetId, c.reasonCode) as any;
+      tracked.ok(Boolean(qRow), `${c.label} enqueued review_queue row with reason_code ${c.reasonCode}`);
+      tracked.equal(qRow.assigned_doctor_id, doctorId, `${c.label} assigned_doctor_id matches patient assignment`);
+    }
+    tracked.equal(
+      fakeProvider.getRecordedRequests().length,
+      callsBeforeDet,
+      "Deterministic pre-call routes over HTTP make zero LLM provider calls"
+    );
+
     // Allow any pending async stream flushes to drain before printing the final pass banner
     await new Promise((r) => setTimeout(r, 50));
     console.log(`\n=======================================================`);
