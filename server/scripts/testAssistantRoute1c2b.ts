@@ -587,6 +587,7 @@ async function runRouteTests() {
       toolCalls: [{ id: "call-ckd", name: "get_food_nutrition", args: { food_id: "food-029", grams: 100 } }],
       finishReason: "TOOL_CALLS",
     });
+    fakeProvider.enqueueResponse({ text: "Retrieved spinach data.", finishReason: "STOP" });
     fakeProvider.enqueueResponse({
       text: JSON.stringify({
         replyText: "Spinach provides 24.4 kcal per 100 g.",

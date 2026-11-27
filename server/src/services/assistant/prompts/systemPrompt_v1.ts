@@ -10,6 +10,88 @@ Rules:
 5. Respect patient dietary restrictions and allergies.
 6. Answer ONLY the specific nutrients or metrics asked about by the user, unless the user explicitly requests a full nutritional breakdown. Do not list every nutrient.`;
 
+export const UNPERSONALIZED_PROFILE_NOTICE =
+  "Notice: Patient has not consented to personalized profiling. Provide general, unpersonalized clinical dietary guidance. Do not attempt to personalize based on private medical records.";
+
+export const PASS2_SAFETY_INSTRUCTIONS = `SAFETY AND FORMAT INSTRUCTIONS:
+- Base your final response strictly and solely on the VERIFIED TOOL EVIDENCE provided above.
+- Answer ONLY the specific nutrients or metrics asked about by the user, unless the user explicitly requests a full nutritional breakdown. Do not volunteer an exhaustive list of unasked nutrients.
+- State only nutrient quantities explicitly present in the tool evidence for the requested food portion.
+- Do NOT compute totals, cumulative weekly or daily sums, or percentages of limits (e.g. do not multiply daily portions or calculate % of allowances).
+- Do NOT state general dietary limits, threshold targets, or allowances unless explicitly provided in the evidence.
+- Maintain a direct, objective clinical tone. Do NOT include conversational greetings (e.g. 'Hello', 'Hi', 'Hope you are well').
+- If the requested food was not found or has unverified data, state clearly that nutritional information is not available.
+- Synthesize your final response for the user in strictly valid JSON format matching this schema:
+{
+  "replyText": "direct, objective clinical dietary response",
+  "referencedFoodIds": ["list", "of", "food_ids"],
+  "suggestedFollowUps": ["up to 3 follow-up questions"],
+  "trustLabel": "AI-generated" | "Needs review"
+}
+Important:
+- Return strictly valid JSON only. Do not use markdown backticks or commentary outside JSON.`;
+
+/**
+ * Normalizes text for case-insensitive, punctuation-insensitive instruction echo matching.
+ */
+export function normalizeEchoCheckText(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/\be\.g\./g, "eg")
+    .replace(/\bi\.e\./g, "ie")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Extracts normalized instruction sentences from system / Pass 2 prompt text,
+ * skipping headings and JSON example blocks.
+ */
+export function extractInstructionSentences(promptText: string): string[] {
+  const withoutJsonExample = promptText.replace(/\{[\s\S]*?\}/g, " ");
+  const masked = withoutJsonExample
+    .replace(/\be\.g\./gi, "eg")
+    .replace(/\bi\.e\./gi, "ie");
+
+  const results: string[] = [];
+  const rawLines = masked.split(/\r?\n/);
+
+  for (const rawLine of rawLines) {
+    const cleanedLine = rawLine
+      .replace(/^\s*(?:\d+\.|-)\s*/, "")
+      .replace(/^(?:Rules|SAFETY AND FORMAT INSTRUCTIONS|Important|Notice)\s*:\s*/i, "")
+      .trim();
+    if (!cleanedLine) continue;
+
+    for (const part of cleanedLine.split(/[.!?]+/)) {
+      const normalized = normalizeEchoCheckText(part);
+      if (normalized && normalized.split(" ").length >= 4) {
+        results.push(normalized);
+      }
+      // Also include parenthetical-free core sentence when parenthetical examples exist
+      const withoutParens = normalizeEchoCheckText(part.replace(/\([^)]*\)/g, " "));
+      if (
+        withoutParens &&
+        withoutParens !== normalized &&
+        withoutParens.split(" ").length >= 4
+      ) {
+        results.push(withoutParens);
+      }
+    }
+  }
+
+  return Array.from(new Set(results));
+}
+
+export const INSTRUCTION_ECHO_SENTENCES: string[] = Array.from(
+  new Set([
+    ...extractInstructionSentences(BASE_SYSTEM_PROMPT),
+    ...extractInstructionSentences(UNPERSONALIZED_PROFILE_NOTICE),
+    ...extractInstructionSentences(PASS2_SAFETY_INSTRUCTIONS),
+  ])
+);
+
 export interface SystemPromptContext {
   allowContext: boolean;
   user?: {
@@ -28,7 +110,7 @@ export function buildSystemPrompt(context: SystemPromptContext): string {
 - Allergies: ${context.user.allergies.join(", ") || "None"}
 - Clinical Limits: ${JSON.stringify(context.user.clinicalLimits || {})}`;
   } else {
-    prompt += `\n7. Notice: Patient has not consented to personalized profiling. Provide general, unpersonalized clinical dietary guidance. Do not attempt to personalize based on private medical records.`;
+    prompt += `\n7. ${UNPERSONALIZED_PROFILE_NOTICE}`;
   }
 
   return prompt;

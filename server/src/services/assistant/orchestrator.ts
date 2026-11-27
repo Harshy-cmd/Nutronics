@@ -32,7 +32,7 @@ import {
   type ExecutionStatus,
 } from "./types.js";
 import { answerFor, isClinicalTopicQuestion } from "../aiEngine.js";
-import { buildSystemPrompt, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
+import { buildSystemPrompt, PASS2_SAFETY_INSTRUCTIONS, SYSTEM_PROMPT_VERSION } from "./prompts/systemPrompt_v1.js";
 import { MAX_HTTP_ATTEMPTS_PER_MESSAGE } from "../llm/rateLimiter.js";
 import { sanitizeGeminiError } from "../llm/geminiProvider.js";
 import { getAiMessageTimeout, getAiMinDeadlineMs } from "../../envConfig.js";
@@ -568,23 +568,7 @@ ${redactedUserMsg.redactedText}
 VERIFIED TOOL EVIDENCE:
 ${toolEvidenceText}
 
-SAFETY AND FORMAT INSTRUCTIONS:
-- Base your final response strictly and solely on the VERIFIED TOOL EVIDENCE provided above.
-- Answer ONLY the specific nutrients or metrics asked about by the user, unless the user explicitly requests a full nutritional breakdown. Do not volunteer an exhaustive list of unasked nutrients.
-- State only nutrient quantities explicitly present in the tool evidence for the requested food portion.
-- Do NOT compute totals, cumulative weekly or daily sums, or percentages of limits (e.g. do not multiply daily portions or calculate % of allowances).
-- Do NOT state general dietary limits, threshold targets, or allowances unless explicitly provided in the evidence.
-- Maintain a direct, objective clinical tone. Do NOT include conversational greetings (e.g. 'Hello', 'Hi', 'Hope you are well').
-- If the requested food was not found or has unverified data, state clearly that nutritional information is not available.
-- Synthesize your final response for the user in strictly valid JSON format matching this schema:
-{
-  "replyText": "direct, objective clinical dietary response",
-  "referencedFoodIds": ["list", "of", "food_ids"],
-  "suggestedFollowUps": ["up to 3 follow-up questions"],
-  "trustLabel": "AI-generated" | "Needs review"
-}
-Important:
-- Return strictly valid JSON only. Do not use markdown backticks or commentary outside JSON.`;
+${PASS2_SAFETY_INSTRUCTIONS}`;
 
       // Pass 2 messages: system messages + conversation history + single plain-text user turn (zero function parts)
       const pass2Messages: LLMMessage[] = [
@@ -620,13 +604,37 @@ Important:
         parsedSynthesis = this.parseSynthesisJson(synthesisResp.text);
       }
 
-      // If still failing, create safe structured fallback
+      // If still failing after repair retry, never expose raw synthesisResp.text;
+      // return a fixed offline fallback with trustLabel null and "Offline guidance" tag.
       if (!parsedSynthesis) {
-        parsedSynthesis = {
-          replyText: synthesisResp.text || "I found verified nutrition data for your query.",
-          referencedFoodIds: Array.from(referencedFoodIds),
-          suggestedFollowUps: ["Check nutrition for another food", "Ask about a healthy recipe"],
-          trustLabel: "AI-generated",
+        const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
+          userId,
+          message,
+          isHighRiskCondition
+        );
+
+        return {
+          replyText:
+            "Nutronics could not verify a formatted answer right now. For safe dietary guidance, please try again or consult your healthcare provider or dietitian.",
+          replyKind: "OFFLINE",
+          trustLabel: null,
+          tags: ["Offline guidance"],
+          offlineGuidance: true,
+          language,
+          intent,
+          referencedFoodIds: [],
+          requiresDoctorReview: requiresReview,
+          reviewReasons: requiresReview ? reviewReasons : undefined,
+          executionStatus: "FALLBACK_OFFLINE",
+          toolEvidence: toolGroundTruths.length > 0
+            ? toolGroundTruths.map((gt) => ({
+                foodId: gt.foodId,
+                nutrient: gt.nutrient,
+                value: gt.value,
+                portionGrams: gt.portionGrams,
+                unit: gt.unit,
+              }))
+            : undefined,
         };
       }
 

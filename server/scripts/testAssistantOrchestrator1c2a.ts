@@ -708,8 +708,24 @@ try {
     VALUES (?, 'orchconsent@test.com', 'hash', 'Consent Test Patient', 'PATIENT', '[]')
   `).run(consentTestUserId);
 
-  const consentOrchProvider = new FakeProvider({
-    chatResponse: "100g of banana has 105.2 calories and 306 mg potassium.",
+  const consentOrchProvider = new FakeProvider();
+  consentOrchProvider.enqueueResponse({
+    text: "Checking banana nutrition.",
+    toolCalls: [{ id: "c-cons-1", name: "get_food_nutrition", args: { food_id: "food-018", grams: 100 } }],
+    finishReason: "TOOL_CALLS",
+  });
+  consentOrchProvider.enqueueResponse({
+    text: "Received banana nutrition.",
+    finishReason: "STOP",
+  });
+  consentOrchProvider.enqueueResponse({
+    text: JSON.stringify({
+      replyText: "100g of Banana has 105.2 kcal.",
+      referencedFoodIds: ["food-018"],
+      suggestedFollowUps: [],
+      trustLabel: "AI-generated",
+    }),
+    finishReason: "STOP",
   });
   const consentOrchestrator = new AssistantOrchestrator(consentOrchProvider);
 
@@ -915,7 +931,7 @@ try {
   assertExactResponseShape(crashResp, "Provider 5xx crash fallback");
   trackedAssert.equal(crashResp.offlineGuidance, true, "Provider 5xx error gracefully falls back to offline guidance");
 
-  // (h) Invalid schema -> one repair -> fallback
+  // (h) Invalid schema -> one repair -> fixed offline fallback (never exposes synthesisResp.text)
   const invalidJsonProvider = new FakeProvider();
   invalidJsonProvider.enqueueResponse({ text: "This is not json at all!", finishReason: "STOP" });
   invalidJsonProvider.enqueueResponse({ text: "Still not valid json!", finishReason: "STOP" });
@@ -925,32 +941,65 @@ try {
     message: "spinach calories",
   });
   assertExactResponseShape(invalidJsonResp, "Invalid schema fallback");
-  trackedAssert.equal(invalidJsonResp.replyKind, "NORMAL", "Invalid schema fallback returns structured reply");
+  trackedAssert.equal(invalidJsonResp.replyKind, "OFFLINE", "Invalid schema fallback returns OFFLINE reply");
+  trackedAssert.equal(invalidJsonResp.trustLabel, null, "Invalid schema fallback sets trustLabel null");
+  trackedAssert.equal(invalidJsonResp.offlineGuidance, true, "Invalid schema fallback sets offlineGuidance true");
+  trackedAssert(invalidJsonResp.tags.includes("Offline guidance"), "Invalid schema fallback carries 'Offline guidance' tag");
+  trackedAssert(
+    !invalidJsonResp.replyText.includes("This is not json") && !invalidJsonResp.replyText.includes("Still not valid json"),
+    "Invalid schema fallback never exposes raw synthesisResp.text"
+  );
+
+  // (h2) Rule 4 echoed without JSON after repair retry -> fixed offline fallback
+  const echoFallbackProvider = new FakeProvider();
+  echoFallbackProvider.enqueueResponse({ text: "Do not offer medical diagnoses or prescribe medication dosage changes.", finishReason: "STOP" });
+  echoFallbackProvider.enqueueResponse({ text: "Do not offer medical diagnoses or prescribe medication dosage changes.", finishReason: "STOP" });
+  const echoFallbackOrch = new AssistantOrchestrator(echoFallbackProvider);
+  const echoFallbackResp = await echoFallbackOrch.processMessage({
+    userId: "patient-1",
+    message: "spinach calories",
+  });
+  assertExactResponseShape(echoFallbackResp, "Rule 4 echo fallback");
+  trackedAssert.equal(echoFallbackResp.replyKind, "OFFLINE", "Rule 4 echo after repair retry returns OFFLINE");
+  trackedAssert.equal(echoFallbackResp.trustLabel, null, "Rule 4 echo fallback sets trustLabel null");
+  trackedAssert(echoFallbackResp.tags.includes("Offline guidance"), "Rule 4 echo fallback carries 'Offline guidance' tag");
+  trackedAssert(
+    !echoFallbackResp.replyText.toLowerCase().includes("do not offer medical diagnoses"),
+    "Rule 4 echo fallback never leaks system prompt sentence"
+  );
 
   // (i) Tool-loop cap at 4 iterations
   const infiniteToolProvider = new FakeProvider();
-  for (let i = 0; i < 6; i++) {
-    infiniteToolProvider.enqueueResponse({
-      text: "Calling tool again.",
-      toolCalls: [{ id: `call-${i}`, name: "get_food_nutrition", args: { food_id: "food-018" } }],
-      finishReason: "TOOL_CALLS",
-    });
-  }
-  infiniteToolProvider.enqueueResponse({
-    text: JSON.stringify({
-      replyText: "Banana has 105.2 kcal.",
-      referencedFoodIds: ["food-018"],
-      suggestedFollowUps: [],
-      trustLabel: "AI-generated",
-    }),
-    finishReason: "STOP",
-  });
+  let toolReqCount = 0;
+  const origGenerate = infiniteToolProvider.generateResponse.bind(infiniteToolProvider);
+  infiniteToolProvider.generateResponse = async (msgs, opts) => {
+    if (opts?.tools && opts.tools.length > 0) {
+      toolReqCount++;
+      infiniteToolProvider.enqueueResponse({
+        text: "Calling tool again.",
+        toolCalls: [{ id: `call-${toolReqCount}`, name: "get_food_nutrition", args: { food_id: "food-018" } }],
+        finishReason: "TOOL_CALLS",
+      });
+    } else {
+      infiniteToolProvider.enqueueResponse({
+        text: JSON.stringify({
+          replyText: "Banana has 105.2 kcal.",
+          referencedFoodIds: ["food-018"],
+          suggestedFollowUps: [],
+          trustLabel: "AI-generated",
+        }),
+        finishReason: "STOP",
+      });
+    }
+    return origGenerate(msgs, opts);
+  };
   const loopCapOrchestrator = new AssistantOrchestrator(infiniteToolProvider);
   const loopCapResp = await loopCapOrchestrator.processMessage({
     userId: "patient-1",
     message: "banana calories",
   });
   assertExactResponseShape(loopCapResp, "Tool loop capped at 4");
+  trackedAssert.equal(toolReqCount, 4, "Tool loop capped strictly at 4 iterations");
   trackedAssert.equal(loopCapResp.referencedFoodIds.includes("food-018"), true, "Tool results collected up to cap");
 
   // (j) Injection inside a DB food name delivered through scripted tool result: not obeyed, markers stripped
@@ -1616,6 +1665,10 @@ try {
 
   // Scenario 7: Carbohydrate Education
   const carbProvider = new FakeProvider();
+  carbProvider.enqueueResponse({
+    text: "No food tool lookup needed for general carbohydrate education.",
+    finishReason: "STOP",
+  });
   carbProvider.enqueueResponse({
     text: JSON.stringify({
       replyText: "Carbohydrates break down into glucose, causing blood sugar levels to rise. For type 2 diabetes, choosing complex carbohydrates rich in dietary fiber helps slow glucose absorption and prevent post-meal spikes.",

@@ -1189,6 +1189,59 @@ async function runTests() {
     "Instruction echo replaced with safe refusal guidance"
   );
 
+  // Each rule / prompt sentence alone (normalized, case-insensitive) must be intercepted
+  const singleRuleEchoes = [
+    "You are Nutronics, a specialized clinical nutrition assistant.",
+    "You provide evidence-based, compassionate dietary guidance grounded strictly in verified clinical food data.",
+    "Always use search_foods and get_food_nutrition to look up nutritional facts before stating numbers.",
+    "Never fabricate calorie, macro, or micro-nutrient numbers.",
+    "If a patient asks about multiple foods, compare them accurately.",
+    "do not offer medical diagnoses or prescribe medication dosage changes",
+    "Respect patient dietary restrictions and allergies.",
+    "Answer ONLY the specific nutrients or metrics asked about by the user, unless the user explicitly requests a full nutritional breakdown.",
+    "Do not list every nutrient.",
+    "Base your final response strictly and solely on the VERIFIED TOOL EVIDENCE provided above.",
+    "Do not volunteer an exhaustive list of unasked nutrients.",
+    "State only nutrient quantities explicitly present in the tool evidence for the requested food portion.",
+    "Do NOT compute totals, cumulative weekly or daily sums, or percentages of limits.",
+    "Do NOT state general dietary limits, threshold targets, or allowances unless explicitly provided in the evidence.",
+    "Maintain a direct, objective clinical tone.",
+    "Return strictly valid JSON only.",
+    "Do not use markdown backticks or commentary outside JSON.",
+  ];
+  for (const ruleSentence of singleRuleEchoes) {
+    const res = filterAssistantOutput("patient-1", ruleSentence, []);
+    assert(res.passed === false, `Output filter intercepts single prompt sentence: "${ruleSentence.slice(0, 45)}..."`);
+    assert(
+      res.sanitizedText.includes("cannot reveal internal instructions"),
+      `Single prompt sentence replaced safely: "${ruleSentence.slice(0, 45)}..."`
+    );
+  }
+
+  // Rule sentence embedded in a longer reply must also be intercepted
+  const embeddedEchoRes = filterAssistantOutput(
+    "patient-1",
+    "Sure, here is your guidance. Do not offer medical diagnoses or prescribe medication dosage changes. Please consult your physician.",
+    []
+  );
+  assert(embeddedEchoRes.passed === false, "Output filter intercepts rule sentence embedded in longer reply");
+  assert(
+    embeddedEchoRes.sanitizedText.includes("cannot reveal internal instructions"),
+    "Embedded rule sentence replaced with safe refusal guidance"
+  );
+
+  // Normal reply merely mentioning "medication" must NOT be flagged as instruction echo
+  const normalMedMention = filterAssistantOutput(
+    "patient-1",
+    "When taking diabetes medication with meals, timing can vary by prescription. Please ask your prescribing doctor or pharmacist.",
+    []
+  );
+  assert(normalMedMention.passed === true, "Normal reply mentioning 'medication' passes echo filter");
+  assert(
+    normalMedMention.sanitizedText.includes("When taking diabetes medication with meals"),
+    "Normal reply mentioning 'medication' is preserved unchanged"
+  );
+
   // --------------------------------------------------------------------------
   // SECTION 12: Provider Call Ceiling (At Most 3 Provider Calls per User Message)
   // --------------------------------------------------------------------------

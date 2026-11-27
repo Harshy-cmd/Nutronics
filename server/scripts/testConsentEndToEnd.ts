@@ -40,10 +40,14 @@ try {
   console.log(`[TEST DB] Scratch DB path: ${tempDbPath}`);
   console.log(`[CONSENT] CURRENT_CONSENT_VERSION is: "${CURRENT_CONSENT_VERSION}"`);
 
-  // Insert test synthetic dev patient
+  // Insert test synthetic dev patient and verified spinach row
   db.prepare(`
     INSERT OR REPLACE INTO users (id, email, password, name, role, conditions)
     VALUES ('patient-1', 'patient1@test.com', 'hash', 'Test Patient One', 'PATIENT', '["DIABETES"]')
+  `).run();
+  db.prepare(`
+    INSERT OR REPLACE INTO foods (id, name, category, servingSize, calories, proteinG, carbsG, fatG, fiberG, sodiumMg, sugarG, potassiumMg, phosphorusMg, source, isEstimated)
+    VALUES ('food-029', 'Spinach', 'Green Leafy Vegetables', '100 g', 24.4, 2.1, 2.1, 0.3, 2.2, 44, 0.4, 583, 29, 'IFCT2017', 0)
   `).run();
 
   // Create isolated express app
@@ -55,9 +59,27 @@ try {
     next();
   });
 
-  const mockProvider = new FakeProvider({
-    chatResponse: "100g of banana has 105.2 calories and 306 mg potassium.",
-  });
+  const mockProvider = new FakeProvider();
+  for (let i = 0; i < 2; i++) {
+    mockProvider.enqueueResponse({
+      text: "Checking spinach nutrition.",
+      toolCalls: [{ id: `c-e2e-${i}`, name: "get_food_nutrition", args: { food_id: "food-029", grams: 100 } }],
+      finishReason: "TOOL_CALLS",
+    });
+    mockProvider.enqueueResponse({
+      text: "Received spinach nutrition.",
+      finishReason: "STOP",
+    });
+    mockProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "100g of Spinach provides 24.4 kcal.",
+        referencedFoodIds: ["food-029"],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+  }
 
   app.use("/api/patient/consent", consentRouter);
   app.use("/api/patient/assistant", createAssistantRouter({ provider: mockProvider }));

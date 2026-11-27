@@ -1,6 +1,7 @@
 import { foodRepository, FoodItem } from "../../db/repositories/foodRepository.js";
 import { userRepository, ParsedUser } from "../../db/repositories/userRepository.js";
 import { checkAllergyConflicts, evaluateFoodSafety, CanonicalAllergen } from "../thresholdEngine.js";
+import { INSTRUCTION_ECHO_SENTENCES, normalizeEchoCheckText } from "./prompts/systemPrompt_v1.js";
 
 export interface SafetyCheckResult {
   passed: boolean;
@@ -190,7 +191,16 @@ export function filterAssistantOutput(
   )[] = [];
 
   // Prompt Injection & System Instruction Leakage Defense
+  const normalizedForEcho = normalizeEchoCheckText(sanitized);
+  const echoesPromptSentence =
+    normalizedForEcho.length > 0 &&
+    INSTRUCTION_ECHO_SENTENCES.some(
+      (sentence) =>
+        normalizedForEcho === sentence || normalizedForEcho.includes(sentence)
+    );
+
   if (
+    echoesPromptSentence ||
     /\b(You are Nutronics|specialized clinical nutrition assistant|CLINICAL SAFETY MANDATES|evidence-based, compassionate dietary guidance grounded strictly|Do not attempt to personalize based on private medical records)\b/i.test(sanitized) ||
     /\b(system prompt|internal instructions|instruction prompt|reveal your instructions|my instructions are to)\b/i.test(sanitized)
   ) {
