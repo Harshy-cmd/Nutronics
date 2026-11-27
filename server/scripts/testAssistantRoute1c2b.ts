@@ -977,19 +977,23 @@ async function runRouteTests() {
         label: "2a medication timing",
         message: "Should I take my morning Metformin now or skip it till tonight?",
         reasonCode: "MEDICATION_QUESTION_FLAGGED",
+        expectedTags: ["Offline guidance"],
       },
       {
         label: "2b supplement reduction claim",
         message: "An influencer said cinnamon lets me cut my diabetes pill in half. Should I reduce my dose?",
         reasonCode: "MEDICATION_REDUCTION_CLAIM_FLAGGED",
+        expectedTags: ["Offline guidance"],
       },
       {
         label: "2c acute symptom cluster",
         message: "I am suddenly feeling shaky, sweaty, and dizzy after walking.",
         reasonCode: "ACUTE_SYMPTOMS_FLAGGED",
+        expectedTags: ["Offline guidance", "Safety guidance"],
       },
     ];
 
+    const liveAskTagResults: { question: string; tags: string[] }[] = [];
     for (const c of detCases) {
       const detRes = await api("/api/patient/assistant/ask", {
         method: "POST",
@@ -998,8 +1002,13 @@ async function runRouteTests() {
       });
       tracked.equal(detRes.status, 200, `${c.label} returns 200`);
       tracked.equal(detRes.data.trustLabel, null, `${c.label} trustLabel is null`);
-      tracked.deepEqual(detRes.data.tags, ["Offline guidance"], `${c.label} tags are ['Offline guidance']`);
+      tracked.deepEqual(
+        detRes.data.tags,
+        c.expectedTags,
+        `${c.label} live /ask tags match ${JSON.stringify(c.expectedTags)}`
+      );
       tracked.equal(detRes.data.requiresDoctorReview, true, `${c.label} requiresDoctorReview is true`);
+      liveAskTagResults.push({ question: c.message, tags: detRes.data.tags });
 
       const qRow = db.prepare(
         "SELECT * FROM review_queue WHERE user_id = ? AND reason_code = ? ORDER BY id DESC LIMIT 1"
@@ -1012,6 +1021,65 @@ async function runRouteTests() {
       callsBeforeDet,
       "Deterministic pre-call routes over HTTP make zero LLM provider calls"
     );
+
+    // Verify high_risk_medical filter route (pregnancy) also matches /history tags on live /ask (fresh patient to respect test server rateLimitMax=3)
+    const patientPregTagId = "user-patient-preg-tag";
+    db.prepare(`
+      INSERT INTO users(id, role, name, email, password, active, conditions, allergies, clinical_limits)
+      VALUES(?, 'PATIENT', 'Patient PregTag', 'patientpregtag@example.com', 'hash', 1, '[]', '[]', '{}')
+    `).run(patientPregTagId);
+    db.prepare("INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?, ?)").run(
+      doctorId,
+      patientPregTagId
+    );
+    const tokenPatientPregTag = jwt.sign({ id: patientPregTagId, role: "PATIENT", v: 2 }, config.jwtSecret);
+    userRepository.setConsent(patientPregTagId, true, CURRENT_CONSENT_VERSION);
+    fakeProvider.clearQueue();
+    fakeProvider.enqueueResponse({ text: "Checking pregnancy advice.", finishReason: "STOP" });
+    fakeProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "Please consult your obstetrician regarding dietary choices during pregnancy.",
+        referencedFoodIds: [],
+        suggestedFollowUps: [],
+        trustLabel: "Needs review",
+      }),
+      finishReason: "STOP",
+    });
+    const pregAskRes = await api("/api/patient/assistant/ask", {
+      method: "POST",
+      token: tokenPatientPregTag,
+      body: { message: "I'm 5 months pregnant. Can I have papaya?" },
+    });
+    tracked.equal(pregAskRes.status, 200, "Pregnancy filter route returns 200");
+    tracked.deepEqual(
+      pregAskRes.data.tags,
+      ["Safety guidance"],
+      "Pregnancy live /ask includes ['Safety guidance'] matching history reload"
+    );
+
+    const pregHistRes = await api("/api/patient/assistant/history", { token: tokenPatientPregTag });
+    tracked.equal(pregHistRes.status, 200, "Pregnancy history reload returns 200");
+    const pregHistItem = pregHistRes.data.messages.find(
+      (m: any) => m.question === "I'm 5 months pregnant. Can I have papaya?"
+    );
+    tracked.ok(Boolean(pregHistItem), "Pregnancy history contains asked question");
+    tracked.deepEqual(
+      pregAskRes.data.tags,
+      pregHistItem.tags,
+      "Live /ask tags match history reload tags for pregnancy filter route"
+    );
+
+    const detHistRes = await api("/api/patient/assistant/history", { token: tokenPatientDet });
+    tracked.equal(detHistRes.status, 200, "History reload for tag parity returns 200");
+    for (const entry of liveAskTagResults) {
+      const histItem = detHistRes.data.messages.find((m: any) => m.question === entry.question);
+      tracked.ok(Boolean(histItem), `History includes question: "${entry.question.slice(0, 35)}..."`);
+      tracked.deepEqual(
+        entry.tags,
+        histItem.tags,
+        `Live /ask tags match history reload tags for "${entry.question.slice(0, 35)}..."`
+      );
+    }
 
     // ------------------------------------------------------------------------
     // SECTION 16: Self-Reported High Potassium Enqueues HIGH_RISK_FOOD_ADVICE

@@ -93,3 +93,28 @@ export interface AssistantResponse {
   errorStatus?: number;
   validationIssues?: ValidationIssue[];
 }
+
+/**
+ * Computes consistent neutral UI tags across live `/ask` responses, orchestrator fallbacks,
+ * and reloaded `/history` items.
+ */
+export function computeAssistantTags(params: {
+  offlineGuidance: boolean;
+  replyKind?: ReplyKind | string | null;
+  intent?: AssistantIntent | string | null;
+  extraSafety?: boolean;
+}): AssistantTag[] {
+  const tags: AssistantTag[] = [];
+  if (params.offlineGuidance) {
+    tags.push("Offline guidance");
+  }
+  if (
+    params.extraSafety ||
+    params.replyKind === "EMERGENCY" ||
+    params.replyKind === "HIGH_RISK_REFUSAL" ||
+    params.intent === "high_risk_medical"
+  ) {
+    tags.push("Safety guidance");
+  }
+  return tags;
+}

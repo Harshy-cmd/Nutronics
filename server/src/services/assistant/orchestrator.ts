@@ -24,6 +24,7 @@ import { canCallExternalProvider, canSendPatientContext } from "./gates.js";
 import { checkDeterministicPreCallRoute } from "./deterministicRoutes.js";
 import { filterAssistantOutput, stripInternalFoodIds } from "./safetyOutputFilter.js";
 import {
+  computeAssistantTags,
   type AssistantRequest,
   type AssistantResponse,
   type AssistantIntent,
@@ -649,7 +650,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
             "Nutronics could not verify a formatted answer right now. For safe dietary guidance, please try again or consult your healthcare provider or dietitian.",
           replyKind: "OFFLINE",
           trustLabel: null,
-          tags: ["Offline guidance"],
+          tags: computeAssistantTags({ offlineGuidance: true, replyKind: "OFFLINE", intent }),
           offlineGuidance: true,
           language,
           intent,
@@ -697,7 +698,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
             "We could not verify the exact nutrient quantities for this item against our clinical database. For safe portion and nutrient tracking, please consult your healthcare provider or dietitian.",
           replyKind: "OFFLINE",
           trustLabel: null,
-          tags: ["Offline guidance"],
+          tags: computeAssistantTags({ offlineGuidance: true, replyKind: "OFFLINE", intent }),
           offlineGuidance: true,
           language,
           intent,
@@ -825,7 +826,11 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         replyText: finalReplyText,
         replyKind: "NORMAL",
         trustLabel: finalTrustLabel,
-        tags: [],
+        tags: computeAssistantTags({
+          offlineGuidance: false,
+          replyKind: "NORMAL",
+          intent,
+        }),
         offlineGuidance: false,
         language,
         intent,
@@ -983,7 +988,6 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
     const trustLabel: "AI-generated" | "Needs review" | null = null;
     let finalRequiresReview = requiresReview;
     const finalReviewReasons: ReviewReasonCode[] = [...reviewReasons];
-    const tags: ("Offline guidance" | "Safety guidance")[] = ["Offline guidance"];
 
     // Call deterministic guidance from aiEngine.ts (the ONLY source of offline guidance bodies)
     const offlineResult = answerFor(userId, message, allowContext);
@@ -1001,13 +1005,19 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       if (safetyFilter.reviewReasons) {
         finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
       }
-      tags.push("Safety guidance");
     } else if (safetyFilter.requiresDoctorReview) {
       finalRequiresReview = true;
       if (safetyFilter.reviewReasons) {
         finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
       }
     }
+
+    const tags = computeAssistantTags({
+      offlineGuidance: true,
+      replyKind: "OFFLINE",
+      intent,
+      extraSafety: !safetyFilter.passed,
+    });
 
     return {
       replyText,

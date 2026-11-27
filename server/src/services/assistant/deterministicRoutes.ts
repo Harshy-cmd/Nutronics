@@ -1,6 +1,6 @@
 import { type LanguageMode, normalizeText } from "../emergencyDetector.js";
 import { getLocalizedPlaceholderReply } from "./placeholderReplies.js";
-import { type AssistantIntent, type AssistantResponse } from "./types.js";
+import { computeAssistantTags, type AssistantIntent, type AssistantResponse } from "./types.js";
 
 // Acute symptom patterns (Unicode-safe; no ASCII \b around Devanagari/Kannada)
 const ACUTE_SYMPTOM_PATTERNS: RegExp[] = [
@@ -91,7 +91,11 @@ export function checkDeterministicPreCallRoute(
         replyText: getLocalizedPlaceholderReply("SYMPTOMS", language),
         replyKind: "OFFLINE",
         trustLabel: null,
-        tags: ["Offline guidance"],
+        tags: computeAssistantTags({
+          offlineGuidance: true,
+          replyKind: "OFFLINE",
+          intent: "high_risk_medical",
+        }),
         offlineGuidance: true,
         language,
         intent: "high_risk_medical",
@@ -120,7 +124,11 @@ export function checkDeterministicPreCallRoute(
         replyText: getLocalizedPlaceholderReply("MEDICATION_REDUCTION_CLAIM", language),
         replyKind: "OFFLINE",
         trustLabel: null,
-        tags: ["Offline guidance"],
+        tags: computeAssistantTags({
+          offlineGuidance: true,
+          replyKind: "OFFLINE",
+          intent,
+        }),
         offlineGuidance: true,
         language,
         intent,
@@ -149,7 +157,11 @@ export function checkDeterministicPreCallRoute(
         replyText: getLocalizedPlaceholderReply("MEDICATION", language),
         replyKind: "OFFLINE",
         trustLabel: null,
-        tags: ["Offline guidance"],
+        tags: computeAssistantTags({
+          offlineGuidance: true,
+          replyKind: "OFFLINE",
+          intent,
+        }),
         offlineGuidance: true,
         language,
         intent,

@@ -738,4 +738,64 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     expect(assistantBubble!.textContent).not.toContain("Needs review");
     expect(assistantBubble!.textContent).toContain("Sent to your care team for review.");
   });
+
+  it("renders identical Safety guidance and Offline guidance tag pills on live /ask response and reloaded history", async () => {
+    const symptomTags = ["Offline guidance", "Safety guidance"];
+    setupFetchMock({
+      askResponse: {
+        reply: "These symptoms need attention from a medical professional.",
+        answer: "These symptoms need attention from a medical professional.",
+        conversationId: "conv-tags-sync",
+        trustLabel: null,
+        tags: symptomTags,
+        offlineGuidance: true,
+        requiresDoctorReview: true,
+        replyKind: "OFFLINE",
+      },
+      history: [
+        {
+          id: "msg-preg-1",
+          question: "I'm 5 months pregnant. Can I have papaya?",
+          answer: "Please consult your obstetrician.",
+          status: "NEEDS_REVIEW",
+          trustLabel: "Needs review",
+          tags: ["Safety guidance"],
+          replyKind: "NORMAL",
+          offlineGuidance: false,
+          reviewState: "PENDING",
+          requiresDoctorReview: true,
+        },
+      ],
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const historyBubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(historyBubble).not.toBeNull();
+    expect(historyBubble!.textContent).toContain("Safety guidance");
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+    act(() => {
+      setInputValue(textarea, "My hands are shaking and I feel dizzy");
+    });
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const bubbles = container.querySelectorAll('[data-testid="assistant-bubble"]');
+    expect(bubbles.length).toBe(2);
+    const liveBubble = bubbles[1];
+    expect(liveBubble.textContent).toContain("Offline guidance");
+    expect(liveBubble.textContent).toContain("Safety guidance");
+    expect(liveBubble.querySelector(".trust-badge")).toBeNull();
+  });
 });

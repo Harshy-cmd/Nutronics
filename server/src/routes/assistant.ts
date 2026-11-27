@@ -6,7 +6,7 @@ import { chatRepository, type ChatMessage } from "../db/repositories/chatReposit
 import { db } from "../db/schema.js";
 import { DISCLAIMER } from "../services/aiEngine.js";
 import type { LLMProvider } from "../services/llm/types.js";
-import type { AssistantMessage, TrustLabel } from "../services/assistant/types.js";
+import { computeAssistantTags, type AssistantMessage, type TrustLabel } from "../services/assistant/types.js";
 
 const askSchema = z
   .object({
@@ -310,13 +310,11 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
           const trustLabel = isApproved ? "Doctor approved" : (a.trust_label === "Doctor approved" ? "Needs review" : (a.trust_label ?? null));
           const requiresDoctorReview = reviewState === "PENDING";
 
-          const tags: string[] = [];
-          if (Boolean(a.is_offline_guidance)) {
-            tags.push("Offline guidance");
-          }
-          if (a.reply_kind === "EMERGENCY" || a.intent === "high_risk_medical") {
-            tags.push("Safety guidance");
-          }
+          const tags = computeAssistantTags({
+            offlineGuidance: Boolean(a.is_offline_guidance),
+            replyKind: a.reply_kind,
+            intent: a.intent,
+          });
 
           paired.push({
             id: `msg-${a.id}`,
