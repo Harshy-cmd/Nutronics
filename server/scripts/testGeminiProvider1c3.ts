@@ -2038,7 +2038,7 @@ async function runTests() {
     "Pregnancy profile asking about banana flags HIGH_RISK_FOOD_ADVICE"
   );
 
-  // (d) CKD profile with generic no-food education question -> unchanged (AI-generated, not enqueued)
+  // (d) CKD profile with generic no-food no-number education question -> trustLabel null, not enqueued
   const mockEducationProvider = {
     providerName: "gemini",
     generateResponse: async () => ({
@@ -2057,8 +2057,8 @@ async function runTests() {
     message: "What is chronic kidney disease?",
   });
   assert(
-    successEduCKD.trustLabel === "AI-generated",
-    "CKD profile asking generic no-food education question remains 'AI-generated'"
+    successEduCKD.trustLabel === null,
+    "CKD profile asking generic no-food no-number education question receives trustLabel null"
   );
   assert(
     successEduCKD.requiresDoctorReview === false,

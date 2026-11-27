@@ -8,6 +8,7 @@ import { foodRepository } from "../../db/repositories/foodRepository.js";
 import { createNutritionTools } from "../nutrition/nutritionTools.js";
 import {
   validateAssistantResponse,
+  extractNutrientClaims,
   getStandardNutrientUnit,
   type NutrientGroundTruth,
   type DerivedMetricGroundTruth,
@@ -715,7 +716,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         };
       }
 
-      let finalTrustLabel: "AI-generated" | "Needs review" = "AI-generated";
+      let finalTrustLabel: "AI-generated" | "Needs review" | null = "AI-generated";
       let requiresDoctorReview = false;
       const reviewReasons: ReviewReasonCode[] = [];
 
@@ -778,6 +779,19 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
 
       // Strip <untrusted_content> boundary markers from user-facing text
       finalReplyText = finalReplyText.replace(/<\/?untrusted_content>/gi, "").trim();
+
+      // No-data / general reply labelling rule:
+      // When no nutrient numbers are asserted AND no foods are referenced, do not badge as "AI-generated".
+      // Strictly preserve "Needs review" whenever review rules fired.
+      const assertedNutrients = extractNutrientClaims(finalReplyText);
+      if (
+        finalTrustLabel === "AI-generated" &&
+        !requiresDoctorReview &&
+        allReferencedIds.length === 0 &&
+        assertedNutrients.length === 0
+      ) {
+        finalTrustLabel = null;
+      }
 
       let safetyRuleId: string | null = null;
       if (!safetyFilter.passed) {

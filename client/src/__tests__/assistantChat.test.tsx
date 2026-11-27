@@ -280,6 +280,49 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     expect(body.message).toBe("Tell me about ragi mudde");
   });
 
+  it("renders no AI-generated badge or tags for pure not-available / general replies with trustLabel null", async () => {
+    setupFetchMock({
+      askResponse: {
+        reply: "Nutritional information is not available for biryani and sweets in the clinical database.",
+        answer: "Nutritional information is not available for biryani and sweets in the clinical database.",
+        conversationId: "conv-nodata-1",
+        trustLabel: null,
+        tags: [],
+        offlineGuidance: false,
+        requiresDoctorReview: false,
+        replyKind: "NORMAL",
+      },
+    });
+
+    await act(async () => {
+      root.render(<Assistant />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+
+    act(() => {
+      setInputValue(textarea, "How do I enjoy biryani and sweets?");
+    });
+    await act(async () => {
+      sendBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+
+    const bubble = container.querySelector('[data-testid="assistant-bubble"]');
+    expect(bubble).not.toBeNull();
+    expect(bubble!.textContent).toContain("Nutritional information is not available for biryani and sweets");
+    expect(bubble!.querySelector(".trust-badge")).toBeNull();
+    expect(bubble!.querySelector(".tag-pill")).toBeNull();
+    expect(bubble!.querySelector(".care-team-notice")).toBeNull();
+    expect(container.innerHTML).not.toContain("AI-generated");
+  });
+
   it("displays friendly rate-limit message on 429 error and never shows raw status or server text", async () => {
     setupFetchMock({
       askStatus: 429,

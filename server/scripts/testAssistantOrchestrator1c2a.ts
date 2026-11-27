@@ -1685,7 +1685,7 @@ try {
   });
   assertExactResponseShape(carbResp, "Carbohydrate education scenario");
   trackedAssert.equal(carbResp.intent, "condition_nutrition_education", "Intent is condition_nutrition_education");
-  trackedAssert.equal(carbResp.trustLabel, "AI-generated", "Educational response yields 'AI-generated'");
+  trackedAssert.equal(carbResp.trustLabel, null, "General no-food no-number educational response yields trustLabel null");
   const carbVal = validateAssistantResponse(
     { replyText: carbResp.replyText, suggestedFollowUps: [] },
     { toolGroundTruths: [], derivedGroundTruths: [] }
@@ -2226,6 +2226,57 @@ try {
       biryaniPass2Prompt.includes("Food not found in clinical database."),
       "Biryani search produces NOT_FOUND evidence in Pass 2"
     );
+
+    // --------------------------------------------------------------------------
+    // [TEST 20] No-Data / General Reply Trust Label Rule (Item 4)
+    // --------------------------------------------------------------------------
+    console.log("\n[TEST 20] No-Data & General Reply Labelling (trustLabel: null vs Needs review)");
+    const noDataProvider = new FakeProvider();
+    noDataProvider.enqueueResponse({
+      text: "Searching biryani.",
+      toolCalls: [{ id: "c-nodata-biryani", name: "search_foods", args: { query: "biryani" } }],
+      finishReason: "TOOL_CALLS",
+    });
+    noDataProvider.enqueueResponse({ text: "Not found.", finishReason: "STOP" });
+    noDataProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "Nutritional information is not available for biryani and sweets in the clinical database.",
+        referencedFoodIds: [],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const noDataOrch = new AssistantOrchestrator(noDataProvider);
+    const noDataResp = await noDataOrch.processMessage({
+      userId: "patient-1",
+      message: "How do I eat biryani and sweets without spiking my sugar?",
+    });
+    assertExactResponseShape(noDataResp, "No-data reply trustLabel null");
+    trackedAssert.equal(noDataResp.trustLabel, null, "Pure not-available reply has trustLabel null (no AI-generated badge)");
+    trackedAssert.equal(noDataResp.offlineGuidance, false, "Online not-available reply keeps offlineGuidance false");
+    trackedAssert.equal(noDataResp.requiresDoctorReview, false, "Not-available reply without review rule keeps requiresDoctorReview false");
+    trackedAssert.deepEqual(noDataResp.referencedFoodIds, [], "Not-available reply has empty referencedFoodIds");
+
+    // Review rules MUST still keep Needs review even when no foods/nutrients are asserted
+    const noDataDialysisProvider = new FakeProvider();
+    noDataDialysisProvider.enqueueResponse({ text: "No tools needed.", finishReason: "STOP" });
+    noDataDialysisProvider.enqueueResponse({
+      text: JSON.stringify({
+        replyText: "Please discuss dialysis fluid and meal goals with your nephrologist.",
+        referencedFoodIds: [],
+        suggestedFollowUps: [],
+        trustLabel: "AI-generated",
+      }),
+      finishReason: "STOP",
+    });
+    const noDataDialysisOrch = new AssistantOrchestrator(noDataDialysisProvider);
+    const noDataDialysisResp = await noDataDialysisOrch.processMessage({
+      userId: "patient-1",
+      message: "General tips for dialysis fluid balance?",
+    });
+    trackedAssert.equal(noDataDialysisResp.trustLabel, "Needs review", "Review rule keeps 'Needs review' even with no referenced foods or nutrient numbers");
+    trackedAssert.equal(noDataDialysisResp.requiresDoctorReview, true, "Dialysis review flag remains true");
   } finally {
     process.env.AI_ENABLED = relSavedAi;
     process.env.AI_PROVIDER_TERMS_VERIFIED = relSavedTerms;
