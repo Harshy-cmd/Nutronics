@@ -1,71 +1,120 @@
-"""Spot-check 20 common Indian dishes against IFCT2017/USDA reference kcal/100g values."""
+"""Spot-check 20 common Indian dishes against sourced IFCT2017/IFCT_RECIPE_ESTIMATE and USDA records."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
+from pathlib import Path
 
 from tools import get_food_nutrition, search_foods
 
-# Reference kcal per 100g (IFCT2017 / standard culinary-USDA baselines)
-REFERENCE_20 = [
-    ("Idli", 138.0, "IFCT2017/ICMR (~138 kcal/100g)"),
-    ("Dosa", 168.0, "IFCT2017/ICMR plain dosa (~168 kcal/100g)"),
-    ("Dal", 116.0, "Cooked yellow/toor dal (~116 kcal/100g)"),
-    ("Roti", 264.0, "Whole wheat roti/chapati (~264 kcal/100g)"),
-    ("Chapati", 264.0, "Whole wheat chapati (~264 kcal/100g)"),
-    ("White Rice", 130.0, "USDA SR Legacy cooked white rice (~130 kcal/100g)"),
-    ("Paneer", 265.0, "IFCT2017/USDA paneer (~265 kcal/100g)"),
-    ("Poha", 130.0, "Cooked poha (~130 kcal/100g)"),
-    ("Upma", 135.0, "Cooked rava upma (~135 kcal/100g)"),
-    ("Sambar", 65.0, "IFCT2017 sambar (~65 kcal/100g)"),
-    ("Rasam", 35.0, "South Indian rasam (~35 kcal/100g)"),
-    ("Curd", 61.0, "USDA/IFCT whole milk yogurt/curd (~61 kcal/100g)"),
-    ("Buttermilk", 40.0, "USDA buttermilk (~40 kcal/100g)"),
-    ("Paratha", 290.0, "Whole wheat plain paratha (~290 kcal/100g)"),
-    ("Biryani", 175.0, "Veg/chicken biryani (~175 kcal/100g)"),
-    ("Rajma", 127.0, "Cooked kidney beans curry (~127 kcal/100g)"),
-    ("Chole", 164.0, "Cooked chickpea curry (~164 kcal/100g)"),
-    ("Khichdi", 120.0, "Cooked moong dal khichdi (~120 kcal/100g)"),
-    ("Palak Paneer", 145.0, "Cooked palak paneer (~145 kcal/100g)"),
-    ("Chana Masala", 155.0, "Cooked chana masala (~155 kcal/100g)"),
+# Each entry maps dish query -> (source_db, source_id_or_query, fallback_note)
+# Zero hardcoded kcal values from memory: all reference kcal/100g are read from USDA or IFCT records.
+SOURCED_REFS = [
+    ("Idli", "ifct", "food-003"),
+    ("Dosa", "ifct", "food-004"),
+    ("Dal", "usda", "usda:172421"),
+    ("Roti", "usda", "usda:171844"),
+    ("Chapati", "usda", "usda:171844"),
+    ("White Rice", "usda", "usda:168935"),
+    ("Paneer", "ifct", "IFCT-L003"),
+    ("Poha", "ifct", "food-010"),
+    ("Upma", "ifct", "food-008"),
+    ("Sambar", "ifct", "food-005"),
+    ("Rasam", "ifct", None),
+    ("Curd", "usda", "usda:171284"),
+    ("Buttermilk", "usda", "usda:170874"),
+    ("Paratha", "ifct", None),
+    ("Biryani", "ifct", None),
+    ("Rajma", "usda", "usda:175200"),
+    ("Chole", "ifct", "food-016"),
+    ("Khichdi", "ifct", "food-009"),
+    ("Palak Paneer", "ifct", "food-014"),
+    ("Chana Masala", "usda", "usda:173757"),
 ]
 
 
-def run_spot_check(db_path: str) -> dict:
+def _parse_grams(serving_str: str | None) -> float:
+    import re
+    if not serving_str:
+        return 100.0
+    m = re.search(r"(\d+(?:\.\d+)?)\s*g\b", serving_str, re.I)
+    return float(m.group(1)) if m else 100.0
+
+
+def _load_reference(ndb: sqlite3.Connection, ifct_db: sqlite3.Connection | None, ref_type: str, ref_id: str | None) -> tuple[float | None, str]:
+    if not ref_id:
+        return None, "NO_SOURCED_REF_IN_IFCT_OR_USDA"
+    if ref_type == "usda":
+        row = ndb.execute("SELECT name, calories_kcal, source FROM foods WHERE food_id = ?", (ref_id,)).fetchone()
+        if row and row["calories_kcal"] is not None:
+            return float(row["calories_kcal"]), f"{row['source']} ({ref_id}: {row['name']})"
+        return None, f"MISSING_USDA_REF ({ref_id})"
+    if ref_type == "ifct" and ifct_db is not None:
+        row = ifct_db.execute("SELECT id, name, servingSize, calories, source FROM foods WHERE id = ?", (ref_id,)).fetchone()
+        if row and row["calories"] is not None:
+            grams = _parse_grams(row["servingSize"])
+            kcal_100g = round(float(row["calories"]) * (100.0 / grams), 1)
+            return kcal_100g, f"{row['source']} ({row['id']}: {row['name']}, {row['servingSize']})"
+    return None, f"UNAVAILABLE_IFCT_REF ({ref_id})"
+
+
+def run_spot_check(db_path: str, ifct_db_path: str | None) -> dict:
+    ndb = sqlite3.connect(db_path)
+    ndb.row_factory = sqlite3.Row
+    ifct_db = None
+    if ifct_db_path and Path(ifct_db_path).exists():
+        ifct_db = sqlite3.connect(f"file:{ifct_db_path}?mode=ro", uri=True)
+        ifct_db.row_factory = sqlite3.Row
+
     results = []
     flagged = []
-    missing = []
-    for dish, ref_kcal, ref_note in REFERENCE_20:
-        res = search_foods(db_path, dish, limit=3)
-        if not res["candidates"]:
-            missing.append(dish)
-            results.append({"dish": dish, "status": "NOT_FOUND", "ref_kcal_100g": ref_kcal})
-            continue
-        best = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=100.0)
-        db_kcal = best["nutrients"]["calories_kcal"] if best else None
-        if db_kcal is None:
-            missing.append(dish)
-            results.append({"dish": dish, "matched": best["name"], "status": "NO_KCAL", "ref_kcal_100g": ref_kcal})
-            continue
-        dev_pct = round(((db_kcal - ref_kcal) / ref_kcal) * 100.0, 1)
-        is_flagged = abs(dev_pct) > 25.0
-        entry = {
-            "dish": dish,
-            "matched": best["name"],
-            "source": best["source"],
-            "db_kcal_100g": db_kcal,
-            "ref_kcal_100g": ref_kcal,
-            "deviation_pct": dev_pct,
-            "flagged_gt_25pct": is_flagged,
-            "ref_note": ref_note,
-        }
-        results.append(entry)
-        if is_flagged:
-            flagged.append(entry)
+    unverified_refs = []
+    try:
+        for dish, ref_type, ref_id in SOURCED_REFS:
+            ref_kcal, ref_source = _load_reference(ndb, ifct_db, ref_type, ref_id)
+            res = search_foods(db_path, dish, limit=3)
+            if not res["candidates"]:
+                results.append({"dish": dish, "status": "NOT_FOUND", "ref_kcal_100g": ref_kcal, "ref_source": ref_source})
+                continue
+            best = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=100.0)
+            db_kcal = best["nutrients"]["calories_kcal"] if best else None
+            if ref_kcal is None or db_kcal is None:
+                unverified_refs.append(dish)
+                results.append({
+                    "dish": dish,
+                    "matched": best["name"] if best else None,
+                    "db_source": best["source"] if best else None,
+                    "db_kcal_100g": db_kcal,
+                    "ref_kcal_100g": ref_kcal,
+                    "ref_source": ref_source,
+                    "flagged_gt_25pct": None,
+                })
+                continue
+            dev_pct = round(((db_kcal - ref_kcal) / ref_kcal) * 100.0, 1)
+            is_flagged = abs(dev_pct) > 25.0
+            entry = {
+                "dish": dish,
+                "matched": best["name"],
+                "db_source": best["source"],
+                "db_kcal_100g": db_kcal,
+                "ref_kcal_100g": ref_kcal,
+                "ref_source": ref_source,
+                "deviation_pct": dev_pct,
+                "flagged_gt_25pct": is_flagged,
+            }
+            results.append(entry)
+            if is_flagged:
+                flagged.append(entry)
+    finally:
+        ndb.close()
+        if ifct_db:
+            ifct_db.close()
+
     return {
-        "total_checked": len(REFERENCE_20),
-        "missing_count": len(missing),
+        "total_checked": len(SOURCED_REFS),
+        "unverified_ref_count": len(unverified_refs),
         "flagged_gt_25pct_count": len(flagged),
         "flagged": flagged,
         "results": results,
@@ -75,5 +124,6 @@ def run_spot_check(db_path: str) -> dict:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default="nutrition.sqlite")
+    parser.add_argument("--ifct-db", default="../server/data/nutronics.sqlite")
     args = parser.parse_args()
-    print(json.dumps(run_spot_check(args.db), indent=2))
+    print(json.dumps(run_spot_check(args.db, args.ifct_db), indent=2))

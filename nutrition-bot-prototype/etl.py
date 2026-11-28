@@ -231,8 +231,25 @@ def ingest_openfoodfacts_parquet(
     min_completeness: float = 0.6,
     max_scan_rows: int = 120000,
 ) -> dict:
-    """Stream openfoodfacts/product-database Parquet from Hugging Face, filtering to en:india."""
-    ds = load_dataset("openfoodfacts/product-database", split="food", streaming=True)
+    """Stream openfoodfacts/product-database Parquet with column projection, filtering to en:india."""
+    needed_cols = [
+        "code",
+        "product_name",
+        "brands",
+        "countries_tags",
+        "completeness",
+        "allergens_tags",
+        "traces_tags",
+        "ingredients_tags",
+        "nutriments",
+        "serving_quantity",
+    ]
+    ds = load_dataset(
+        "openfoodfacts/product-database",
+        split="food",
+        streaming=True,
+        columns=needed_cols,
+    )
     scanned = 0
     matched = 0
     for r in ds:
@@ -310,6 +327,8 @@ def _download_and_extract_json(url: str, dest_name: str) -> list[dict]:
 def _ingest_usda_records(conn: sqlite3.Connection, foods: list[dict], tag: str) -> int:
     nutrient_map = {
         "Energy": "calories_kcal",
+        "Energy (Atwater General Factors)": "calories_kcal",
+        "Energy (Atwater Specific Factors)": "calories_kcal",
         "Protein": "protein_g",
         "Carbohydrate, by difference": "carbs_g",
         "Total lipid (fat)": "fat_g",

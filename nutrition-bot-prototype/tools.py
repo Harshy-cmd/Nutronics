@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 
@@ -25,8 +26,37 @@ def _connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+def _rank_candidate(cand: dict, query: str) -> tuple:
+    """Rank candidates: exact name/alias -> prefix -> shorter name -> plain dish over dry mix/compound."""
+    ql = query.lower().strip()
+    name = (cand.get("name") or "").strip()
+    nl = name.lower()
+    slash_parts = [p.strip() for p in nl.split("/") if p.strip()]
+    aliases = [str(a).lower().strip() for a in json.loads(cand.get("aliases_json") or "[]")]
+
+    if nl == ql or ql in slash_parts:
+        tier = 0
+    elif ql in aliases:
+        tier = 1
+    elif nl.startswith(ql + " ") or nl.startswith(ql + "(") or nl.startswith(ql + "/"):
+        tier = 2
+    elif re.search(rf"\b{re.escape(ql)}\b", nl):
+        tier = 3
+    elif ql in nl:
+        tier = 4
+    else:
+        tier = 5
+
+    # Penalize dry mixes / powders / sauces when user asks for a plain dish unless asked
+    is_dry_or_mix = int(
+        ("dry mix" in nl or "powder" in nl or "instant" in nl) and "mix" not in ql and "powder" not in ql
+    )
+    region_pref = 0 if cand.get("region") == "IN" else 1
+    return (tier, is_dry_or_mix, len(nl), region_pref, nl)
+
+
 def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
-    """Search canonical foods using FTS5 + LIKE fallback, returning EXACT / AMBIGUOUS / NOT_FOUND."""
+    """Search canonical foods using FTS5 + LIKE fallback with deterministic exact/short-name ranking."""
     q = (query or "").strip()
     if not q:
         return {"status": "NOT_FOUND", "candidates": []}
@@ -34,43 +64,51 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
     conn = _connect(db_path)
     try:
         tokens = [t for t in "".join(c if c.isalnum() else " " for c in q).split() if len(t) >= 2]
-        rows = []
+        rows_by_id: dict[str, dict] = {}
+
+        # Always include exact / LIKE matches so FTS stemming or ranking never hides exact plain dishes
+        like_q = f"%{q}%"
+        like_rows = conn.execute(
+            """
+            SELECT food_id, name, aliases_json, region, source, license, serving_label, serving_g,
+                   calories_kcal, protein_g, carbs_g, fat_g, allergen_status
+            FROM foods
+            WHERE lower(name) LIKE lower(?) OR lower(aliases_json) LIKE lower(?)
+            LIMIT 100
+            """,
+            (like_q, like_q),
+        ).fetchall()
+        for r in like_rows:
+            rows_by_id[r["food_id"]] = dict(r)
+
         if tokens:
             fts_expr = " AND ".join(f"{t}*" for t in tokens)
             try:
-                rows = conn.execute(
+                fts_rows = conn.execute(
                     """
-                    SELECT f.food_id, f.name, f.region, f.source, f.license, f.serving_label, f.serving_g,
+                    SELECT f.food_id, f.name, f.aliases_json, f.region, f.source, f.license, f.serving_label, f.serving_g,
                            f.calories_kcal, f.protein_g, f.carbs_g, f.fat_g, f.allergen_status
                     FROM foods_fts fts
                     JOIN foods f ON f.food_id = fts.food_id
                     WHERE foods_fts MATCH ?
-                    LIMIT ?
+                    LIMIT 100
                     """,
-                    (fts_expr, limit),
+                    (fts_expr,),
                 ).fetchall()
+                for r in fts_rows:
+                    rows_by_id.setdefault(r["food_id"], dict(r))
             except sqlite3.OperationalError:
-                rows = []
+                pass
 
-        if not rows:
-            like_q = f"%{q}%"
-            rows = conn.execute(
-                """
-                SELECT food_id, name, region, source, license, serving_label, serving_g,
-                       calories_kcal, protein_g, carbs_g, fat_g, allergen_status
-                FROM foods
-                WHERE lower(name) LIKE lower(?) OR lower(aliases_json) LIKE lower(?)
-                LIMIT ?
-                """,
-                (like_q, like_q, limit),
-            ).fetchall()
+        ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, q))[:limit]
+        for c in ranked:
+            c.pop("aliases_json", None)
 
-        candidates = [dict(r) for r in rows]
-        if not candidates:
+        if not ranked:
             return {"status": "NOT_FOUND", "candidates": []}
-        exact = any(c["name"].lower() == q.lower() for c in candidates)
-        status = "EXACT" if (exact or len(candidates) == 1) else "AMBIGUOUS"
-        return {"status": status, "candidates": candidates}
+        exact = ranked[0]["name"].lower() == q.lower()
+        status = "EXACT" if (exact or len(ranked) == 1) else "AMBIGUOUS"
+        return {"status": status, "candidates": ranked}
     finally:
         conn.close()
 
