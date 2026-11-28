@@ -160,21 +160,21 @@ def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_ll
 
 
 ALLERGEN_FOOD_MAP: dict[str, tuple[str, ...]] = {
-    "milk": ("milk", "curd", "yogurt", "dahi", "paneer", "cheese", "butter", "ghee", "cream", "whey", "casein", "lassi", "buttermilk", "khoa", "mawa", "rabri", "kheer", "ice cream"),
-    "dairy": ("milk", "curd", "yogurt", "dahi", "paneer", "cheese", "butter", "ghee", "cream", "whey", "casein", "lassi", "buttermilk", "khoa", "mawa", "rabri", "kheer", "ice cream"),
-    "egg": ("egg", "eggs", "omelette", "bhurji", "mayonnaise"),
-    "peanut": ("peanut", "peanuts", "groundnut", "moongfali"),
-    "tree_nut": ("almond", "almonds", "cashew", "walnut", "pistachio", "pecan", "hazelnut", "macadamia", "brazil nut", "pine nut"),
-    "gluten": ("wheat", "roti", "chapati", "paratha", "naan", "bread", "bagel", "pasta", "noodle", "maida", "atta", "sooji", "semolina", "dalia", "barley", "rye"),
-    "wheat": ("wheat", "roti", "chapati", "paratha", "naan", "bread", "bagel", "pasta", "noodle", "maida", "atta", "sooji", "semolina", "dalia"),
-    "soy": ("soy", "soya", "soybean", "soybeans", "tofu", "tempeh", "edamame", "miso"),
-    "fish": ("fish", "salmon", "tuna", "cod", "haddock", "rohu", "catla", "hilsa", "pomfret", "sardine", "mackerel", "anchovy"),
+    "milk": ("milk", "curd", "yogurt", "dahi", "paneer", "cheese", "butter", "ghee", "cream", "whey", "casein", "lassi", "buttermilk", "chaas", "raita", "khoa", "mawa", "rabri", "kheer", "payasam", "rasmalai", "kalakand", "barfi", "peda", "gulab jamun", "ice cream", "malai", "makhan", "makhani"),
+    "dairy": ("milk", "curd", "yogurt", "dahi", "paneer", "cheese", "butter", "ghee", "cream", "whey", "casein", "lassi", "buttermilk", "chaas", "raita", "khoa", "mawa", "rabri", "kheer", "payasam", "rasmalai", "kalakand", "barfi", "peda", "gulab jamun", "ice cream", "malai", "makhan", "makhani"),
+    "egg": ("egg", "eggs", "omelette", "bhurji", "mayonnaise", "anda"),
+    "peanut": ("peanut", "peanuts", "groundnut", "moongfali", "moongphali", "singdana", "chikki"),
+    "tree_nut": ("almond", "almonds", "badam", "cashew", "kaju", "walnut", "akhrot", "pistachio", "pista", "pecan", "hazelnut", "macadamia", "brazil nut", "pine nut"),
+    "gluten": ("wheat", "roti", "chapati", "paratha", "naan", "kulcha", "bhatura", "puri", "poori", "bread", "bagel", "pasta", "noodle", "noodles", "maida", "atta", "sooji", "suji", "rava", "semolina", "dalia", "barley", "rye", "samosa", "kachori"),
+    "wheat": ("wheat", "roti", "chapati", "paratha", "naan", "kulcha", "bhatura", "puri", "poori", "bread", "bagel", "pasta", "noodle", "noodles", "maida", "atta", "sooji", "suji", "rava", "semolina", "dalia", "samosa", "kachori"),
+    "soy": ("soy", "soya", "soybean", "soybeans", "tofu", "tempeh", "edamame", "miso", "soy sauce", "soya sauce"),
+    "fish": ("fish", "salmon", "tuna", "cod", "haddock", "rohu", "catla", "hilsa", "pomfret", "sardine", "mackerel", "anchovy", "machli"),
     "shellfish": ("shrimp", "prawn", "crab", "lobster", "crayfish", "oyster", "clam", "mussel", "scallop", "squid"),
-    "sesame": ("sesame", "til", "tahini"),
+    "sesame": ("sesame", "til", "tahini", "gajak", "revdi"),
 }
 _NON_DAIRY_PREFIXES = ("soy ", "soya ", "almond ", "coconut ", "oat ", "non-dairy", "vegan")
 _KNOWN_PLAIN_NON_ALLERGEN_RE = re.compile(
-    r"\b(apple|banana|mango|guava|papaya|orange|spinach|potato|tomato|onion|carrot|beetroot|broccoli|cauliflower|cabbage|rice|dal|moong|masoor|chana|rajma|chickpea|lentil|oats|quinoa|turmeric|cumin|cinnamon|cloves|cardamom|ginger|garlic|coriander|lemon|lime|grapes|watermelon|pineapple|pear|peach|plum|berries|strawberry|blueberry)\b",
+    r"\b(apple|banana|mango|guava|papaya|orange|spinach|potato|tomato|onion|carrot|beetroot|broccoli|cauliflower|cabbage|rice|moong|masoor|chana|rajma|chickpea|lentil|oats|quinoa|turmeric|cumin|cinnamon|cloves|cardamom|ginger|garlic|coriander|lemon|lime|grapes|watermelon|pineapple|pear|peach|plum|berries|strawberry|blueberry)\b",
     re.I,
 )
 
@@ -231,13 +231,12 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
                 requires_clinician_review = True
                 matched_any_allergen = True
 
-        # Only flag 'unverified' when food type is unknown (not a known plain non-allergen food and no verified metadata)
-        is_known_type = bool(_KNOWN_PLAIN_NON_ALLERGEN_RE.search(lname)) or any(
-            _food_matches_allergen_type(lname, k) for k in ALLERGEN_FOOD_MAP
-        )
-        if not matched_any_allergen and food.get("allergen_status") != "verified" and not is_known_type:
+        # Composite dishes (or unknown foods without verified allergen metadata) must NEVER read as safe
+        is_plain_single = bool(food.get("is_plain_ingredient")) and (food.get("preparation_state") != "prepared_dish")
+        is_known_safe_plain = is_plain_single and bool(_KNOWN_PLAIN_NON_ALLERGEN_RE.search(lname))
+        if not matched_any_allergen and food.get("allergen_status") != "verified" and not is_known_safe_plain:
             warnings.append(
-                "Allergen status is unverified for this food (missing allergen/ingredient metadata) — cannot confirm allergen safety."
+                "Allergen status is unverified — check ingredients before eating."
             )
             requires_clinician_review = True
 
@@ -264,22 +263,22 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
         else:
             if k_mg > 200.0:
                 warnings.append(
-                    f"CKD threshold (KDIGO 2024 / NKF KDOQI low-potassium <200 mg/serving reference): "
-                    f"potassium ({k_mg} mg) exceeds 200 mg per serving."
+                    f"CKD note [Heuristic — KDIGO 2024 / NKF KDOQI do not set a universal 200 mg per-food cutoff; individualized by serum K+]: "
+                    f"potassium ({k_mg} mg) exceeds 200 mg heuristic."
                 )
                 requires_clinician_review = True
             if p_mg > 150.0:
                 warnings.append(
-                    f"CKD note [Heuristic — KDIGO 2024 focuses on inorganic phosphate additives]: "
-                    f"phosphorus ({p_mg} mg) exceeds 150 mg per serving."
+                    f"CKD note [Heuristic — KDIGO 2024 Ch. 3 focuses on inorganic phosphate additives]: "
+                    f"phosphorus ({p_mg} mg) exceeds 150 mg heuristic."
                 )
 
     if "hypertension" in conds:
         na_mg = nut.get("sodium_mg")
         if na_mg is not None and na_mg > 400.0:
             warnings.append(
-                f"Hypertension note (WHO 2012 / ICMR-NIN 2024 <2,000 mg/day sodium; FDA low-sodium <140 mg/serving): "
-                f"sodium ({na_mg} mg) is high (>400 mg/serving heuristic)."
+                f"Hypertension note [Heuristic per-serving >400 mg; WHO 2012 Sodium Guideline & ICMR-NIN 2024 set <2,000 mg/day; FDA 21 CFR 101.61 defines low-sodium <=140 mg/serving]: "
+                f"sodium ({na_mg} mg) is high."
             )
 
     if "pregnancy" in conds:

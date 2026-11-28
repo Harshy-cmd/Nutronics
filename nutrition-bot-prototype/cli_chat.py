@@ -94,11 +94,14 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
 
         nut = food["nutrients"]
         safety = evaluate_food_safety(food, conditions=conditions, user_allergies=allergies)
+        est_tag = " [ESTIMATE]" if food.get("provenance") == "estimate" else ""
         lines = [
-            f"{food['name']} ({food['grams']} g) — Source: {food['source']} [{food['license']}]",
+            f"{food['name']} ({food['grams']} g){est_tag} — Source: {food['source']} [{food['license']}]",
             f"  Calories: {nut['calories_kcal']} kcal | Protein: {nut['protein_g']} g | Carbs: {nut['carbs_g']} g | Fat: {nut['fat_g']} g",
             f"  Fiber: {nut['fiber_g']} g | Sugar: {nut['sugar_g']} g | Sodium: {nut['sodium_mg']} mg | Potassium: {nut['potassium_mg']} mg | Phosphorus: {nut['phosphorus_mg']} mg",
         ]
+        if food.get("provenance") == "estimate" and food.get("ingredients"):
+            lines.append(f"  Recipe estimate ingredients: {', '.join(food['ingredients'])}")
         if assumption_note:
             lines.append(f"  {assumption_note}")
         if res.get("micronutrient_fallback_note"):

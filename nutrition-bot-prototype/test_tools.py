@@ -15,8 +15,10 @@ from tools import search_foods
 def run_regression_tests(db_path: str) -> None:
     # 1. Prepared dishes
     res_khichdi = search_foods(db_path, "Khichdi", limit=3)
-    assert res_khichdi["status"] == "RAW_OR_DRY_ONLY", f"Expected RAW_OR_DRY_ONLY for Khichdi, got {res_khichdi['status']}"
-    print(f"PASS Khichdi -> {res_khichdi['candidates'][0]['name']} (status={res_khichdi['status']})")
+    assert res_khichdi["candidates"] and "moong dal khichdi" in res_khichdi["candidates"][0]["name"].lower()
+    assert res_khichdi["candidates"][0]["preparation_state"] == "cooked"
+    assert res_khichdi["candidates"][0]["provenance"] == "estimate"
+    print(f"PASS Khichdi -> {res_khichdi['candidates'][0]['name']} (prep={res_khichdi['candidates'][0]['preparation_state']}, prov={res_khichdi['candidates'][0]['provenance']})")
 
     for query, check_fn in [
         ("Chole", lambda c: c["preparation_state"] in ("cooked", "prepared_dish") and "chole" in c["name"].lower()),
@@ -182,6 +184,17 @@ def run_regression_tests(db_path: str) -> None:
         "Purslane", "Ragi", "Saffron", "Turnip", "Zucchini",
     ]
     _eval_ingredient_set("UNSEEN_R3_40", unseen_40_round3)
+
+    # 6d. NEW unseen 40 ingredients (round 4 - no patching)
+    unseen_40_round4 = [
+        "Amaranth", "Asafoetida", "Balsamic Vinegar", "Basil Seeds", "Black Salt", "Cacao", "Capers",
+        "Carob", "Chamomile", "Chervil", "Chili Flakes", "Chive", "Cider Vinegar", "Clove", "Cocoa",
+        "Coconut Milk", "Coconut Oil", "Couscous", "Dandelion", "Fava Beans", "Fennel Bulb", "Garam Masala",
+        "Grape", "Guava Juice", "Hemp Seeds", "Horseradish Root", "Jicama", "Kefir", "Kiwifruit",
+        "Kokum", "Lotus Seeds", "Mung Beans", "Mustard Oil", "Nori", "Papaya Seeds", "Pinto Beans",
+        "Raisin", "Sesame Oil", "Soy Sauce", "Tamarind",
+    ]
+    _eval_ingredient_set("UNSEEN_R4_40", unseen_40_round4)
 
     new_held_out_dishes_20 = [
         "Aloo Gobi", "Aloo Paratha", "Biryani", "Butter Chicken", "Chana Masala",

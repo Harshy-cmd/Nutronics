@@ -132,8 +132,8 @@ def run_fail_closed_tests() -> None:
         ({"name": "Curd / Yogurt", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["dairy"], True, "ALLERGEN ALERT"),
         ({"name": "Paneer", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["dairy"], True, "ALLERGEN ALERT"),
         ({"name": "Roti (home)", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["gluten"], True, "ALLERGEN ALERT"),
-        ({"name": "Spinach", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["peanut", "dairy"], False, ""),
-        ({"name": "Apple", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["peanut", "dairy"], False, ""),
+        ({"name": "Spinach", "preparation_state": "raw", "is_plain_ingredient": True, "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["peanut", "dairy"], False, ""),
+        ({"name": "Apple", "preparation_state": "raw", "is_plain_ingredient": True, "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["peanut", "dairy"], False, ""),
     ]
     for food_obj, allergs, expect_review, expect_substr in allergen_cases:
         res = safety.evaluate_food_safety(food_obj, conditions=[], user_allergies=allergs)
@@ -154,6 +154,47 @@ def run_fail_closed_tests() -> None:
         f"Expected heuristic note without clinician review for Mango, got {mango_res}"
     )
     print("PASS heuristic diabetes note without clinician-review escalation")
+
+    # Step 2 (expanded): composite dishes with hidden allergens + Hindi synonyms
+    composite_dishes = [
+        ("Dal Makhani", "prepared_dish", False),
+        ("Biryani", "prepared_dish", False),
+        ("Poha", "prepared_dish", False),
+        ("Kheer", "prepared_dish", False),
+        ("Paneer Butter Masala", "prepared_dish", False),
+        ("Cashew Curry", "prepared_dish", False),
+        ("Chikki", "prepared_dish", False),
+        ("Soy Sauce Noodles", "prepared_dish", False),
+        ("Naan", "prepared_dish", False),
+        ("Atta Roti", "prepared_dish", False),
+        ("Dahi Raita", "prepared_dish", False),
+        ("Moongphali Chutney", "prepared_dish", False),
+    ]
+    test_allergens = ["dairy", "peanut", "tree_nut", "sesame", "gluten"]
+    print("\nCOMPOSITE_DISH_ALLERGEN_MATRIX:")
+    for dname, prep, is_plain in composite_dishes:
+        row_cells = []
+        for al in test_allergens:
+            res = safety.evaluate_food_safety(
+                {
+                    "name": dname,
+                    "preparation_state": prep,
+                    "is_plain_ingredient": is_plain,
+                    "allergens": [],
+                    "traces": [],
+                    "ingredients": [],
+                    "allergen_status": "unverified",
+                    "nutrients": {},
+                },
+                conditions=[],
+                user_allergies=[al],
+            )
+            # Composite dishes must NEVER return no-warnings
+            assert not res["safe_without_warnings"], f"Composite dish {dname} returned safe_without_warnings for {al}!"
+            tag = "ALERT" if any("ALLERGEN ALERT" in w for w in res["warnings"]) else "UNVERIFIED"
+            row_cells.append(f"{al}={tag}")
+        print(f"  {dname:<22} | " + " | ".join(row_cells))
+    print("PASS all composite dishes returned ALERT or UNVERIFIED (never no-warnings)")
 
 
 if __name__ == "__main__":

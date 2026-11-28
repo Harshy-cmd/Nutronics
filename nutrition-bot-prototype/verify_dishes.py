@@ -68,7 +68,14 @@ def run_dish_estimates(db_path: str) -> dict:
                 "deviation_pct": dev,
                 "missing_ifct_ids": missing,
             })
-        return {"estimated_dishes": len(results), "results": results}
+        within_15 = sum(1 for r in results if r["deviation_pct"] is not None and abs(r["deviation_pct"]) <= 15.0)
+        gt_15 = sum(1 for r in results if r["deviation_pct"] is not None and abs(r["deviation_pct"]) > 15.0)
+        return {
+            "estimated_dishes": len(results),
+            "within_15pct_count": within_15,
+            "gt_15pct_count": gt_15,
+            "results": results,
+        }
     finally:
         conn.close()
 

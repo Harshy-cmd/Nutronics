@@ -42,6 +42,8 @@ def _token_matches(q_tok: str, name_tokens: set[str]) -> bool:
 
 def _source_rank(source: str) -> int:
     sl = (source or "").lower()
+    if "estimate" in sl:
+        return 4
     if "ifct" in sl:
         return 0
     if "anna-data" in sl or "indian-food-nutrition" in sl:
@@ -49,6 +51,27 @@ def _source_rank(source: str) -> int:
     if "usda" in sl:
         return 2
     return 3
+
+
+SYNONYM_ALIASES: dict[str, str] = {
+    "lychee": "litchi",
+    "litchi": "lychee",
+    "green gram": "moong",
+    "moong": "green gram",
+    "black gram": "urad",
+    "bengal gram": "chana",
+    "flax": "flaxseed",
+    "linseed": "flaxseed",
+    "ginger powder": "dry ginger",
+    "dried ginger": "dry ginger",
+    "curry leaves": "kadi patta",
+    "kadi patta": "curry leaves",
+    "coriander": "cilantro",
+    "cilantro": "coriander",
+    "brinjal": "eggplant",
+    "okra": "bhindi",
+    "carom seeds": "ajwain",
+}
 
 
 _COMPOUND_CAT_PREFIXES = {
@@ -72,7 +95,7 @@ def _rank_candidate(cand: dict, query: str) -> tuple:
     nl = name.lower()
     n_tokens = _tokens(nl)
     n_token_set = set(n_tokens)
-    slash_parts = [p.strip() for p in nl.split("/") if p.strip()]
+    slash_parts = [p.strip() for p in nl.split("/") if p.strip()] if "," not in nl else []
     comma_parts = [p.strip() for p in nl.split(",") if p.strip()]
     comma_head = comma_parts[0] if comma_parts else nl
     aliases = [str(a).lower().strip() for a in json.loads(cand.get("aliases_json") or "[]")]
@@ -171,52 +194,58 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronu
 
     conn = _connect(db_path)
     try:
-        tokens = [t for t in "".join(c if c.isalnum() else " " for c in q).split() if len(t) >= 2]
+        search_terms = [q]
+        syn = SYNONYM_ALIASES.get(q.lower())
+        if syn and syn not in search_terms:
+            search_terms.append(syn)
+
         rows_by_id: dict[str, dict] = {}
+        for term in search_terms:
+            tokens = [t for t in "".join(c if c.isalnum() else " " for c in term).split() if len(t) >= 2]
+            like_q = f"%{term}%"
+            like_rows = conn.execute(
+                """
+                SELECT food_id, name, aliases_json, region, source, license, preparation_state,
+                       is_plain_ingredient, provenance, data_quality_flag, serving_label, serving_g,
+                       calories_kcal, protein_g, carbs_g, fat_g, sodium_mg, potassium_mg, phosphorus_mg,
+                       allergen_status
+                FROM foods
+                WHERE (lower(name) LIKE lower(?) OR lower(aliases_json) LIKE lower(?))
+                  AND COALESCE(data_quality_flag, '') != 'SOURCE_CATEGORY_MISLABELED'
+                ORDER BY is_plain_ingredient DESC, length(name) ASC
+                LIMIT 250
+                """,
+                (like_q, like_q),
+            ).fetchall()
+            for r in like_rows:
+                rows_by_id.setdefault(r["food_id"], dict(r))
 
-        like_q = f"%{q}%"
-        like_rows = conn.execute(
-            """
-            SELECT food_id, name, aliases_json, region, source, license, preparation_state,
-                   is_plain_ingredient, provenance, data_quality_flag, serving_label, serving_g,
-                   calories_kcal, protein_g, carbs_g, fat_g, sodium_mg, potassium_mg, phosphorus_mg,
-                   allergen_status
-            FROM foods
-            WHERE (lower(name) LIKE lower(?) OR lower(aliases_json) LIKE lower(?))
-              AND COALESCE(data_quality_flag, '') != 'SOURCE_CATEGORY_MISLABELED'
-            ORDER BY is_plain_ingredient DESC, length(name) ASC
-            LIMIT 250
-            """,
-            (like_q, like_q),
-        ).fetchall()
-        for r in like_rows:
-            rows_by_id[r["food_id"]] = dict(r)
+            if tokens:
+                fts_expr = " AND ".join(f"{t}*" for t in tokens)
+                try:
+                    fts_rows = conn.execute(
+                        """
+                        SELECT f.food_id, f.name, f.aliases_json, f.region, f.source, f.license,
+                               f.preparation_state, f.is_plain_ingredient, f.provenance, f.data_quality_flag,
+                               f.serving_label, f.serving_g, f.calories_kcal, f.protein_g,
+                               f.carbs_g, f.fat_g, f.sodium_mg, f.potassium_mg, f.phosphorus_mg,
+                               f.allergen_status
+                        FROM foods_fts fts
+                        JOIN foods f ON f.food_id = fts.food_id
+                        WHERE foods_fts MATCH ?
+                          AND COALESCE(f.data_quality_flag, '') != 'SOURCE_CATEGORY_MISLABELED'
+                        ORDER BY f.is_plain_ingredient DESC, length(f.name) ASC
+                        LIMIT 250
+                        """,
+                        (fts_expr,),
+                    ).fetchall()
+                    for r in fts_rows:
+                        rows_by_id.setdefault(r["food_id"], dict(r))
+                except sqlite3.OperationalError:
+                    pass
 
-        if tokens:
-            fts_expr = " AND ".join(f"{t}*" for t in tokens)
-            try:
-                fts_rows = conn.execute(
-                    """
-                    SELECT f.food_id, f.name, f.aliases_json, f.region, f.source, f.license,
-                           f.preparation_state, f.is_plain_ingredient, f.provenance, f.data_quality_flag,
-                           f.serving_label, f.serving_g, f.calories_kcal, f.protein_g,
-                           f.carbs_g, f.fat_g, f.sodium_mg, f.potassium_mg, f.phosphorus_mg,
-                           f.allergen_status
-                    FROM foods_fts fts
-                    JOIN foods f ON f.food_id = fts.food_id
-                    WHERE foods_fts MATCH ?
-                      AND COALESCE(f.data_quality_flag, '') != 'SOURCE_CATEGORY_MISLABELED'
-                    ORDER BY f.is_plain_ingredient DESC, length(f.name) ASC
-                    LIMIT 250
-                    """,
-                    (fts_expr,),
-                ).fetchall()
-                for r in fts_rows:
-                    rows_by_id.setdefault(r["food_id"], dict(r))
-            except sqlite3.OperationalError:
-                pass
-
-        all_ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, q))
+        rank_q = syn if (syn and not any(t in (c.get("name") or "").lower() for c in rows_by_id.values() for t in _tokens(q))) else q
+        all_ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, rank_q))
         micronutrient_fallback_note = None
         if prefer_micronutrients and all_ranked and not _has_ckd_htn_micronutrients(all_ranked[0]):
             orig_source = all_ranked[0]["source"]

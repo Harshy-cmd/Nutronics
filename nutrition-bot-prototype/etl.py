@@ -646,6 +646,7 @@ def deduplicate_and_set_provenance(conn: sqlite3.Connection) -> dict:
     conn.execute(
         """
         UPDATE foods SET provenance = CASE
+            WHEN food_id LIKE 'est:%' THEN 'estimate'
             WHEN source IN (
                 'thebarbellcrew/indian-food-nutrition-5k',
                 'ShivamVerma011999/indian-food-nutrition',
@@ -742,6 +743,63 @@ def ingest_ifct_2017(conn: sqlite3.Connection, ifct_db_path: str | None) -> int:
     return count
 
 
+def ingest_dish_estimates(conn: sqlite3.Connection) -> int:
+    """Ingest top 20 cooked Indian dishes as provenance='estimate' rows using IFCT2017 recipes."""
+    from verify_dishes import DISH_RECIPES
+
+    nut_cols = [
+        "calories_kcal", "protein_g", "carbs_g", "fat_g",
+        "fiber_g", "sugar_g", "sodium_mg", "potassium_mg", "phosphorus_mg",
+    ]
+    count = 0
+    for dish, recipe in DISH_RECIPES.items():
+        totals = {c: 0.0 for c in nut_cols}
+        has_any = {c: False for c in nut_cols}
+        ing_names = []
+        assumptions = []
+        for fid, grams in recipe:
+            row = conn.execute("SELECT * FROM foods WHERE food_id = ?", (fid,)).fetchone()
+            if not row:
+                continue
+            ing_names.append(row["name"])
+            assumptions.append(f"{grams}g {row['name']}")
+            factor = grams / 100.0
+            for c in nut_cols:
+                if row[c] is not None:
+                    totals[c] += float(row[c]) * factor
+                    has_any[c] = True
+        if not ing_names:
+            continue
+        display_name = "Moong Dal Khichdi" if dish == "Khichdi" else f"{dish} (IFCT Estimate)"
+        slug = re.sub(r"[^a-z0-9]+", "-", dish.lower()).strip("-")
+        upsert_food(
+            conn,
+            {
+                "food_id": f"est:{slug}",
+                "source": "IFCT2017 Recipe Estimate (prototype)",
+                "license": "AGPL-3.0-or-later",
+                "license_note": "Derived estimate from IFCT2017 ingredients (not a lab-measured composite value).",
+                "region": "IN",
+                "name": display_name,
+                "aliases_json": json.dumps([dish] if dish == "Khichdi" else []),
+                "diet_type": None,
+                "preparation_state": "cooked",
+                "is_plain_ingredient": 0,
+                "provenance": "estimate",
+                "serving_label": "100 g",
+                "serving_g": 100.0,
+                **{c: (round(totals[c], 2) if has_any[c] else None) for c in nut_cols},
+                "ingredients_json": json.dumps(ing_names),
+                "allergens_json": "[]",
+                "traces_json": "[]",
+                "allergen_status": "unverified",
+                "raw_meta_json": json.dumps({"recipe_per_100g": assumptions}),
+            },
+        )
+        count += 1
+    return count
+
+
 def run_etl(
     db_path: str,
     off_limit: int = 300,
@@ -758,9 +816,11 @@ def run_etl(
     summary["usda_bulk"] = ingest_usda_bulk(conn)
     if exclude_ifct:
         summary["ifct_2017"] = 0
+        summary["ifct_estimates"] = 0
         summary["ifct_excluded"] = True
     else:
         summary["ifct_2017"] = ingest_ifct_2017(conn, ifct_db_path)
+        summary["ifct_estimates"] = ingest_dish_estimates(conn)
         summary["ifct_excluded"] = False
     if not skip_off:
         summary["openfoodfacts_parquet"] = ingest_openfoodfacts_parquet(

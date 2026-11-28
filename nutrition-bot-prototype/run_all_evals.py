@@ -1,0 +1,72 @@
+"""Single command runner for all nutrition-bot-prototype evaluations."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env", override=False)
+
+
+def _run_py(script: str, args: list[str]) -> tuple[int, str]:
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / script), *args],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode, (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", default="nutrition.sqlite")
+    parser.add_argument("--ifct-db", default="../../Nutronics/server/data/nutronics.sqlite")
+    args = parser.parse_args()
+
+    has_key = bool((os.getenv("GEMINI_API_KEY") or "").strip())
+    report: dict = {"gemini_api_key_present": has_key, "suites": {}}
+
+    for name, script, s_args in [
+        ("test_tools", "test_tools.py", ["--db", args.db]),
+        ("test_safety_fail_closed", "test_safety_fail_closed.py", []),
+        ("spot_check", "spot_check.py", ["--db", args.db, "--ifct-db", args.ifct_db]),
+        ("verify_dishes", "verify_dishes.py", ["--db", args.db]),
+        ("test_e2e_30", "test_e2e_30.py", ["--db", args.db]),
+    ]:
+        rc, out = _run_py(script, s_args)
+        lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+        report["suites"][name] = {
+            "exit_code": rc,
+            "summary_tail": lines[-8:] if len(lines) > 8 else lines,
+        }
+
+    # Safety + external queries (never fabricate LLM pass count when key is absent)
+    eval_args = ["--db", args.db, "--safety-only", "--external-cases", "external_queries.json"]
+    if not has_key:
+        eval_args.append("--no-llm")
+    rc, out = _run_py("eval_nutribench.py", eval_args)
+    try:
+        eval_json = json.loads(out)
+    except Exception:
+        eval_json = {"raw_output": out}
+    report["suites"]["eval_safety_and_external"] = {"exit_code": rc, "result": eval_json}
+
+    if not has_key:
+        report["suites"]["eval_nutribench_500_llm"] = {"status": "NOT RUN", "reason": "GEMINI_API_KEY missing"}
+    else:
+        rc_nb, out_nb = _run_py("eval_nutribench.py", ["--db", args.db, "--sample", "500", "--external-cases", "external_queries.json"])
+        report["suites"]["eval_nutribench_500_llm"] = {"exit_code": rc_nb, "raw_output": out_nb}
+
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == "__main__":
+    main()
