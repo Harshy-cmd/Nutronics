@@ -456,7 +456,7 @@ def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None)
     Never uses weak IFCT_RECIPE_ESTIMATE references to set data_quality_flag.
     """
     strong_checks = [
-        ("in5k:buttermilk-neer-mor", "usda", "usda:170874"),
+        ("in5k:buttermilk", "usda", "usda:170874"),
         ("in5k:paneer-fresh", "ifct", "IFCT-L003"),
         ("in5k:curd-yogurt", "usda", "usda:171284"),
         ("in5k:white-rice", "usda", "usda:168935"),
