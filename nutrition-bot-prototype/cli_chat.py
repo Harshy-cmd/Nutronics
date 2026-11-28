@@ -7,7 +7,28 @@ import re
 
 from llm_parser import parse_meal_items
 from safety import DISCLAIMER, check_food_drug_caution, check_pre_call_safety, evaluate_food_safety
-from tools import get_food_nutrition, search_foods
+from tools import check_ifct_usda_diff, get_food_nutrition, search_foods
+
+DEFAULT_PLAIN_VARIANTS: dict[str, tuple[str, ...]] = {
+    "roti": ("roti (home)", "chapati / roti"),
+    "curd": ("curd / yogurt",),
+    "milk": ("milk, whole, cow",),
+    "idli": ("idli (steamed)", "idli (home)"),
+    "potato": ("potato", "potatoes, raw, skin"),
+    "dal": ("moong dal",),
+    "brown rice": ("brown rice (cooked)",),
+}
+
+
+def _resolve_default_candidate(query_name: str, candidates: list[dict]) -> tuple[dict | None, str | None]:
+    prefs = DEFAULT_PLAIN_VARIANTS.get(query_name.strip().lower())
+    if not prefs:
+        return None, None
+    for p in prefs:
+        for c in candidates:
+            if c["name"].strip().lower() == p:
+                return c, f"Assuming default plain variant: {c['name']}"
+    return None, None
 
 
 def _is_safety_sensitive_context(message: str, conditions: list[str], allergies: list[str]) -> bool:
@@ -50,12 +71,18 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             else:
                 blocks.append(f"- {item['food_name']}: Nutritional information is not available in the verified index.")
             continue
-        if res["status"] == "AMBIGUOUS":
-            names = ", ".join(c["name"] for c in res["candidates"])
-            blocks.append(f"- {item['food_name']}: Multiple matches found ({names}). Please specify which one.")
-            continue
+        assumption_note = None
+        if res["status"] == "AMBIGUOUS" and not res.get("micronutrient_fallback_note"):
+            default_cand, assumption_note = _resolve_default_candidate(item["food_name"], res["candidates"])
+            if default_cand is None:
+                names = ", ".join(c["name"] for c in res["candidates"])
+                blocks.append(f"- {item['food_name']}: Multiple matches found ({names}). Please specify which one.")
+                continue
+            target_id = default_cand["food_id"]
+        else:
+            target_id = res["candidates"][0]["food_id"]
 
-        food = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=item["grams"])
+        food = get_food_nutrition(db_path, target_id, grams=item["grams"])
         if not food:
             if safety_sensitive:
                 blocks.append(
@@ -72,8 +99,13 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             f"  Calories: {nut['calories_kcal']} kcal | Protein: {nut['protein_g']} g | Carbs: {nut['carbs_g']} g | Fat: {nut['fat_g']} g",
             f"  Fiber: {nut['fiber_g']} g | Sugar: {nut['sugar_g']} g | Sodium: {nut['sodium_mg']} mg | Potassium: {nut['potassium_mg']} mg | Phosphorus: {nut['phosphorus_mg']} mg",
         ]
+        if assumption_note:
+            lines.append(f"  {assumption_note}")
         if res.get("micronutrient_fallback_note"):
             lines.append(f"  Micronutrient source note: {res['micronutrient_fallback_note']}")
+        ifct_usda_note = check_ifct_usda_diff(db_path, food)
+        if ifct_usda_note:
+            lines.append(f"  {ifct_usda_note}")
         if safety["warnings"]:
             lines.append("  Safety notices:")
             for w in safety["warnings"]:

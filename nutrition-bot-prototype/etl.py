@@ -83,14 +83,19 @@ def infer_is_plain_ingredient(name: str, source: str = "") -> int:
     if "anna-data" in sl:
         return 1
     non_plain_re = re.compile(
-        r"\b(curry|masala|makhani|tadka|fry|biryani|pulao|khichdi|sabzi|korma|soup|salad|bread|roti|chapati|paratha|naan|kulcha|puri|bhatura|dosa|idli|poha|upma|biscuit|cookie|cake|cracker|cereal|granola|chips|snacks?|bar|pasta|noodle|halwa|ladoo|barfi|peda|gulab|samosa|pakora|puff|pastry|muffin|pancake|waffle|tortilla|pizza|burger|oil|margarine|mayo|mayonnaise|shortening|dressing|chutney|pickle|sauce|jam|jelly|juice|babyfood|fast foods|restaurant|mcdonald|burger king|taco bell|subway|candies|candy|chocolate|ice cream)\b",
+        r"\b(curry|masala|makhani|tadka|fry|biryani|pulao|khichdi|sabzi|korma|soup|salad|bread|bagels?|roti|chapati|paratha|naan|kulcha|puri|bhatura|dosa|idli|poha|upma|biscuit|cookie|cake|cracker|cereal|granola|chips|snacks?|bar|pasta|noodle|halwa|ladoo|barfi|peda|gulab|samosa|pakora|puff|pastry|muffin|pancake|waffle|tortilla|pizza|burger|margarine|mayo|mayonnaise|shortening|dressing|chutney|pickle|pickled|sauce|jam|jelly|juice|babyfood|fast foods|restaurant|mcdonald|burger king|taco bell|subway|candies|candy|chocolate|ice cream|yogurt|omelette)\b",
         re.I,
     )
     if non_plain_re.search(nl):
         return 0
     if "usda" in sl:
-        # Plain USDA raw, cooked, fluid, or single-noun food entries
-        if re.search(r",\s*(raw|cooked|boiled|steamed|roasted|fluid|dry|dried)\b", nl) or "," not in nl:
+        # Plain USDA single-item entries (Spices, Nuts, Oil, Herbs, Seeds, Sugars, or raw/cooked/fresh/ground)
+        if (
+            re.match(r"^(spices|nuts|oil|oils|herbs|seeds|sugars),", nl)
+            or re.search(r",\s*(raw|cooked|boiled|steamed|roasted|fluid|dry|dried|fresh|ground|whole|shelled|peeled|prepared)\b", nl)
+            or "cottage cheese" in nl
+            or "," not in nl
+        ):
             return 1
         return 0
     if "indian-food-nutrition-5k" in sl:
@@ -109,18 +114,19 @@ def upsert_food(conn: sqlite3.Connection, row: dict) -> None:
     )
     row.setdefault("is_plain_ingredient", infer_is_plain_ingredient(row.get("name", ""), row.get("source", "")))
     row.setdefault("provenance", "other")
+    row.setdefault("license_note", None)
     row.setdefault("data_quality_flag", None)
     conn.execute(
         """
         INSERT OR REPLACE INTO foods (
             food_id, source, license, region, name, aliases_json, diet_type,
-            preparation_state, is_plain_ingredient, provenance, data_quality_flag,
+            preparation_state, is_plain_ingredient, provenance, license_note, data_quality_flag,
             serving_label, serving_g, calories_kcal, protein_g, carbs_g, fat_g,
             fiber_g, sugar_g, sodium_mg, potassium_mg, phosphorus_mg,
             ingredients_json, allergens_json, traces_json, allergen_status, raw_meta_json
         ) VALUES (
             :food_id, :source, :license, :region, :name, :aliases_json, :diet_type,
-            :preparation_state, :is_plain_ingredient, :provenance, :data_quality_flag,
+            :preparation_state, :is_plain_ingredient, :provenance, :license_note, :data_quality_flag,
             :serving_label, :serving_g, :calories_kcal, :protein_g, :carbs_g, :fat_g,
             :fiber_g, :sugar_g, :sodium_mg, :potassium_mg, :phosphorus_mg,
             :ingredients_json, :allergens_json, :traces_json, :allergen_status, :raw_meta_json
@@ -711,6 +717,7 @@ def ingest_ifct_2017(conn: sqlite3.Connection, ifct_db_path: str | None) -> int:
                     "preparation_state": prep,
                     "is_plain_ingredient": 1,
                     "provenance": "ifct",
+                    "license_note": "AGPL-3.0-or-later (ifct2017 npm v2.1.2; underlying data: ICMR-NIN Indian Food Composition Tables 2017)",
                     "serving_label": "100 g",
                     "serving_g": 100.0,
                     "calories_kcal": sc(r["calories"]),
@@ -741,6 +748,7 @@ def run_etl(
     off_scan_limit: int = 120000,
     skip_off: bool = False,
     ifct_db_path: str | None = "../server/data/nutronics.sqlite",
+    exclude_ifct: bool = False,
 ) -> dict:
     conn = init_db(db_path)
     summary: dict = {}
@@ -748,7 +756,12 @@ def run_etl(
     summary["shivam_indian"] = ingest_shivam_indian(conn)
     summary["anna_data"] = ingest_anna_data(conn)
     summary["usda_bulk"] = ingest_usda_bulk(conn)
-    summary["ifct_2017"] = ingest_ifct_2017(conn, ifct_db_path)
+    if exclude_ifct:
+        summary["ifct_2017"] = 0
+        summary["ifct_excluded"] = True
+    else:
+        summary["ifct_2017"] = ingest_ifct_2017(conn, ifct_db_path)
+        summary["ifct_excluded"] = False
     if not skip_off:
         summary["openfoodfacts_parquet"] = ingest_openfoodfacts_parquet(
             conn, max_india_rows=off_limit, max_scan_rows=off_scan_limit
@@ -769,6 +782,7 @@ if __name__ == "__main__":
     parser.add_argument("--off-limit", type=int, default=300)
     parser.add_argument("--off-scan-limit", type=int, default=120000)
     parser.add_argument("--skip-off", action="store_true")
+    parser.add_argument("--exclude-ifct", action="store_true")
     parser.add_argument("--ifct-db", default="../server/data/nutronics.sqlite")
     args = parser.parse_args()
-    print(json.dumps(run_etl(args.db, args.off_limit, args.off_scan_limit, args.skip_off, args.ifct_db), indent=2))
+    print(json.dumps(run_etl(args.db, args.off_limit, args.off_scan_limit, args.skip_off, args.ifct_db, args.exclude_ifct), indent=2))

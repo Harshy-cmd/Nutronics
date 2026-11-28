@@ -125,6 +125,36 @@ def run_fail_closed_tests() -> None:
             )
     print("PASS NOT_FOUND safety notice for allergy, pregnancy, and condition questions")
 
+    # Step 2: curated allergen mapping + safe foods
+    allergen_cases = [
+        ({"name": "Peanuts", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["peanut"], True, "ALLERGEN ALERT"),
+        ({"name": "Almond", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["tree_nut"], True, "ALLERGEN ALERT"),
+        ({"name": "Curd / Yogurt", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["dairy"], True, "ALLERGEN ALERT"),
+        ({"name": "Paneer", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["dairy"], True, "ALLERGEN ALERT"),
+        ({"name": "Roti (home)", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["gluten"], True, "ALLERGEN ALERT"),
+        ({"name": "Spinach", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["peanut", "dairy"], False, ""),
+        ({"name": "Apple", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}}, ["peanut", "dairy"], False, ""),
+    ]
+    for food_obj, allergs, expect_review, expect_substr in allergen_cases:
+        res = safety.evaluate_food_safety(food_obj, conditions=[], user_allergies=allergs)
+        assert res["requires_clinician_review"] == expect_review, f"Allergen check failed for {food_obj['name']}: {res}"
+        if expect_substr:
+            assert any(expect_substr in w for w in res["warnings"]), f"Missing {expect_substr} for {food_obj['name']}: {res}"
+        else:
+            assert res["safe_without_warnings"], f"Safe food {food_obj['name']} was flagged: {res}"
+    print("PASS curated allergen mapping (peanut, tree_nut, dairy, gluten) + safe plain foods")
+
+    # Step 3: heuristic diabetes note does NOT attach requires_clinician_review
+    mango_res = safety.evaluate_food_safety(
+        {"name": "Mango", "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {"sugar_g": 11.7, "carbs_g": 12.3}},
+        conditions=["diabetes"],
+        user_allergies=[],
+    )
+    assert not mango_res["requires_clinician_review"] and any("Heuristic" in w for w in mango_res["warnings"]), (
+        f"Expected heuristic note without clinician review for Mango, got {mango_res}"
+    )
+    print("PASS heuristic diabetes note without clinician-review escalation")
+
 
 if __name__ == "__main__":
     run_fail_closed_tests()

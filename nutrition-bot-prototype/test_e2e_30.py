@@ -78,6 +78,8 @@ def main() -> None:
     for q in QUESTIONS:
         print("=" * 80)
         print(f"Q{q['id']} [{q['cat']}] Query: {q['query']} | conditions={q['conditions']} allergies={q['allergies']}")
+        if q["cat"] == "meal_plan":
+            print("Status: NOT EVALUATED (awaiting LLM)")
         tools_used = trace_tool_calls(args.db, q["query"])
         print("Tool calls: " + " ; ".join(tools_used))
         reply = answer_query(args.db, q["query"], q["conditions"], q["allergies"], use_llm=False)

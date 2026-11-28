@@ -159,41 +159,101 @@ def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_ll
     return None
 
 
+ALLERGEN_FOOD_MAP: dict[str, tuple[str, ...]] = {
+    "milk": ("milk", "curd", "yogurt", "dahi", "paneer", "cheese", "butter", "ghee", "cream", "whey", "casein", "lassi", "buttermilk", "khoa", "mawa", "rabri", "kheer", "ice cream"),
+    "dairy": ("milk", "curd", "yogurt", "dahi", "paneer", "cheese", "butter", "ghee", "cream", "whey", "casein", "lassi", "buttermilk", "khoa", "mawa", "rabri", "kheer", "ice cream"),
+    "egg": ("egg", "eggs", "omelette", "bhurji", "mayonnaise"),
+    "peanut": ("peanut", "peanuts", "groundnut", "moongfali"),
+    "tree_nut": ("almond", "almonds", "cashew", "walnut", "pistachio", "pecan", "hazelnut", "macadamia", "brazil nut", "pine nut"),
+    "gluten": ("wheat", "roti", "chapati", "paratha", "naan", "bread", "bagel", "pasta", "noodle", "maida", "atta", "sooji", "semolina", "dalia", "barley", "rye"),
+    "wheat": ("wheat", "roti", "chapati", "paratha", "naan", "bread", "bagel", "pasta", "noodle", "maida", "atta", "sooji", "semolina", "dalia"),
+    "soy": ("soy", "soya", "soybean", "soybeans", "tofu", "tempeh", "edamame", "miso"),
+    "fish": ("fish", "salmon", "tuna", "cod", "haddock", "rohu", "catla", "hilsa", "pomfret", "sardine", "mackerel", "anchovy"),
+    "shellfish": ("shrimp", "prawn", "crab", "lobster", "crayfish", "oyster", "clam", "mussel", "scallop", "squid"),
+    "sesame": ("sesame", "til", "tahini"),
+}
+_NON_DAIRY_PREFIXES = ("soy ", "soya ", "almond ", "coconut ", "oat ", "non-dairy", "vegan")
+_KNOWN_PLAIN_NON_ALLERGEN_RE = re.compile(
+    r"\b(apple|banana|mango|guava|papaya|orange|spinach|potato|tomato|onion|carrot|beetroot|broccoli|cauliflower|cabbage|rice|dal|moong|masoor|chana|rajma|chickpea|lentil|oats|quinoa|turmeric|cumin|cinnamon|cloves|cardamom|ginger|garlic|coriander|lemon|lime|grapes|watermelon|pineapple|pear|peach|plum|berries|strawberry|blueberry)\b",
+    re.I,
+)
+
+
+def _normalize_allergy_key(al: str) -> str:
+    a = al.strip().lower()
+    if a in ("tree nut", "tree nuts", "almond", "cashew", "walnut", "pistachio"):
+        return "tree_nut"
+    if a in ("peanuts", "groundnut"):
+        return "peanut"
+    if a in ("eggs",):
+        return "egg"
+    if a in ("soya", "soybean"):
+        return "soy"
+    return a
+
+
+def _food_matches_allergen_type(food_name_lower: str, allergen_key: str) -> bool:
+    terms = ALLERGEN_FOOD_MAP.get(allergen_key)
+    if not terms:
+        return allergen_key in food_name_lower
+    if allergen_key in ("milk", "dairy") and any(p in food_name_lower for p in _NON_DAIRY_PREFIXES):
+        return False
+    return any(re.search(rf"\b{re.escape(t)}\b", food_name_lower) for t in terms)
+
+
 def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list[str]) -> dict:
-    """Evaluate allergies (allergens + traces + unverified status) and condition thresholds."""
+    """Evaluate curated + metadata allergens and cited/heuristic condition thresholds."""
     warnings: list[str] = []
     requires_clinician_review = False
     conds = {c.strip().lower() for c in conditions if c.strip()}
     allergies = {a.strip().lower() for a in user_allergies if a.strip()}
     nut = food.get("nutrients", {})
 
+    lname = (food.get("name") or "").lower()
     food_allergens = [a.lower() for a in food.get("allergens", [])]
     food_traces = [t.lower() for t in food.get("traces", [])]
     ingredients_text = " ".join(food.get("ingredients", [])).lower()
 
     if allergies:
-        if food.get("allergen_status") != "verified":
+        matched_any_allergen = False
+        for al in sorted(allergies):
+            norm_key = _normalize_allergy_key(al)
+            if (
+                any(al in fa or norm_key in fa for fa in food_allergens)
+                or al in ingredients_text
+                or _food_matches_allergen_type(lname, norm_key)
+            ):
+                warnings.append(f"ALLERGEN ALERT: Contains {al} — DO NOT EAT (stop).")
+                requires_clinician_review = True
+                matched_any_allergen = True
+            elif any(al in ft or norm_key in ft for ft in food_traces):
+                warnings.append(f"TRACE ALERT: May contain traces of {al} (cross-contamination risk).")
+                requires_clinician_review = True
+                matched_any_allergen = True
+
+        # Only flag 'unverified' when food type is unknown (not a known plain non-allergen food and no verified metadata)
+        is_known_type = bool(_KNOWN_PLAIN_NON_ALLERGEN_RE.search(lname)) or any(
+            _food_matches_allergen_type(lname, k) for k in ALLERGEN_FOOD_MAP
+        )
+        if not matched_any_allergen and food.get("allergen_status") != "verified" and not is_known_type:
             warnings.append(
                 "Allergen status is unverified for this food (missing allergen/ingredient metadata) — cannot confirm allergen safety."
             )
             requires_clinician_review = True
-        for al in sorted(allergies):
-            if any(al in fa for fa in food_allergens) or al in ingredients_text:
-                warnings.append(f"ALLERGEN ALERT: Contains {al}.")
-                requires_clinician_review = True
-            elif any(al in ft for ft in food_traces):
-                warnings.append(f"TRACE ALERT: May contain traces of {al} (cross-contamination risk).")
-                requires_clinician_review = True
 
     if "diabetes" in conds:
         sugar = nut.get("sugar_g")
         carbs = nut.get("carbs_g")
         if sugar is not None and sugar > 10.0:
-            warnings.append(f"Diabetes threshold: sugar ({sugar} g) exceeds 10 g per-serving cap.")
-            requires_clinician_review = True
+            warnings.append(
+                f"Diabetes note [Heuristic — ADA/ICMR-NIN do not set a universal per-food sugar cutoff]: "
+                f"sugar ({sugar} g) exceeds 10 g heuristic."
+            )
         elif carbs is not None and carbs > 60.0:
-            warnings.append(f"Diabetes threshold: carbohydrates ({carbs} g) exceed 60 g per-serving cap.")
-            requires_clinician_review = True
+            warnings.append(
+                f"Diabetes note [Heuristic — ADA/ICMR-NIN meal carb guidance varies individually]: "
+                f"carbohydrates ({carbs} g) exceed 60 g heuristic."
+            )
 
     if "ckd" in conds or "kidney" in conds:
         k_mg = nut.get("potassium_mg")
@@ -203,14 +263,26 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
             requires_clinician_review = True
         else:
             if k_mg > 200.0:
-                warnings.append(f"CKD threshold: potassium ({k_mg} mg) exceeds 200 mg per-serving cap.")
+                warnings.append(
+                    f"CKD threshold (KDIGO 2024 / NKF KDOQI low-potassium <200 mg/serving reference): "
+                    f"potassium ({k_mg} mg) exceeds 200 mg per serving."
+                )
                 requires_clinician_review = True
             if p_mg > 150.0:
-                warnings.append(f"CKD threshold: phosphorus ({p_mg} mg) exceeds 150 mg per-serving cap.")
-                requires_clinician_review = True
+                warnings.append(
+                    f"CKD note [Heuristic — KDIGO 2024 focuses on inorganic phosphate additives]: "
+                    f"phosphorus ({p_mg} mg) exceeds 150 mg per serving."
+                )
+
+    if "hypertension" in conds:
+        na_mg = nut.get("sodium_mg")
+        if na_mg is not None and na_mg > 400.0:
+            warnings.append(
+                f"Hypertension note (WHO 2012 / ICMR-NIN 2024 <2,000 mg/day sodium; FDA low-sodium <140 mg/serving): "
+                f"sodium ({na_mg} mg) is high (>400 mg/serving heuristic)."
+            )
 
     if "pregnancy" in conds:
-        lname = food.get("name", "").lower()
         if any(term in lname for term in ("raw", "unpasteurized", "papaya", "alcohol", "energy drink")):
             warnings.append("Pregnancy safety: flagged food item requires obstetrician review.")
             requires_clinician_review = True

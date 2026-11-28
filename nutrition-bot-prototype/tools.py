@@ -52,7 +52,7 @@ def _source_rank(source: str) -> int:
 
 
 _COMPOUND_CAT_PREFIXES = {
-    "bread", "snacks", "cereals", "fast foods", "restaurant",
+    "bread", "bagels", "snacks", "cereals", "fast foods", "restaurant",
     "candies", "babyfood", "soups", "sauces", "beverages", "baked products",
 }
 _INGREDIENT_CAT_PREFIXES = {"spices", "oil", "oils", "sugars", "sugar", "nuts", "seeds"}
@@ -60,7 +60,7 @@ _INGREDIENT_CAT_PREFIXES = {"spices", "oil", "oils", "sugars", "sugar", "nuts", 
 
 def _rank_candidate(cand: dict, query: str) -> tuple:
     """Single unified scoring function:
-    1. Exact name match (or slash-part / alias / comma-head exact match)
+    1. Exact name match (or slash-part / alias / token-set exact match)
     2. USDA/IFCT category-prefix awareness + all query tokens present with fewest extra tokens
     3. Plain-ingredient or cooked-dish preference by query type
     4. Source preference (IFCT / Indian local -> USDA -> OpenFoodFacts)
@@ -77,10 +77,21 @@ def _rank_candidate(cand: dict, query: str) -> tuple:
     comma_head = comma_parts[0] if comma_parts else nl
     aliases = [str(a).lower().strip() for a in json.loads(cand.get("aliases_json") or "[]")]
 
-    # 1. Exact name match
+    # Token-set exact match: e.g. "Olive Oil" <-> "Oil, olive", "Brown Sugar" <-> "Sugars, brown"
+    q_stem_set = {t.rstrip("s") for t in q_tokens}
+    n_stem_set = {t.rstrip("s") for t in n_tokens}
+    cat_item_stem_set = (
+        {t.rstrip("s") for t in _tokens(" ".join(comma_parts[:2]))}
+        if len(comma_parts) >= 2 and comma_parts[0] in _INGREDIENT_CAT_PREFIXES
+        else set()
+    )
+
+    # 1. Exact name match (including token-set exact match)
     if nl == ql or ql in slash_parts or ql in aliases:
         exact_rank = 0
     elif comma_head == ql or comma_head == ql + "s" or comma_head == ql + "es":
+        exact_rank = 1
+    elif q_stem_set and (n_stem_set == q_stem_set or cat_item_stem_set == q_stem_set):
         exact_rank = 1
     else:
         exact_rank = 2
@@ -268,6 +279,7 @@ def get_food_nutrition(db_path: str | Path, food_id: str, grams: float | None = 
             "name": r["name"],
             "source": r["source"],
             "license": r["license"],
+            "license_note": r["license_note"],
             "region": r["region"],
             "provenance": r["provenance"],
             "preparation_state": r["preparation_state"],
@@ -281,5 +293,46 @@ def get_food_nutrition(db_path: str | Path, food_id: str, grams: float | None = 
             "traces": json.loads(r["traces_json"]),
             "allergen_status": r["allergen_status"],
         }
+    finally:
+        conn.close()
+
+
+def check_ifct_usda_diff(db_path: str | Path, food: dict, threshold_pct: float = 15.0) -> str | None:
+    """If an IFCT row differs >15% in kcal/100g from a matching USDA row, return a comparison note."""
+    if food.get("provenance") != "ifct":
+        return None
+    grams = float(food.get("grams") or 100.0)
+    kcal = food.get("nutrients", {}).get("calories_kcal")
+    if kcal is None or grams <= 0:
+        return None
+    ifct_kcal_100g = float(kcal) * (100.0 / grams)
+    if ifct_kcal_100g <= 0:
+        return None
+
+    name_l = (food.get("name") or "").lower().strip()
+    head = name_l.split(",")[0].strip()
+    conn = _connect(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT name, source, calories_kcal FROM foods
+            WHERE source LIKE 'USDA%' AND calories_kcal IS NOT NULL
+              AND (lower(name) = ? OR lower(name) LIKE ? OR lower(name) LIKE ?)
+            ORDER BY length(name) ASC
+            LIMIT 5
+            """,
+            (name_l, f"{head}, raw%", f"{head}s, raw%"),
+        ).fetchall()
+        for r in rows:
+            usda_kcal = float(r["calories_kcal"])
+            if usda_kcal <= 0:
+                continue
+            diff_pct = round(((ifct_kcal_100g - usda_kcal) / usda_kcal) * 100.0, 1)
+            if abs(diff_pct) > threshold_pct:
+                return (
+                    f"Source comparison note: IFCT2017 ({round(ifct_kcal_100g, 1)} kcal/100g) differs by "
+                    f"{diff_pct:+.1f}% from {r['source']} '{r['name']}' ({usda_kcal} kcal/100g)."
+                )
+        return None
     finally:
         conn.close()

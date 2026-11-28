@@ -44,6 +44,20 @@ def _clean_food_phrase(phrase: str) -> str:
 
 def regex_parse_items(text: str) -> list[dict]:
     items = []
+    or_match = re.search(
+        r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\s+(?:of\s+)?([A-Za-z][A-Za-z\s,-]{1,35}?)\s+or\s+([A-Za-z][A-Za-z\s,-]{1,35}?)(?=,|\.| for | if | with |$)",
+        text or "",
+        re.I,
+    )
+    if or_match:
+        g = float(or_match.group(1))
+        for raw_p in (or_match.group(2), or_match.group(3)):
+            cleaned = _clean_food_phrase(raw_p)
+            if cleaned:
+                items.append({"food_name": cleaned, "grams": g})
+        if items:
+            return items
+
     for grams_str, phrase in ITEM_GRAM_RE.findall(text or ""):
         cleaned = _clean_food_phrase(phrase)
         if cleaned:
