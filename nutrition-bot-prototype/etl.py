@@ -1,0 +1,419 @@
+"""Scaled ETL pipeline for the nutrition chatbot prototype.
+
+Sources:
+  1. thebarbellcrew/indian-food-nutrition-5k (all 5,020 rows, MIT)
+  2. ShivamVerma011999/indian-food-nutrition (128 rows, CC-BY-4.0)
+  3. nandhar/Anna-Data-Indian-Culinary-Dataset (126 rows, CC-BY-4.0)
+  4. openfoodfacts/product-database Parquet streaming (filtered to en:india & completeness >= 0.6, ODbL-1.0)
+  5. Official USDA FoodData Central bulk JSON zips (Foundation + SR Legacy, CC0-1.0)
+
+Strictly preserves per-row `source` and `license` fields, stores missing values
+as SQL NULL (never 0), and generates ATTRIBUTION.md from the DB.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sqlite3
+import zipfile
+from pathlib import Path
+
+import requests
+from datasets import load_dataset
+
+from schema import init_db
+
+RAW_DIR = Path(__file__).resolve().parent / "raw_downloads"
+USDA_FOUNDATION_ZIP = "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_foundation_food_json_2025-04-24.zip"
+USDA_SR_LEGACY_ZIP = "https://fdc.nal.usda.gov/fdc-datasets/FoodData_Central_sr_legacy_food_json_2018-04.zip"
+HEADERS = {"User-Agent": "NutronicsPrototype/0.2 (etl)"}
+
+
+def to_float_or_none(val) -> float | None:
+    if val is None or val == "" or val == "-":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def upsert_food(conn: sqlite3.Connection, row: dict) -> None:
+    conn.execute(
+        """
+        INSERT OR REPLACE INTO foods (
+            food_id, source, license, region, name, aliases_json, diet_type,
+            serving_label, serving_g, calories_kcal, protein_g, carbs_g, fat_g,
+            fiber_g, sugar_g, sodium_mg, potassium_mg, phosphorus_mg,
+            ingredients_json, allergens_json, traces_json, allergen_status, raw_meta_json
+        ) VALUES (
+            :food_id, :source, :license, :region, :name, :aliases_json, :diet_type,
+            :serving_label, :serving_g, :calories_kcal, :protein_g, :carbs_g, :fat_g,
+            :fiber_g, :sugar_g, :sodium_mg, :potassium_mg, :phosphorus_mg,
+            :ingredients_json, :allergens_json, :traces_json, :allergen_status, :raw_meta_json
+        )
+        """,
+        row,
+    )
+    aliases_text = " ".join(json.loads(row["aliases_json"]))
+    ingredients_text = " ".join(json.loads(row["ingredients_json"]))
+    conn.execute("DELETE FROM foods_fts WHERE food_id = ?", (row["food_id"],))
+    conn.execute(
+        "INSERT INTO foods_fts (food_id, name, aliases_text, ingredients_text) VALUES (?, ?, ?, ?)",
+        (row["food_id"], row["name"], aliases_text, ingredients_text),
+    )
+
+
+def ingest_indian_5k(conn: sqlite3.Connection) -> int:
+    ds = load_dataset("thebarbellcrew/indian-food-nutrition-5k", split="train")
+    count = 0
+    for r in ds:
+        name = (r.get("name") or "").strip()
+        if not name:
+            continue
+        aliases = []
+        if r.get("hindiName"):
+            aliases.append(str(r["hindiName"]))
+        if isinstance(r.get("aliases"), list):
+            aliases.extend(str(a) for a in r["aliases"] if a)
+        servings = r.get("servings") or []
+        s_label = servings[0].get("label") if servings and isinstance(servings[0], dict) else "100 g"
+        s_g = to_float_or_none(servings[0].get("amount")) if servings and isinstance(servings[0], dict) else 100.0
+        upsert_food(
+            conn,
+            {
+                "food_id": f"in5k:{r.get('id', count)}",
+                "source": "thebarbellcrew/indian-food-nutrition-5k",
+                "license": "MIT",
+                "region": "IN",
+                "name": name,
+                "aliases_json": json.dumps(list(dict.fromkeys(aliases))),
+                "diet_type": r.get("diet"),
+                "serving_label": s_label,
+                "serving_g": s_g,
+                "calories_kcal": to_float_or_none(r.get("calories")),
+                "protein_g": to_float_or_none(r.get("protein")),
+                "carbs_g": to_float_or_none(r.get("carbs")),
+                "fat_g": to_float_or_none(r.get("fat")),
+                "fiber_g": to_float_or_none(r.get("fiber")),
+                "sugar_g": None,
+                "sodium_mg": None,
+                "potassium_mg": None,
+                "phosphorus_mg": None,
+                "ingredients_json": "[]",
+                "allergens_json": "[]",
+                "traces_json": "[]",
+                "allergen_status": "unverified",
+                "raw_meta_json": json.dumps({"category": r.get("category")}),
+            },
+        )
+        count += 1
+    return count
+
+
+def ingest_shivam_indian(conn: sqlite3.Connection) -> int:
+    ds = load_dataset("ShivamVerma011999/indian-food-nutrition", "full", split="train")
+    count = 0
+    for r in ds:
+        dish = (r.get("dish") or "").strip()
+        if not dish:
+            continue
+        prep = r.get("preparation") or "standard"
+        upsert_food(
+            conn,
+            {
+                "food_id": f"shivam:{r.get('slug', count)}:{prep}",
+                "source": "ShivamVerma011999/indian-food-nutrition",
+                "license": "CC-BY-4.0",
+                "region": "IN",
+                "name": f"{dish} ({prep})",
+                "aliases_json": json.dumps([dish]),
+                "diet_type": None,
+                "serving_label": r.get("serving"),
+                "serving_g": to_float_or_none(r.get("serving_g")),
+                "calories_kcal": to_float_or_none(r.get("kcal_per_100g")),
+                "protein_g": to_float_or_none(r.get("protein_g_per_100g")),
+                "carbs_g": to_float_or_none(r.get("carbs_g_per_100g")),
+                "fat_g": to_float_or_none(r.get("fat_g_per_100g")),
+                "fiber_g": None,
+                "sugar_g": None,
+                "sodium_mg": None,
+                "potassium_mg": None,
+                "phosphorus_mg": None,
+                "ingredients_json": "[]",
+                "allergens_json": "[]",
+                "traces_json": "[]",
+                "allergen_status": "unverified",
+                "raw_meta_json": json.dumps({"confidence": r.get("confidence"), "fdc_ids": r.get("fdc_ids")}),
+            },
+        )
+        count += 1
+    return count
+
+
+def ingest_anna_data(conn: sqlite3.Connection) -> int:
+    ds = load_dataset("nandhar/Anna-Data-Indian-Culinary-Dataset", split="train")
+    count = 0
+    for r in ds:
+        name = (r.get("name_en") or "").strip()
+        if not name:
+            continue
+        aliases = []
+        names_obj = r.get("names") or {}
+        if isinstance(names_obj, dict):
+            for lang_obj in names_obj.values():
+                if isinstance(lang_obj, dict):
+                    for key in ("script", "tr"):
+                        if lang_obj.get(key):
+                            aliases.append(str(lang_obj[key]))
+        nut = r.get("nutrition_100g") or {}
+        attrs = r.get("attributes") or {}
+        upsert_food(
+            conn,
+            {
+                "food_id": f"anna:{r.get('id', count)}",
+                "source": "nandhar/Anna-Data-Indian-Culinary-Dataset",
+                "license": "CC-BY-4.0",
+                "region": "IN",
+                "name": name,
+                "aliases_json": json.dumps(list(dict.fromkeys(aliases))),
+                "diet_type": attrs.get("dietary_type"),
+                "serving_label": "100 g",
+                "serving_g": 100.0,
+                "calories_kcal": to_float_or_none(nut.get("calories")),
+                "protein_g": to_float_or_none(nut.get("protein")),
+                "carbs_g": to_float_or_none(nut.get("carbs")),
+                "fat_g": to_float_or_none(nut.get("fat")),
+                "fiber_g": to_float_or_none(nut.get("fiber")),
+                "sugar_g": None,
+                "sodium_mg": None,
+                "potassium_mg": None,
+                "phosphorus_mg": None,
+                "ingredients_json": "[]",
+                "allergens_json": "[]",
+                "traces_json": "[]",
+                "allergen_status": "unverified",
+                "raw_meta_json": json.dumps({"botanical": r.get("botanical")}),
+            },
+        )
+        count += 1
+    return count
+
+
+def _extract_off_name(product_name_field) -> str:
+    if isinstance(product_name_field, str):
+        return product_name_field.strip()
+    if isinstance(product_name_field, list):
+        for lang_pref in ("en", "main"):
+            for item in product_name_field:
+                if isinstance(item, dict) and item.get("lang") == lang_pref and item.get("text"):
+                    return str(item["text"]).strip()
+        for item in product_name_field:
+            if isinstance(item, dict) and item.get("text"):
+                return str(item["text"]).strip()
+    return ""
+
+
+def _extract_off_nutriments(nutriments_list) -> dict[str, float | None]:
+    vals: dict[str, float | None] = {}
+    if not isinstance(nutriments_list, list):
+        return vals
+    for item in nutriments_list:
+        if isinstance(item, dict) and item.get("name"):
+            vals[item["name"]] = to_float_or_none(item.get("100g"))
+    return vals
+
+
+def ingest_openfoodfacts_parquet(
+    conn: sqlite3.Connection,
+    max_india_rows: int = 300,
+    min_completeness: float = 0.6,
+    max_scan_rows: int = 120000,
+) -> dict:
+    """Stream openfoodfacts/product-database Parquet from Hugging Face, filtering to en:india."""
+    ds = load_dataset("openfoodfacts/product-database", split="food", streaming=True)
+    scanned = 0
+    matched = 0
+    for r in ds:
+        scanned += 1
+        if scanned > max_scan_rows or matched >= max_india_rows:
+            break
+        countries = r.get("countries_tags") or []
+        comp = to_float_or_none(r.get("completeness")) or 0.0
+        if "en:india" not in countries or comp < min_completeness:
+            continue
+        name = _extract_off_name(r.get("product_name"))
+        code = str(r.get("code") or "").strip()
+        if not name or not code:
+            continue
+
+        nut = _extract_off_nutriments(r.get("nutriments"))
+        allergens = [a.replace("en:", "") for a in (r.get("allergens_tags") or [])]
+        traces = [t.replace("en:", "") for t in (r.get("traces_tags") or [])]
+        ing_tags = [i.replace("en:", "").replace("-", " ") for i in (r.get("ingredients_tags") or [])]
+        allergen_status = "verified" if (allergens or ing_tags) else "unverified"
+        sodium_g = nut.get("sodium")
+
+        upsert_food(
+            conn,
+            {
+                "food_id": f"off:{code}",
+                "source": "openfoodfacts/product-database (IN Parquet)",
+                "license": "ODbL-1.0",
+                "region": "IN",
+                "name": name,
+                "aliases_json": json.dumps([r["brands"]] if r.get("brands") else []),
+                "diet_type": None,
+                "serving_label": "100 g",
+                "serving_g": to_float_or_none(r.get("serving_quantity")) or 100.0,
+                "calories_kcal": nut.get("energy-kcal"),
+                "protein_g": nut.get("proteins"),
+                "carbs_g": nut.get("carbohydrates"),
+                "fat_g": nut.get("fat"),
+                "fiber_g": nut.get("fiber"),
+                "sugar_g": nut.get("sugars"),
+                "sodium_mg": round(sodium_g * 1000.0, 2) if sodium_g is not None else None,
+                "potassium_mg": None,
+                "phosphorus_mg": None,
+                "ingredients_json": json.dumps(ing_tags),
+                "allergens_json": json.dumps(allergens),
+                "traces_json": json.dumps(traces),
+                "allergen_status": allergen_status,
+                "raw_meta_json": json.dumps({"barcode": code, "completeness": comp}),
+            },
+        )
+        matched += 1
+    return {"scanned": scanned, "matched": matched}
+
+
+def _download_and_extract_json(url: str, dest_name: str) -> list[dict]:
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
+    zip_path = RAW_DIR / dest_name
+    if not zip_path.exists():
+        with requests.get(url, headers=HEADERS, stream=True, timeout=60) as r:
+            r.raise_for_status()
+            with open(zip_path, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1024 * 256):
+                    f.write(chunk)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        json_names = [n for n in zf.namelist() if n.lower().endswith(".json")]
+        with zf.open(json_names[0]) as jf:
+            payload = json.load(jf)
+    if isinstance(payload, dict):
+        for val in payload.values():
+            if isinstance(val, list):
+                return val
+    return payload if isinstance(payload, list) else []
+
+
+def _ingest_usda_records(conn: sqlite3.Connection, foods: list[dict], tag: str) -> int:
+    nutrient_map = {
+        "Energy": "calories_kcal",
+        "Protein": "protein_g",
+        "Carbohydrate, by difference": "carbs_g",
+        "Total lipid (fat)": "fat_g",
+        "Fiber, total dietary": "fiber_g",
+        "Total Sugars": "sugar_g",
+        "Sugars, total including NLEA": "sugar_g",
+        "Sodium, Na": "sodium_mg",
+        "Potassium, K": "potassium_mg",
+        "Phosphorus, P": "phosphorus_mg",
+    }
+    count = 0
+    for f in foods:
+        fdc_id = f.get("fdcId")
+        desc = (f.get("description") or "").strip()
+        if not fdc_id or not desc:
+            continue
+        vals = {col: None for col in set(nutrient_map.values())}
+        for fn in f.get("foodNutrients", []):
+            nut_meta = fn.get("nutrient") or fn
+            n_name = nut_meta.get("name")
+            unit = nut_meta.get("unitName")
+            col = nutrient_map.get(n_name)
+            if not col or vals[col] is not None:
+                continue
+            if col == "calories_kcal" and str(unit).lower() != "kcal":
+                continue
+            vals[col] = to_float_or_none(fn.get("amount"))
+        upsert_food(
+            conn,
+            {
+                "food_id": f"usda:{fdc_id}",
+                "source": f"USDA FoodData Central ({tag})",
+                "license": "CC0-1.0",
+                "region": "US",
+                "name": desc,
+                "aliases_json": "[]",
+                "diet_type": None,
+                "serving_label": "100 g",
+                "serving_g": 100.0,
+                **vals,
+                "ingredients_json": "[]",
+                "allergens_json": "[]",
+                "traces_json": "[]",
+                "allergen_status": "unverified",
+                "raw_meta_json": json.dumps({"dataType": f.get("dataType") or tag}),
+            },
+        )
+        count += 1
+    return count
+
+
+def ingest_usda_bulk(conn: sqlite3.Connection) -> dict:
+    foundation_foods = _download_and_extract_json(USDA_FOUNDATION_ZIP, "usda_foundation.zip")
+    sr_foods = _download_and_extract_json(USDA_SR_LEGACY_ZIP, "usda_sr_legacy.zip")
+    f_count = _ingest_usda_records(conn, foundation_foods, "Foundation")
+    sr_count = _ingest_usda_records(conn, sr_foods, "SR Legacy")
+    return {"foundation": f_count, "sr_legacy": sr_count}
+
+
+def write_attribution_file(conn: sqlite3.Connection, out_path: Path) -> None:
+    rows = conn.execute(
+        "SELECT source, license, COUNT(*) AS row_count FROM foods GROUP BY source, license ORDER BY row_count DESC"
+    ).fetchall()
+    lines = [
+        "# Data Source & License Attribution",
+        "",
+        "Generated automatically from per-row `source` and `license` fields in `nutrition.sqlite`.",
+        "",
+        "| Source | License | Rows |",
+        "| :--- | :--- | ---: |",
+    ]
+    for r in rows:
+        lines.append(f"| {r['source']} | {r['license']} | {r['row_count']} |")
+    lines.extend(
+        [
+            "",
+            "> **Note:** `dongx1997/NutriBench` (`CC-BY-NC-SA-4.0`) is strictly excluded from `nutrition.sqlite` and used for evaluation only.",
+        ]
+    )
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def run_etl(db_path: str, off_limit: int = 300, off_scan_limit: int = 120000) -> dict:
+    conn = init_db(db_path)
+    summary: dict = {}
+    summary["indian_5k"] = ingest_indian_5k(conn)
+    summary["shivam_indian"] = ingest_shivam_indian(conn)
+    summary["anna_data"] = ingest_anna_data(conn)
+    summary["usda_bulk"] = ingest_usda_bulk(conn)
+    summary["openfoodfacts_parquet"] = ingest_openfoodfacts_parquet(
+        conn, max_india_rows=off_limit, max_scan_rows=off_scan_limit
+    )
+    conn.commit()
+    write_attribution_file(conn, Path(__file__).resolve().parent / "ATTRIBUTION.md")
+    total = conn.execute("SELECT COUNT(*) FROM foods").fetchone()[0]
+    summary["total_foods"] = total
+    conn.close()
+    return summary
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", default="nutrition.sqlite")
+    parser.add_argument("--off-limit", type=int, default=300)
+    parser.add_argument("--off-scan-limit", type=int, default=120000)
+    args = parser.parse_args()
+    print(json.dumps(run_etl(args.db, args.off_limit, args.off_scan_limit), indent=2))

@@ -1,0 +1,6 @@
+nutrition.sqlite
+.env
+raw_downloads/
+.venv/
+__pycache__/
+*.pyc

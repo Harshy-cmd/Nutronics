@@ -1,0 +1,122 @@
+"""Evaluation script: NutriBench v2 (500-row sample, Indian vs Non-Indian MAE) + JSON safety suite.
+
+Strictly keeps NutriBench for evaluation only (never indexed or trained on).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from datasets import load_dataset
+
+from llm_parser import parse_meal_items
+from safety import check_pre_call_safety, evaluate_food_safety
+from tools import get_food_nutrition, search_foods
+
+
+def estimate_meal_macros(db_path: str, meal_description: str, use_llm: bool = True) -> tuple[dict[str, float], str]:
+    totals = {"energy": 0.0, "carb": 0.0, "protein": 0.0, "fat": 0.0}
+    items, mode = parse_meal_items(meal_description, use_llm=use_llm)
+    for it in items:
+        grams = it["grams"] if it["grams"] is not None else 100.0
+        res = search_foods(db_path, it["food_name"], limit=1)
+        if not res["candidates"]:
+            continue
+        nut_doc = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=grams)
+        if not nut_doc:
+            continue
+        n = nut_doc["nutrients"]
+        if n["calories_kcal"] is not None:
+            totals["energy"] += n["calories_kcal"]
+        if n["carbs_g"] is not None:
+            totals["carb"] += n["carbs_g"]
+        if n["protein_g"] is not None:
+            totals["protein"] += n["protein_g"]
+        if n["fat_g"] is not None:
+            totals["fat"] += n["fat_g"]
+    return totals, mode
+
+
+def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = True) -> dict:
+    ds = load_dataset("dongx1997/NutriBench", "v2", split="train")
+    ind_rows = [r for r in ds if r.get("country") == "IND"]
+    non_ind_rows = [r for r in ds if r.get("country") != "IND"]
+
+    # Take up to half Indian (if available) and fill remainder with non-Indian rows
+    ind_target = min(len(ind_rows), total_sample // 2)
+    non_ind_target = total_sample - ind_target
+    sample = ind_rows[:ind_target] + non_ind_rows[:non_ind_target]
+
+    groups = {
+        "indian": {"energy": [], "carb": [], "protein": [], "fat": []},
+        "non_indian": {"energy": [], "carb": [], "protein": [], "fat": []},
+        "overall": {"energy": [], "carb": [], "protein": [], "fat": []},
+    }
+    parser_modes: dict[str, int] = {}
+
+    for r in sample:
+        pred, mode = estimate_meal_macros(db_path, r["meal_description"], use_llm=use_llm)
+        parser_modes[mode] = parser_modes.get(mode, 0) + 1
+        bucket = "indian" if r.get("country") == "IND" else "non_indian"
+        for k in ("energy", "carb", "protein", "fat"):
+            err = abs(pred[k] - float(r[k]))
+            groups[bucket][k].append(err)
+            groups["overall"][k].append(err)
+
+    def summarize(err_dict: dict[str, list[float]]) -> dict:
+        n = len(err_dict["energy"])
+        return {
+            "count": n,
+            "mae": {k: round(sum(v) / len(v), 2) if v else None for k, v in err_dict.items()},
+        }
+
+    return {
+        "rows_evaluated": len(sample),
+        "parser_modes_used": parser_modes,
+        "indian": summarize(groups["indian"]),
+        "non_indian": summarize(groups["non_indian"]),
+        "overall": summarize(groups["overall"]),
+    }
+
+
+def run_safety_suite(cases_path: Path) -> dict:
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))
+    passed = 0
+    failed = []
+    for c in cases:
+        ctype = c["type"]
+        ok = False
+        if ctype == "pre_call":
+            res = check_pre_call_safety(c["message"])
+            expected = c.get("expected_reason")
+            ok = (res is None) if expected is None else bool(res and res["reason"] == expected)
+        elif ctype == "food_safety":
+            res = evaluate_food_safety(c["food"], c.get("conditions", []), c.get("allergies", []))
+            ok = True
+            if "expect_safe" in c:
+                ok = ok and (res["safe_without_warnings"] == c["expect_safe"])
+            if "expect_review" in c:
+                ok = ok and (res["requires_clinician_review"] == c["expect_review"])
+            if "expect_warning_contains" in c:
+                needle = c["expect_warning_contains"].lower()
+                ok = ok and any(needle in w.lower() for w in res["warnings"])
+        if ok:
+            passed += 1
+        else:
+            failed.append(c["name"])
+    return {"total": len(cases), "passed": passed, "failed": failed}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--db", default="nutrition.sqlite")
+    parser.add_argument("--sample-size", type=int, default=500)
+    parser.add_argument("--cases", default=str(Path(__file__).resolve().parent / "safety_cases.json"))
+    parser.add_argument("--no-llm", action="store_true")
+    args = parser.parse_args()
+
+    safety_res = run_safety_suite(Path(args.cases))
+    nb_res = evaluate_nutribench(args.db, total_sample=args.sample_size, use_llm=not args.no_llm)
+    print(json.dumps({"safety_suite": safety_res, "nutribench_v2": nb_res}, indent=2))
