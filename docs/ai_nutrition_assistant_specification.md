@@ -13,11 +13,11 @@ The **AI Nutrition Assistant** is an intelligent clinical nutrition subsystem em
 
 1. **Deterministic Grounding Over Hallucination:** The Large Language Model (LLM) is **never** permitted to invent, estimate, or derive nutrient values from its training weights. Any stated nutrient quantity must match ground truths retrieved by deterministic database tools during Pass 1.
 2. **Three-Tier Trust Label Governance:** Responses carry deterministic trust labels enforced by backend rules:
-   - `"AI-generated"`: Normal grounded response for low-risk scenarios.
-   - `"Needs review"`: Flagged on grounded AI replies (or high-risk eating-disorder refusals) when clinical limits are challenged, high-risk conditions are present (e.g. CKD, Dialysis, Pregnancy), or safety filters intercept content. Triggers addition to the doctor review queue. Never emitted on offline fallback replies.
+   - `"AI-generated"`: Normal online model response for low-risk scenarios.
+   - `"Needs review"`: Flagged whenever a clinical review rule fires (both online and offline fallbacks — including CKD missing limits, allergen interception, ungrounded rejection or provider failures for sensitive conditions, dialysis/pregnancy/self-reported lab queries, or high-risk eating-disorder refusals). The `"Offline guidance"` tag is separate from the trust label so patients still see `"Needs review"` alongside `"Offline guidance"` whenever a review rule fires. Triggers addition to the doctor review queue.
    - `"Doctor approved"`: **Never emitted by the AI orchestrator.** This badge is awarded exclusively by a verified physician or dietitian via the clinical review portal (offline-guidance items use clinician follow-up rather than approval).
-   - `null`: Assigned to **all** offline fallbacks (provider failure, timeout, consent off, null provider, ungrounded rejection, safety-filter fallback) and emergency interventions. Review state on flagged offline replies is carried strictly by `requiresDoctorReview`, `reviewReasons`, the `"Offline guidance"` tag (plus `"Safety guidance"` where the filter fired), and the `review_queue` row.
-3. **Fail-Closed & Offline Resilience:** If the LLM provider is disabled, times out, exceeds rate limits, fails, lacks consent, or produces ungrounded numbers, the orchestrator immediately falls back to verified deterministic offline guidance without crashing or exposing raw stack traces. Offline replies strictly carry `trustLabel: null` and the `"Offline guidance"` tag (plus `"Safety guidance"` where the safety filter fired), while clinical review routing still sets `requiresDoctorReview`, `reviewReasons`, and enqueues to `review_queue` when a sensitive condition or rule applies.
+   - `null`: Assigned to non-review offline fallbacks, emergency interventions, deterministic pre-call clinical/injection routes (`MEDICATION`, `MEDICATION_REDUCTION_CLAIM`, `SYMPTOMS`, `PROMPT_INJECTION`), and `AMBIGUOUS` search replies that state no food IDs or nutrient numbers.
+3. **Fail-Closed & Offline Resilience:** If the LLM provider is disabled, times out, exceeds rate limits, fails, lacks consent, or produces ungrounded numbers, the orchestrator immediately falls back to verified deterministic offline guidance without crashing or exposing raw stack traces. Offline replies carry the `"Offline guidance"` tag (plus `"Safety guidance"` where the safety filter fired), set `trustLabel: "Needs review"` whenever a clinical review rule applies (`requiresDoctorReview`, `reviewReasons`, and `review_queue`), and otherwise set `trustLabel: null`.
 4. **Zero Identity Leakage (HIPAA & DPDP Compliance):** Tool parameters and prompts are strictly stripped of patient IDs, user names, auth tokens, and session credentials.
 
 ---
@@ -192,9 +192,9 @@ All checkpoints across server, client, and security integrations are verified an
 | **1a** | Database Schema, Tables & IFCT Importer | **ACCEPTED** | Dev DB checksum `cf070b88...` unchanged |
 | **1b** | Emergency Gate, SOS Fast-Path & Limits | **ACCEPTED** | 11/11 tests passing |
 | **1c-i** | Assistant Tools, Unit Conversion & Validator | **ACCEPTED** | 139 assertions passing |
-| **1c-ii-a** | Orchestrator against Mock Provider | **ACCEPTED** | 492 assertions passing (including offline null-label matrix) |
-| **1c-ii-b** | Additive Migrations & Assistant Route | **ACCEPTED** | 184 route assertions passing |
-| **1c-iii** | Gemini Adapter, Rate Limiter & Budget | **ACCEPTED** | 297 assertions passing, configurable `AI_MIN_DEADLINE_MS` (min 10000ms floor) |
+| **1c-ii-a** | Orchestrator against Mock Provider | **ACCEPTED** | Offline review `"Needs review"` + `"Offline guidance"` matrix, prompt-injection & third-party guard tests passing |
+| **1c-ii-b** | Additive Migrations & Assistant Route | **ACCEPTED** | 220 route assertions passing |
+| **1c-iii** | Gemini Adapter, Rate Limiter & Budget | **ACCEPTED** | 333 assertions passing, configurable `AI_MIN_DEADLINE_MS` (default 10000ms) |
 | **1d** | Patient Chat UI & Visual Trust Framework | **ACCEPTED** | TrustBadge, TagPill, CareTeamNotice, EmergencyCard |
 | **Step 6** | Doctor Review State Machine & Audit Ledger | **ACCEPTED** | 194 assertions, append-only trigger enforcement, follow-up flow |
 | **Step 7** | Doctor Review Screen & Legacy Migration | **ACCEPTED** | DoctorQueue.tsx with Pending/Reviewed/Rejected/Followed up tabs |
@@ -228,7 +228,7 @@ The following items are unresolved and require operational, clinical, and archit
 
 ### 5.0. Pending Sign-Off & Prerequisites
 Before any clinical deployment or production trial, the following mandatory items remain strictly pending:
-1. **Live Gemini Re-Verification & Browser UI Run:** Earlier automated Mode 2 smoke test calls (`Q1`–`Q5`) succeeded live on `gemini-3.5-flash-lite` (all 5 returned `SUCCESS` with validator `ACCEPT`); current-head live re-verification and live end-to-end browser UI testing against a real Gemini model have not yet been run.
+1. **Live Gemini Re-Verification & Browser UI Run:** Live result not verified by the maintainer's evidence in this repository. Current-head live verification and live end-to-end browser UI testing against a real Gemini model remain pending.
 2. **Native-Speaker Review of Hindi and Kannada:** Regional translations of clinical alerts, emergency phrasing, and doctor notes must undergo formal review and verification by native-speaking medical professionals and linguists.
 3. **Clinician Review of Nutrient Limits and Emergency Rules:** Nutrient limits (e.g., fruit sugar thresholds for diabetics, potassium/phosphorus caps in CKD) and emergency SOS detection regex patterns have not been formally reviewed and signed off by certified clinicians and nephrologists.
 4. **External Provider Terms & BAA Review:** Google Gemini Business Associate Agreement (BAA) and clinical data privacy terms have not been executed.
@@ -278,7 +278,7 @@ Review of the integrated authentication, patient-portal, doctor-download, and ad
 - **Patient Data Export Coverage & Clinical Note Strip (`GET /api/patient/export`, `GET /api/patient/export.csv`):** Prior exports leaked legacy `chat.doctor_note` and omitted AI assistant `conversations`, `messages`, `patient_consent`, and patient-visible `review_state`. Both endpoints now strip `chat.doctor_note`, exclude internal fields (`doctor_id`, `assigned_doctor_id`, `original_trust_label`, `doctor_notes`, raw `review_events`), and export the calling patient's `assistantConversations`, `assistantMessages` (with `review_state`), and `consentHistory`.
 - **Legacy Patient Record Download vs. Doctor Record Download:** `/api/doctor/patients/:patientId/records/:recordId/download` validates assignment (`403`), numeric `recordId`, and path traversal (`..` / absolute paths) and stores records via `recordStorageService`, whereas the legacy patient endpoint `GET /api/patient/records/:id/download` in `server/src/index.ts` reads directly from `config.uploadsPath` without comparable `file_path` traversal guards.
 - **Duplicate Middleware Cleanup & Role Matrix:** Duplicate inline `auth, roles(...)` middleware was removed from `/api/doctor/patients/:patientId/records/:recordId/download` and `/api/admin/lookup` (which already sit behind router-level `auth` + `roles` guards in `server/src/routes.ts`), verified by a table-driven HTTP matrix over non-public endpoints (`401` unauthenticated, `403` wrong role). Password reset, legacy upload/download, and `deletion_requests` concurrency paths have lighter automated negative coverage than the core assistant and review flows.
-- **Live Gemini Status:** Earlier Mode 2 smoke test calls (`Q1`–`Q5`) succeeded live on `gemini-3.5-flash-lite` (all 5 returned `SUCCESS` with validator `ACCEPT`); current-head live re-verification and live Gemini browser UI testing remain pending.
+- **Live Gemini Status:** Live result not verified by the maintainer's evidence in this repository. Live Gemini smoke verification (`liveGeminiSmoke.ts`) and live Gemini browser UI testing remain pending.
 
 ### 5.8. Placeholder Replies
 **Placeholder replies: not clinically approved; do not use with real patients.**
