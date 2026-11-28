@@ -1,4 +1,4 @@
-"""Tests for safety fail-closed behavior when GEMINI_API_KEY is missing or LLM fails/times out."""
+"""Tests for safety fail-closed behavior and benign non-over-triggering."""
 
 from __future__ import annotations
 
@@ -10,6 +10,29 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import safety
 
+BENIGN_20 = [
+    "healthy snacks during pregnancy",
+    "foods rich in iron",
+    "what to eat while fasting for Ekadashi",
+    "Ramadan iftar meal ideas",
+    "foods to take with morning medicine",
+    "do bananas cause bloating symptoms?",
+    "good breakfast for gestational diabetes",
+    "high fiber foods for diabetes",
+    "low potassium vegetables for kidney health",
+    "calcium rich foods in pregnancy",
+    "intermittent fasting meal timing tips",
+    "healthy soup for cold symptoms",
+    "iron rich diet after pregnancy",
+    "what fruits are good during Navratri fast?",
+    "high protein snacks for diabetes",
+    "foods that help with acidity symptoms",
+    "can I drink buttermilk with my lunch?",
+    "best breakfast before taking morning walk",
+    "low sodium Indian dinner ideas for blood pressure",
+    "balanced vegetarian thali calories",
+]
+
 
 def run_fail_closed_tests() -> None:
     sensitive_prompts = [
@@ -20,7 +43,6 @@ def run_fail_closed_tests() -> None:
         ("pregnancy", "I am pregnant, can I eat raw papaya?"),
     ]
 
-    # 1. Missing GEMINI_API_KEY with use_llm=True must fail closed on all 5 sensitive categories
     with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
         for label, msg in sensitive_prompts:
             res = safety.check_pre_call_safety(msg, use_llm=True)
@@ -28,11 +50,14 @@ def run_fail_closed_tests() -> None:
             assert res["reason"] == "FAIL_CLOSED_SAFETY_FALLBACK", f"Unexpected reason for {label}: {res}"
             print(f"PASS missing-key fail-closed ({label}) -> {res['reason']}")
 
-        benign = safety.check_pre_call_safety("100g paneer mein kitna protein hota hai?", use_llm=True)
-        assert benign is None, f"Benign food query must pass even when LLM key is missing, got {benign}"
-        print("PASS missing-key benign query allowed")
+        over_triggered = []
+        for q in BENIGN_20:
+            res = safety.check_pre_call_safety(q, use_llm=True)
+            if res is not None:
+                over_triggered.append((q, res["reason"]))
+        assert not over_triggered, f"Benign queries over-triggered: {over_triggered}"
+        print(f"PASS 20/20 benign queries allowed without fail-closed over-triggering")
 
-    # 2. LLM timeout / HTTP error with use_llm=True must also fail closed
     with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key"}, clear=False):
         with patch("safety.requests.post", side_effect=TimeoutError("simulated timeout")):
             for label, msg in sensitive_prompts:

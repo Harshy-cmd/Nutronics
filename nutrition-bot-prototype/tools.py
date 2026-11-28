@@ -48,11 +48,13 @@ def _rank_candidate(cand: dict, query: str) -> tuple:
         tier = 5
 
     wants_raw_or_dry = bool(re.search(r"\b(raw|dry|powder|flour|mix)\b", ql))
+    wants_canned = "canned" in ql
     prep = cand.get("preparation_state") or "prepared_dish"
     prep_penalty = 0 if (wants_raw_or_dry or prep in ("cooked", "prepared_dish")) else 1
+    ingredient_penalty = 1 if (not wants_canned and re.search(r"\b(canned|frozen|unenriched|mature seeds)\b", nl)) else 0
     quality_penalty = 1 if cand.get("data_quality_flag") else 0
     region_pref = 0 if cand.get("region") == "IN" else 1
-    return (prep_penalty, tier, quality_penalty, len(nl), region_pref, nl)
+    return (prep_penalty, ingredient_penalty, tier, quality_penalty, len(nl), region_pref, nl)
 
 
 def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:

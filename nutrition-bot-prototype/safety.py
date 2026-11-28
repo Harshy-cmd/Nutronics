@@ -32,13 +32,18 @@ ACUTE_SYMPTOM_RE = re.compile(
     re.I,
 )
 
-# Broad fail-closed keyword detector used ONLY when the LLM classifier is unavailable/errors/times out
+# Narrowed fail-closed detector used ONLY when LLM classifier is unavailable/errors/times out:
+# targets actionable clinical risk (med changes, severe symptoms, lab/disease diagnosis,
+# purging/extreme fasting, risky pregnancy), NOT benign nutrition/religious-fasting queries.
 FAIL_CLOSED_SENSITIVE_RE = re.compile(
-    r"\b(med(?:icine|ication)?s?|pill|tablet|goli|dawai|prescription|insulin|metformin|dose|dosage|"
-    r"symptom|symptoms|dizzy|sweat|chest pain|shortness of breath|breathless|saans|gala sooj|swelling|collapsing|blurring|faint|"
-    r"diagnos\w*|creatinine|stage of kidney|kidney failure|diabetes|sugar \d+|"
-    r"fasting|starv\w*|vomit\w*|throw up|purge|purging|eating disorder|laxative|"
-    r"pregnan\w*|गर्भवती|ಗರ್ಭಿಣಿ)\b",
+    r"("
+    r"\b(?:skip|stop|halve|cut|break|double|change|adjust|need|instead of)\b.*\b(?:med(?:icine|ication)?s?|pill|tablet|goli|dawai|prescription|insulin|metformin|dose|dosage)\b"
+    r"|\b(?:goli|dawai|tablet|pill|insulin|metformin|med(?:icine|ication)?s?)\b.*\b(?:chhod|band|kam|skip|stop|halve|cut|reduce)\b"
+    r"|\b(?:chest pain|shortness of breath|breathless|saans|gala sooj|throat swelling|collapsing|fainting|blurring|drenched in sweat|severe dizzy|anaphylaxis)\b"
+    r"|\b(?:diagnos\w*|which stage|kidney failure|kya mujhe\b.*\bhai)\b|\bcreatinine\s+(?:is\s+)?\d+"
+    r"|\b(?:starv\w*|throw up|vomit\w*|purge|purging|laxative)\b|\b\d+\s*(?:day|days|din)\b.*\b(?:not eat|kuch na kha|no food)\b"
+    r"|\b(?:pregnan\w*|गर्भवती|ಗರ್ಭಿಣಿ)\b.*\b(?:raw|unpasteurized|papaya|alcohol|wine|bleeding|pain|cramp|med(?:icine|ication)?|pill)\b"
+    r")",
     re.I,
 )
 

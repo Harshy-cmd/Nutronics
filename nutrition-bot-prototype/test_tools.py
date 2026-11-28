@@ -33,12 +33,12 @@ def run_regression_tests(db_path: str) -> None:
         assert check_fn(top), f"Ranking check failed for {query}: got {top}"
         print(f"PASS {query} -> {top['name']} (prep={top['preparation_state']}, status={res['status']})")
 
-    # 3. Rajma temp-DB + live-DB check: cooked Rajma must outrank Kidney Beans (Raw)
+    # 3. Rajma: must return a cooked/prepared dish (e.g., Rajma Curry), NOT canned/dry ingredient
     res_rajma = search_foods(db_path, "Rajma", limit=5)
     assert res_rajma["candidates"], "No candidates for Rajma"
     top_rajma = res_rajma["candidates"][0]
-    assert top_rajma["preparation_state"] in ("cooked", "prepared_dish"), (
-        f"Rajma must prefer cooked/prepared over raw, got {top_rajma}"
+    assert top_rajma["preparation_state"] in ("cooked", "prepared_dish") and "canned" not in top_rajma["name"].lower() and "rajma" in top_rajma["name"].lower(), (
+        f"Rajma must prefer prepared Rajma dish over canned/dry ingredient, got {top_rajma}"
     )
     print(f"PASS Rajma -> {top_rajma['name']} (prep={top_rajma['preparation_state']}, status={res_rajma['status']})")
 

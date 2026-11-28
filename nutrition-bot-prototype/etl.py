@@ -42,29 +42,34 @@ def to_float_or_none(val) -> float | None:
 
 def infer_preparation_state(name: str, source: str = "", calories_kcal: float | None = None) -> str:
     nl = (name or "").lower()
-    if re.search(r"\b(dry|dry mix|mix|powder|dried|flakes|flour|atta|dehydrated)\b", nl) and "dry roasted" not in nl:
+    if re.search(r"\b(dry|dry mix|powder|dried|flakes|atta|dehydrated)\b", nl) and "dry roasted" not in nl:
         return "dry"
     if re.search(r"\b(raw|uncooked)\b", nl) or nl.endswith(", raw"):
         return "raw"
+    if re.search(r"\b(roti|chapati|paratha|naan|kulcha|puri|poori|bhatura|thepla|bhakri|bread|flatbread)\b", nl):
+        return "prepared_dish"
+    if re.search(r"\b(flour|mix)\b", nl) and not re.search(r"\b(mix veg|chole bhature|saffola masala oats)\b", nl):
+        return "dry"
     if re.search(r"\b(cooked|boiled|steamed|roasted|baked|fried|grilled|sauteed)\b", nl):
         return "cooked"
     if "anna-data" in source.lower():
         return "raw"
 
-    # Audit rule: legumes/grains/pulses > 250 kcal/100g without cooked/bread/snack indicators are dry/raw seeds
-    legume_grain_pulse_re = re.compile(
-        r"\b(dal|dhal|beans?|rajma|chana|chole|lentils?|chickpeas?|gram|rice|wheat|oats|millet|ragi|bajra|jowar|quinoa|barley|maize|moong|masoor|toor|urad|peas?|pulses?|soybeans?)\b",
+    # Restricted >250 kcal dry-legume/grain rule: only when name implies raw/dry legume, grain, or pulse
+    # and NOT a cooked/prepared dish, bread, snack, sweet, oil, or canned item.
+    raw_dry_legume_grain_re = re.compile(
+        r"\b(beans?|rajma|chana|lentils?|chickpeas?|gram|rice|wheat|oats|millet|ragi|bajra|jowar|quinoa|barley|maize|moong|masoor|toor|urad|peas?|pulses?|soybeans?)\b",
         re.I,
     )
-    baked_or_prepared_re = re.compile(
-        r"\b(bread|roti|chapati|paratha|naan|kulcha|puri|bhatura|dosa|biscuit|cookie|cake|cracker|cereal|granola|chips|snacks?|bar|pasta|noodle|halwa|ladoo|barfi|peda|gulab|samosa|pakora|puff|pastry|muffin|pancake|waffle|tortilla|pizza|burger|oil|butter|margarine|mayo|peanut butter)\b",
+    cooked_or_prepared_re = re.compile(
+        r"\b(curry|masala|makhani|tadka|fry|biryani|pulao|khichdi|sabzi|korma|soup|canned|salad|bread|roti|chapati|paratha|naan|kulcha|puri|bhatura|dosa|idli|poha|upma|biscuit|cookie|cake|cracker|cereal|granola|chips|snacks?|bar|pasta|noodle|halwa|ladoo|barfi|peda|gulab|samosa|pakora|puff|pastry|muffin|pancake|waffle|tortilla|pizza|burger|oil|butter|margarine|mayo|peanut butter|chutney|pickle|sauce)\b",
         re.I,
     )
     if (
         calories_kcal is not None
         and 250.0 < calories_kcal <= 450.0
-        and legume_grain_pulse_re.search(nl)
-        and not baked_or_prepared_re.search(nl)
+        and raw_dry_legume_grain_re.search(nl)
+        and not cooked_or_prepared_re.search(nl)
     ):
         return "dry"
     return "prepared_dish"
@@ -503,6 +508,26 @@ def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None)
     finally:
         if ifct_db:
             ifct_db.close()
+
+    # Flag non-dal items (oils, margarine, mayonnaise, potato chips, dressings) mis-tagged as category='dal'
+    dal_rows = conn.execute(
+        "SELECT food_id, name, calories_kcal, raw_meta_json FROM foods WHERE source = 'thebarbellcrew/indian-food-nutrition-5k'"
+    ).fetchall()
+    non_dal_re = re.compile(
+        r"\b(soybean oil|vegetable oil|lecithin oil|salad or cooking|shortening|margarine|mayonnaise|lard|tallow|salad dressing|potato chips)\b",
+        re.I,
+    )
+    for dr in dal_rows:
+        cat = (json.loads(dr["raw_meta_json"] or "{}").get("category") or "").lower()
+        if cat == "dal" and non_dal_re.search(dr["name"] or ""):
+            conn.execute("UPDATE foods SET data_quality_flag = 'SOURCE_CATEGORY_MISLABELED' WHERE food_id = ?", (dr["food_id"],))
+            flagged_rows.append({
+                "food_id": dr["food_id"],
+                "name": dr["name"],
+                "db_kcal_100g": dr["calories_kcal"],
+                "data_quality_flag": "SOURCE_CATEGORY_MISLABELED",
+            })
+
     return flagged_rows
 
 
