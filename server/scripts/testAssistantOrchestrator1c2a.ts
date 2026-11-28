@@ -1690,7 +1690,7 @@ try {
   });
   assertExactResponseShape(carbResp, "Carbohydrate education scenario");
   trackedAssert.equal(carbResp.intent, "condition_nutrition_education", "Intent is condition_nutrition_education");
-  trackedAssert.equal(carbResp.trustLabel, null, "General no-food no-number educational response yields trustLabel null");
+  trackedAssert.equal(carbResp.trustLabel, "AI-generated", "Educational response yields 'AI-generated'");
   const carbVal = validateAssistantResponse(
     { replyText: carbResp.replyText, suggestedFollowUps: [] },
     { toolGroundTruths: [], derivedGroundTruths: [] }
@@ -2318,8 +2318,8 @@ try {
       userId: "patient-1",
       message: "How do I eat biryani and sweets without spiking my sugar?",
     });
-    assertExactResponseShape(noDataResp, "No-data reply trustLabel null");
-    trackedAssert.equal(noDataResp.trustLabel, null, "Pure not-available reply has trustLabel null (no AI-generated badge)");
+    assertExactResponseShape(noDataResp, "Normal online reply trustLabel AI-generated");
+    trackedAssert.equal(noDataResp.trustLabel, "AI-generated", "Normal online model reply has trustLabel 'AI-generated'");
     trackedAssert.equal(noDataResp.offlineGuidance, false, "Online not-available reply keeps offlineGuidance false");
     trackedAssert.equal(noDataResp.requiresDoctorReview, false, "Not-available reply without review rule keeps requiresDoctorReview false");
     trackedAssert.deepEqual(noDataResp.referencedFoodIds, [], "Not-available reply has empty referencedFoodIds");

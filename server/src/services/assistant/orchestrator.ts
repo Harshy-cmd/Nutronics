@@ -835,13 +835,14 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         finalReplyText = `Note: The exact requested food was not found in our clinical database; the details below are for the closest available match only.\n\n${finalReplyText}`;
       }
 
-      // No-data / general reply labelling rule:
-      // When no nutrient numbers are asserted AND no foods are referenced, do not badge as "AI-generated".
-      // Strictly preserve "Needs review" whenever review rules fired.
+      // AMBIGUOUS no-numbers reply labelling rule:
+      // Only when search_foods returned AMBIGUOUS candidates and the reply cites no foods and no nutrient numbers
+      // (and no review rule fired), clear "AI-generated" to null. All other normal online replies keep "AI-generated".
       const assertedNutrients = extractNutrientClaims(finalReplyText);
       if (
         finalTrustLabel === "AI-generated" &&
         !requiresDoctorReview &&
+        ambiguousCandidateIds.size > 0 &&
         allReferencedIds.length === 0 &&
         assertedNutrients.length === 0
       ) {
