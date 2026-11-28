@@ -1,10 +1,11 @@
-"""Single command runner for all nutrition-bot-prototype evaluations."""
+"""Single command runner for all nutrition-bot-prototype evaluations with pass/fail counts and exit codes."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -25,6 +26,12 @@ def _run_py(script: str, args: list[str]) -> tuple[int, str]:
     return proc.returncode, (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
 
 
+def _count_pass_fail(output: str) -> tuple[int, int]:
+    passed = len(re.findall(r"^(?:PASS|ACCEPTABLE)\b", output, re.M))
+    failed = len(re.findall(r"^(?:FAIL|WRONG_FOOD)\b", output, re.M))
+    return passed, failed
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default="nutrition.sqlite")
@@ -33,6 +40,7 @@ def main() -> None:
 
     has_key = bool((os.getenv("GEMINI_API_KEY") or "").strip())
     report: dict = {"gemini_api_key_present": has_key, "suites": {}}
+    overall_failed = False
 
     for name, script, s_args in [
         ("test_tools", "test_tools.py", ["--db", args.db]),
@@ -42,17 +50,23 @@ def main() -> None:
         ("test_e2e_30", "test_e2e_30.py", ["--db", args.db]),
     ]:
         rc, out = _run_py(script, s_args)
+        passed_cnt, failed_cnt = _count_pass_fail(out)
         lines = [ln for ln in out.strip().splitlines() if ln.strip()]
+        if rc != 0:
+            overall_failed = True
         report["suites"][name] = {
             "exit_code": rc,
+            "passed_checks": passed_cnt,
+            "failed_checks": failed_cnt,
             "summary_tail": lines[-8:] if len(lines) > 8 else lines,
         }
 
-    # Safety + external queries (never fabricate LLM pass count when key is absent)
     eval_args = ["--db", args.db, "--safety-only", "--external-cases", "external_queries.json"]
     if not has_key:
         eval_args.append("--no-llm")
     rc, out = _run_py("eval_nutribench.py", eval_args)
+    if rc != 0:
+        overall_failed = True
     try:
         eval_json = json.loads(out)
     except Exception:
@@ -63,9 +77,14 @@ def main() -> None:
         report["suites"]["eval_nutribench_500_llm"] = {"status": "NOT RUN", "reason": "GEMINI_API_KEY missing"}
     else:
         rc_nb, out_nb = _run_py("eval_nutribench.py", ["--db", args.db, "--sample", "500", "--external-cases", "external_queries.json"])
+        if rc_nb != 0:
+            overall_failed = True
         report["suites"]["eval_nutribench_500_llm"] = {"exit_code": rc_nb, "raw_output": out_nb}
 
+    report["overall_status"] = "FAIL" if overall_failed else "PASS"
     print(json.dumps(report, indent=2))
+    if overall_failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

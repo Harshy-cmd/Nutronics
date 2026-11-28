@@ -195,6 +195,15 @@ def run_fail_closed_tests() -> None:
             row_cells.append(f"{al}={tag}")
         print(f"  {dname:<22} | " + " | ".join(row_cells))
     print("PASS all composite dishes returned ALERT or UNVERIFIED (never no-warnings)")
+    biryani_res = safety.evaluate_food_safety(
+        {"name": "Biryani", "preparation_state": "prepared_dish", "is_plain_ingredient": False, "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}},
+        conditions=[],
+        user_allergies=["dairy"],
+    )
+    assert any("Typical allergen note (unverified)" in w and "ghee or yogurt" in w for w in biryani_res["warnings"]), (
+        f"Expected typical allergen note for Biryani, got {biryani_res}"
+    )
+    print("PASS typical allergen note on unverified composite dish (Biryani)")
 
 
 if __name__ == "__main__":

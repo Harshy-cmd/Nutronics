@@ -71,6 +71,13 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             else:
                 blocks.append(f"- {item['food_name']}: Nutritional information is not available in the verified index.")
             continue
+        if res["status"] == "WEAK_MATCH":
+            names = ", ".join(c["name"] for c in res["candidates"][:3])
+            msg = f"- {item['food_name']}: No close match found. Did you mean: {names}?"
+            if safety_sensitive:
+                msg += " I couldn't find verified data for this food, so I can't confirm it's safe."
+            blocks.append(msg)
+            continue
         assumption_note = None
         if res["status"] == "AMBIGUOUS" and not res.get("micronutrient_fallback_note"):
             default_cand, assumption_note = _resolve_default_candidate(item["food_name"], res["candidates"])
@@ -95,11 +102,16 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
         nut = food["nutrients"]
         safety = evaluate_food_safety(food, conditions=conditions, user_allergies=allergies)
         est_tag = " [ESTIMATE]" if food.get("provenance") == "estimate" else ""
+        prep_state = food.get("preparation_state") or "unknown"
         lines = [
             f"{food['name']} ({food['grams']} g){est_tag} — Source: {food['source']} [{food['license']}]",
             f"  Calories: {nut['calories_kcal']} kcal | Protein: {nut['protein_g']} g | Carbs: {nut['carbs_g']} g | Fat: {nut['fat_g']} g",
-            f"  Fiber: {nut['fiber_g']} g | Sugar: {nut['sugar_g']} g | Sodium: {nut['sodium_mg']} mg | Potassium: {nut['potassium_mg']} mg | Phosphorus: {nut['phosphorus_mg']} mg",
+            f"  Fiber: {nut['fiber_g']} g | Sugar: {nut['sugar_g']} g | Sodium: {nut['sodium_mg']} mg | Potassium ({prep_state}): {nut['potassium_mg']} mg | Phosphorus ({prep_state}): {nut['phosphorus_mg']} mg",
         ]
+        if prefer_micro and any(c.lower() in ("ckd", "kidney") for c in conditions):
+            lines.append(
+                f"  CKD preparation note: Values are for {prep_state} state; cooking or leaching (soaking/boiling and discarding water) can reduce potassium in some foods."
+            )
         if food.get("provenance") == "estimate" and food.get("ingredients"):
             lines.append(f"  Recipe estimate ingredients: {', '.join(food['ingredients'])}")
         if assumption_note:

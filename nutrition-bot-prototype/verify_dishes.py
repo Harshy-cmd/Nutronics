@@ -52,16 +52,18 @@ def run_dish_estimates(db_path: str) -> dict:
                     missing.append(fid)
             est_kcal = round(est_kcal, 1)
             sr = search_foods(db_path, dish, limit=1)
-            stored_name = sr["candidates"][0]["name"] if sr["candidates"] else None
-            stored_kcal = sr["candidates"][0]["calories_kcal"] if sr["candidates"] else None
+            cand = sr["candidates"][0] if sr["candidates"] else None
+            stored_name = cand["name"] if cand else None
+            stored_kcal = cand["calories_kcal"] if cand else None
+            is_stored_estimate = bool(cand and (cand.get("provenance") == "estimate" or str(cand.get("food_id", "")).startswith("est:")))
             dev = (
                 round(((float(stored_kcal) - est_kcal) / est_kcal) * 100.0, 1)
-                if (stored_kcal is not None and est_kcal > 0)
+                if (stored_kcal is not None and est_kcal > 0 and not is_stored_estimate)
                 else None
             )
             results.append({
                 "dish": dish,
-                "status": "estimate",
+                "status": "unverified estimate" if is_stored_estimate else "estimate",
                 "stored_name": stored_name,
                 "stored_kcal_100g": stored_kcal,
                 "ifct_recipe_estimate_kcal_100g": est_kcal,
@@ -70,10 +72,12 @@ def run_dish_estimates(db_path: str) -> dict:
             })
         within_15 = sum(1 for r in results if r["deviation_pct"] is not None and abs(r["deviation_pct"]) <= 15.0)
         gt_15 = sum(1 for r in results if r["deviation_pct"] is not None and abs(r["deviation_pct"]) > 15.0)
+        unverified_est = sum(1 for r in results if r["status"] == "unverified estimate")
         return {
             "estimated_dishes": len(results),
             "within_15pct_count": within_15,
             "gt_15pct_count": gt_15,
+            "unverified_estimate_count": unverified_est,
             "results": results,
         }
     finally:

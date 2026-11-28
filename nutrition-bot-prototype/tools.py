@@ -246,11 +246,33 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronu
 
         rank_q = syn if (syn and not any(t in (c.get("name") or "").lower() for c in rows_by_id.values() for t in _tokens(q))) else q
         all_ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, rank_q))
+
+        def _compute_confidence(cand: dict, query_str: str) -> float:
+            q_toks = _tokens(query_str)
+            n_toks = _tokens(cand.get("name") or "")
+            n_set = set(n_toks)
+            score_t = _rank_candidate(cand, query_str)
+            exact_r, all_pres, cat_pen, _, dry_pen, salad_pen, _, _, extra_t, _, _, _, _ = score_t
+            if exact_r == 0:
+                return 1.0
+            if exact_r == 1:
+                return 0.95
+            if all_pres == 1:
+                matched = sum(1 for t in q_toks if _token_matches(t, n_set))
+                return round(max(0.1, 0.45 * (matched / max(1, len(q_toks)))), 2)
+            is_plain = int(cand.get("is_plain_ingredient") or 0)
+            if (is_plain == 0 or cat_pen > 0) and extra_t >= 2:
+                return round(max(0.35, 0.52 - 0.03 * max(0, extra_t - 2)), 2)
+            return round(max(0.40, 0.85 - 0.05 * extra_t - 0.1 * dry_pen - 0.15 * salad_pen), 2)
+
+        for c in all_ranked:
+            c["confidence"] = _compute_confidence(c, rank_q)
+
         micronutrient_fallback_note = None
         if prefer_micronutrients and all_ranked and not _has_ckd_htn_micronutrients(all_ranked[0]):
             orig_source = all_ranked[0]["source"]
             for idx, cand in enumerate(all_ranked[1:], start=1):
-                if _has_ckd_htn_micronutrients(cand) and _rank_candidate(cand, q)[1] == 0:
+                if _has_ckd_htn_micronutrients(cand) and cand["confidence"] >= 0.55 and _rank_candidate(cand, rank_q)[1] == 0:
                     all_ranked.insert(0, all_ranked.pop(idx))
                     micronutrient_fallback_note = (
                         f"Switched from {orig_source} (missing potassium/phosphorus/sodium) "
@@ -263,7 +285,15 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronu
             c.pop("aliases_json", None)
 
         if not ranked:
-            return {"status": "NOT_FOUND", "candidates": []}
+            return {"status": "NOT_FOUND", "top_confidence": 0.0, "candidates": []}
+
+        top_conf = ranked[0]["confidence"]
+        if top_conf <= 0.55:
+            return {
+                "status": "WEAK_MATCH",
+                "top_confidence": top_conf,
+                "candidates": ranked[:3],
+            }
 
         wants_raw_or_dry = bool(re.search(r"\b(raw|dry|powder|flour|mix)\b", q, re.I))
         top_prep = ranked[0].get("preparation_state")
@@ -271,6 +301,7 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronu
         if top_prep in ("raw", "dry") and not wants_raw_or_dry and top_plain == 0:
             out = {
                 "status": "RAW_OR_DRY_ONLY",
+                "top_confidence": top_conf,
                 "preparation_warning": f"Only a {top_prep} entry ('{ranked[0]['name']}') is available; cooked values differ.",
                 "candidates": ranked,
             }
@@ -280,7 +311,7 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronu
 
         exact = ranked[0]["name"].lower() == q.lower()
         status = "EXACT" if (exact or len(ranked) == 1) else "AMBIGUOUS"
-        out = {"status": status, "candidates": ranked}
+        out = {"status": status, "top_confidence": top_conf, "candidates": ranked}
         if micronutrient_fallback_note:
             out["micronutrient_fallback_note"] = micronutrient_fallback_note
         return out

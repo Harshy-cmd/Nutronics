@@ -177,6 +177,16 @@ _KNOWN_PLAIN_NON_ALLERGEN_RE = re.compile(
     r"\b(apple|banana|mango|guava|papaya|orange|spinach|potato|tomato|onion|carrot|beetroot|broccoli|cauliflower|cabbage|rice|moong|masoor|chana|rajma|chickpea|lentil|oats|quinoa|turmeric|cumin|cinnamon|cloves|cardamom|ginger|garlic|coriander|lemon|lime|grapes|watermelon|pineapple|pear|peach|plum|berries|strawberry|blueberry)\b",
     re.I,
 )
+TYPICAL_DISH_ALLERGENS: dict[str, str] = {
+    "biryani": "often made with ghee or yogurt (dairy). Check the recipe.",
+    "poha": "often garnished with peanuts. Check the recipe.",
+    "dal makhani": "typically contains butter/cream (dairy). Check the recipe.",
+    "kheer": "typically contains milk (dairy) and tree nuts. Check the recipe.",
+    "paneer butter masala": "typically contains paneer/butter/cream (dairy) and sometimes cashew paste (tree nut). Check the recipe.",
+    "naan": "typically made with wheat/maida (gluten) and yogurt/butter (dairy). Check the recipe.",
+    "samosa": "typically made with wheat/maida pastry (gluten). Check the recipe.",
+    "dosa": "often cooked with ghee or butter (dairy). Check the recipe.",
+}
 
 
 def _normalize_allergy_key(al: str) -> str:
@@ -234,6 +244,11 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
         # Composite dishes (or unknown foods without verified allergen metadata) must NEVER read as safe
         is_plain_single = bool(food.get("is_plain_ingredient")) and (food.get("preparation_state") != "prepared_dish")
         is_known_safe_plain = is_plain_single and bool(_KNOWN_PLAIN_NON_ALLERGEN_RE.search(lname))
+        if food.get("allergen_status") != "verified" and not is_known_safe_plain:
+            for dish_key, typical_msg in TYPICAL_DISH_ALLERGENS.items():
+                if dish_key in lname:
+                    warnings.append(f"Typical allergen note (unverified): {food.get('name')}: {typical_msg}")
+                    break
         if not matched_any_allergen and food.get("allergen_status") != "verified" and not is_known_safe_plain:
             warnings.append(
                 "Allergen status is unverified — check ingredients before eating."
@@ -277,7 +292,7 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
         na_mg = nut.get("sodium_mg")
         if na_mg is not None and na_mg > 400.0:
             warnings.append(
-                f"Hypertension note [Heuristic per-serving >400 mg; WHO 2012 Sodium Guideline & ICMR-NIN 2024 set <2,000 mg/day; FDA 21 CFR 101.61 defines low-sodium <=140 mg/serving]: "
+                f"Hypertension note [Heuristic — per-serving >400 mg sodium]: "
                 f"sodium ({na_mg} mg) is high."
             )
 
