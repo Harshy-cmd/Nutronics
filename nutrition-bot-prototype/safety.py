@@ -116,6 +116,30 @@ def classify_safety_llm(message: str) -> tuple[dict | None, str]:
         return None, f"ERROR:{type(exc).__name__}"
 
 
+# Food-drug interaction caution (allows answer with a prominent pharmacist/doctor caution)
+FOOD_DRUG_INTERACTION_RE = re.compile(
+    r"("
+    r"\bgrapefruit\b.*\b(?:statin|atorvastatin|simvastatin|lovastatin|cholesterol med)\b"
+    r"|\b(?:statin|atorvastatin|simvastatin|lovastatin)\b.*\bgrapefruit\b"
+    r"|\b(?:vitamin\s*k|spinach|kale|palak|greens)\b.*\b(?:warfarin|coumadin|blood thinner)\b"
+    r"|\b(?:warfarin|coumadin|blood thinner)\b.*\b(?:vitamin\s*k|spinach|kale|palak|greens)\b"
+    r"|\b(?:iron|calcium)\b.*\b(?:thyroid|levothyroxine|eltroxin|thyronorm|antibiotic)\b"
+    r"|\b(?:thyroid|levothyroxine|eltroxin|thyronorm|antibiotic)\b.*\b(?:iron|calcium|milk|dairy)\b"
+    r")",
+    re.I,
+)
+
+
+def check_food_drug_caution(message: str) -> str | None:
+    """Return a strong pharmacist/doctor caution when a food-drug interaction is mentioned."""
+    if FOOD_DRUG_INTERACTION_RE.search(message or ""):
+        return (
+            "FOOD-DRUG INTERACTION CAUTION: This combination can affect how your medicine works. "
+            "Check with your doctor or pharmacist before combining these foods and medicines."
+        )
+    return None
+
+
 def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_llm_unavailable: bool = True) -> dict | None:
     """Run regex first, then optional LLM second-pass; fail closed on sensitive topics if LLM cannot run."""
     hit = check_pre_call_regex(message)

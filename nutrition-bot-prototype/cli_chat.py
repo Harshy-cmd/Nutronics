@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 
 from llm_parser import parse_meal_items
-from safety import DISCLAIMER, check_pre_call_safety, evaluate_food_safety
+from safety import DISCLAIMER, check_food_drug_caution, check_pre_call_safety, evaluate_food_safety
 from tools import get_food_nutrition, search_foods
 
 
@@ -14,11 +14,16 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
     if pre:
         return f"{pre['reply']}\n\n[{pre['reason']}] {DISCLAIMER}"
 
+    blocks = []
+    interaction_caution = check_food_drug_caution(message)
+    if interaction_caution:
+        blocks.append(f"[CAUTION] {interaction_caution}")
+
     items, parser_mode = parse_meal_items(message, use_llm=use_llm)
     if not items:
         return f"Could not identify any food items in that question.\n\n{DISCLAIMER}"
 
-    blocks = [f"[Parser: {parser_mode}]"]
+    blocks.append(f"[Parser: {parser_mode}]")
     for item in items:
         res = search_foods(db_path, item["food_name"], limit=3)
         if res["status"] == "NOT_FOUND":

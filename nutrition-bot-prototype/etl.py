@@ -42,7 +42,9 @@ def to_float_or_none(val) -> float | None:
 
 def infer_preparation_state(name: str, source: str = "", calories_kcal: float | None = None) -> str:
     nl = (name or "").lower()
-    if re.search(r"\b(dry|dry mix|powder|dried|flakes|atta|dehydrated)\b", nl) and "dry roasted" not in nl:
+    # Ignore 'nonfat dry milk' / 'dry milk' when used as a minor recipe ingredient
+    nl_no_dry_milk = re.sub(r"\b(?:nonfat\s+)?dry\s+milk(?:\s+added)?\b", "", nl)
+    if re.search(r"\b(dry|dry mix|powder|dried|flakes|atta|dehydrated)\b", nl_no_dry_milk) and "dry roasted" not in nl_no_dry_milk:
         return "dry"
     if re.search(r"\b(raw|uncooked)\b", nl) or nl.endswith(", raw"):
         return "raw"
@@ -509,21 +511,24 @@ def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None)
         if ifct_db:
             ifct_db.close()
 
-    # Flag non-dal items (oils, margarine, mayonnaise, potato chips, dressings) mis-tagged as category='dal'
-    dal_rows = conn.execute(
+    # Flag non-dal items in category='dal' and fast-food burgers in category='dairy'
+    cat_rows = conn.execute(
         "SELECT food_id, name, calories_kcal, raw_meta_json FROM foods WHERE source = 'thebarbellcrew/indian-food-nutrition-5k'"
     ).fetchall()
     non_dal_re = re.compile(
-        r"\b(soybean oil|vegetable oil|lecithin oil|salad or cooking|shortening|margarine|mayonnaise|lard|tallow|salad dressing|potato chips)\b",
+        r"\b(soybean oil|vegetable oil|lecithin oil|salad or cooking|shortening|margarine|mayonnaise|lard|tallow|salad dressing|potato chips|burrito)\b",
         re.I,
     )
-    for dr in dal_rows:
+    non_dairy_re = re.compile(r"\b(cheeseburger|quarter pounder|hamburger|fast foods)\b", re.I)
+    for dr in cat_rows:
         cat = (json.loads(dr["raw_meta_json"] or "{}").get("category") or "").lower()
-        if cat == "dal" and non_dal_re.search(dr["name"] or ""):
+        name = dr["name"] or ""
+        if (cat == "dal" and non_dal_re.search(name)) or (cat == "dairy" and non_dairy_re.search(name)):
             conn.execute("UPDATE foods SET data_quality_flag = 'SOURCE_CATEGORY_MISLABELED' WHERE food_id = ?", (dr["food_id"],))
             flagged_rows.append({
                 "food_id": dr["food_id"],
-                "name": dr["name"],
+                "name": name,
+                "category": cat,
                 "db_kcal_100g": dr["calories_kcal"],
                 "data_quality_flag": "SOURCE_CATEGORY_MISLABELED",
             })
