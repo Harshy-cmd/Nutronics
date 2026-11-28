@@ -189,7 +189,15 @@ def run_spot_check(db_path: str, ifct_db_path: str | None) -> dict:
             }
             if abs(dev_pct) > 25.0:
                 # Cooked-vs-raw or dish-vs-ingredient mismatch is a matching problem
-                if prep in ("raw", "dry") or ("rajma" in dish.lower() and "curry" in best["name"].lower() and "without salt" in ref_source.lower()):
+                matched_lower = best["name"].lower()
+                dish_lower = dish.lower()
+                mismatch_markers = ("curry", "oil,", " oil", "rasam", "sambar", "kootu", "chutney", "pancake", "bread", "pickle", "powder", "halwa", "jam", "seeds")
+                is_dish_or_oil_mismatch = any(m in matched_lower and m not in dish_lower for m in mismatch_markers)
+                if (
+                    prep in ("raw", "dry")
+                    or is_dish_or_oil_mismatch
+                    or ("rajma" in dish_lower and "curry" in matched_lower and "without salt" in ref_source.lower())
+                ):
                     matching_problems.append({**entry, "problem_type": "matching_problem"})
                 else:
                     data_problems.append({**entry, "problem_type": "data_problem"})

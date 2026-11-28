@@ -77,24 +77,49 @@ def infer_preparation_state(name: str, source: str = "", calories_kcal: float | 
     return "prepared_dish"
 
 
+def infer_is_plain_ingredient(name: str, source: str = "") -> int:
+    nl = (name or "").lower().strip()
+    sl = (source or "").lower()
+    if "anna-data" in sl:
+        return 1
+    non_plain_re = re.compile(
+        r"\b(curry|masala|makhani|tadka|fry|biryani|pulao|khichdi|sabzi|korma|soup|salad|bread|roti|chapati|paratha|naan|kulcha|puri|bhatura|dosa|idli|poha|upma|biscuit|cookie|cake|cracker|cereal|granola|chips|snacks?|bar|pasta|noodle|halwa|ladoo|barfi|peda|gulab|samosa|pakora|puff|pastry|muffin|pancake|waffle|tortilla|pizza|burger|oil|margarine|mayo|mayonnaise|shortening|dressing|chutney|pickle|sauce|jam|jelly|juice|babyfood|fast foods|restaurant|mcdonald|burger king|taco bell|subway|candies|candy|chocolate|ice cream)\b",
+        re.I,
+    )
+    if non_plain_re.search(nl):
+        return 0
+    if "usda" in sl:
+        # Plain USDA raw, cooked, fluid, or single-noun food entries
+        if re.search(r",\s*(raw|cooked|boiled|steamed|roasted|fluid|dry|dried)\b", nl) or "," not in nl:
+            return 1
+        return 0
+    if "indian-food-nutrition-5k" in sl:
+        # Short single-ingredient names (<= 3 words) without dish/recipe modifiers
+        words = [w for w in re.split(r"[\s,/()]+", nl) if w]
+        if 1 <= len(words) <= 3:
+            return 1
+    return 0
+
+
 def upsert_food(conn: sqlite3.Connection, row: dict) -> None:
     row = dict(row)
     row.setdefault(
         "preparation_state",
         infer_preparation_state(row.get("name", ""), row.get("source", ""), row.get("calories_kcal")),
     )
+    row.setdefault("is_plain_ingredient", infer_is_plain_ingredient(row.get("name", ""), row.get("source", "")))
     row.setdefault("data_quality_flag", None)
     conn.execute(
         """
         INSERT OR REPLACE INTO foods (
             food_id, source, license, region, name, aliases_json, diet_type,
-            preparation_state, data_quality_flag,
+            preparation_state, is_plain_ingredient, data_quality_flag,
             serving_label, serving_g, calories_kcal, protein_g, carbs_g, fat_g,
             fiber_g, sugar_g, sodium_mg, potassium_mg, phosphorus_mg,
             ingredients_json, allergens_json, traces_json, allergen_status, raw_meta_json
         ) VALUES (
             :food_id, :source, :license, :region, :name, :aliases_json, :diet_type,
-            :preparation_state, :data_quality_flag,
+            :preparation_state, :is_plain_ingredient, :data_quality_flag,
             :serving_label, :serving_g, :calories_kcal, :protein_g, :carbs_g, :fat_g,
             :fiber_g, :sugar_g, :sodium_mg, :potassium_mg, :phosphorus_mg,
             :ingredients_json, :allergens_json, :traces_json, :allergen_status, :raw_meta_json

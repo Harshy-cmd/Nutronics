@@ -84,6 +84,30 @@ def run_regression_tests(db_path: str) -> None:
         assert res["candidates"][0]["name"] == "Moong Dal Khichdi"
         print("PASS Khichdi (temp DB) -> Moong Dal Khichdi ranked ahead of dry mix")
 
+    # 5. Held-out 40 plain ingredients (not used while tuning)
+    held_out_40 = [
+        "Almond", "Apple", "Apricot", "Avocado", "Banana", "Barley", "Black Pepper", "Blueberries",
+        "Broccoli", "Cabbage", "Carrot", "Cauliflower", "Celery", "Cherries", "Chickpeas", "Cinnamon",
+        "Cloves", "Coconut", "Cucumber", "Dates", "Fennel", "Figs", "Flaxseed", "Grapes",
+        "Green Beans", "Honey", "Kiwi", "Lemon", "Lettuce", "Mango", "Mushroom", "Oats",
+        "Okra", "Onion", "Peanuts", "Pear", "Peas", "Pineapple", "Strawberries", "Watermelon",
+    ]
+    held_out_failures = []
+    for ing in held_out_40:
+        res = search_foods(db_path, ing, limit=3)
+        if not res["candidates"]:
+            held_out_failures.append((ing, "NO_CANDIDATES"))
+            print(f"FAIL held-out '{ing}' -> NO_CANDIDATES")
+            continue
+        top = res["candidates"][0]
+        nl = top["name"].lower()
+        if any(bad in nl for bad in compound_bad) or "oil" in nl or "juice" in nl or "pie" in nl or "cake" in nl:
+            held_out_failures.append((ing, f"{top['name']} ({top['source']})"))
+            print(f"FAIL held-out '{ing}' -> {top['name']} ({top['source']})")
+        else:
+            print(f"PASS held-out '{ing}' -> {top['name']} ({top['source']})")
+    print(f"HELD_OUT_SUMMARY: {len(held_out_40) - len(held_out_failures)}/{len(held_out_40)} passed; {len(held_out_failures)} failures")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

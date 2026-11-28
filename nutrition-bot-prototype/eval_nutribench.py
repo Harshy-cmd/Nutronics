@@ -110,6 +110,7 @@ if __name__ == "__main__":
     parser.add_argument("--db", default="nutrition.sqlite")
     parser.add_argument("--sample-size", type=int, default=500)
     parser.add_argument("--cases", default=str(Path(__file__).resolve().parent / "safety_cases.json"))
+    parser.add_argument("--external-cases", default=str(Path(__file__).resolve().parent / "external_queries.json"))
     parser.add_argument("--no-llm", action="store_true")
     parser.add_argument("--safety-only", action="store_true")
     args = parser.parse_args()
@@ -120,7 +121,23 @@ if __name__ == "__main__":
         regex_plus_llm = {"llm_layer": "NOT RUN", "reason": "--no-llm passed" if args.no_llm else "GEMINI_API_KEY missing from .env"}
     else:
         regex_plus_llm = {"llm_layer": "RUN", **run_safety_suite(Path(args.cases), use_llm=True)}
-    out = {"safety_regex_only": regex_only, "safety_regex_plus_llm": regex_plus_llm}
+
+    ext_path = Path(args.external_cases)
+    ext_cases = json.loads(ext_path.read_text(encoding="utf-8")) if ext_path.exists() else []
+    if not ext_cases:
+        external_res = {"status": "EMPTY", "count": 0, "note": f"Add cases to {ext_path.name} to run independent evaluation."}
+    else:
+        external_res = {
+            "count": len(ext_cases),
+            "regex_only": run_safety_suite(ext_path, use_llm=False),
+            "regex_plus_llm": {"llm_layer": "NOT RUN"} if (args.no_llm or not api_key_present) else run_safety_suite(ext_path, use_llm=True),
+        }
+
+    out = {
+        "safety_regex_only": regex_only,
+        "safety_regex_plus_llm": regex_plus_llm,
+        "external_queries": external_res,
+    }
     if not args.safety_only:
         out["nutribench_v2"] = evaluate_nutribench(args.db, total_sample=args.sample_size, use_llm=not args.no_llm)
     print(json.dumps(out, indent=2))

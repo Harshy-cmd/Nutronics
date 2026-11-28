@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS foods (
     aliases_json TEXT NOT NULL DEFAULT '[]',
     diet_type TEXT,
     preparation_state TEXT NOT NULL DEFAULT 'prepared_dish',
+    is_plain_ingredient INTEGER NOT NULL DEFAULT 0,
     data_quality_flag TEXT,
     serving_label TEXT,
     serving_g REAL,
@@ -53,6 +54,8 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(foods)").fetchall()}
     if "preparation_state" not in cols:
         conn.execute("ALTER TABLE foods ADD COLUMN preparation_state TEXT NOT NULL DEFAULT 'prepared_dish'")
+    if "is_plain_ingredient" not in cols:
+        conn.execute("ALTER TABLE foods ADD COLUMN is_plain_ingredient INTEGER NOT NULL DEFAULT 0")
     if "data_quality_flag" not in cols:
         conn.execute("ALTER TABLE foods ADD COLUMN data_quality_flag TEXT")
     conn.commit()
