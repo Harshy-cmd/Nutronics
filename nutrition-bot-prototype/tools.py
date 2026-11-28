@@ -27,7 +27,7 @@ def _connect(db_path: str | Path) -> sqlite3.Connection:
 
 
 def _rank_candidate(cand: dict, query: str) -> tuple:
-    """Rank candidates: exact name/alias -> prefix -> shorter name -> plain dish over dry mix/compound."""
+    """Rank candidates: exact name/alias -> cooked/prepared -> clean data_quality -> shorter name."""
     ql = query.lower().strip()
     name = (cand.get("name") or "").strip()
     nl = name.lower()
@@ -47,16 +47,16 @@ def _rank_candidate(cand: dict, query: str) -> tuple:
     else:
         tier = 5
 
-    # Penalize dry mixes / powders / sauces when user asks for a plain dish unless asked
-    is_dry_or_mix = int(
-        ("dry mix" in nl or "powder" in nl or "instant" in nl) and "mix" not in ql and "powder" not in ql
-    )
+    wants_raw_or_dry = bool(re.search(r"\b(raw|dry|powder|flour|mix)\b", ql))
+    prep = cand.get("preparation_state") or "prepared_dish"
+    prep_penalty = 0 if (wants_raw_or_dry or prep in ("cooked", "prepared_dish")) else 1
+    quality_penalty = 1 if cand.get("data_quality_flag") else 0
     region_pref = 0 if cand.get("region") == "IN" else 1
-    return (tier, is_dry_or_mix, len(nl), region_pref, nl)
+    return (prep_penalty, tier, quality_penalty, len(nl), region_pref, nl)
 
 
 def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
-    """Search canonical foods using FTS5 + LIKE fallback with deterministic exact/short-name ranking."""
+    """Search canonical foods, preferring cooked/prepared dishes and flagging raw/dry-only matches."""
     q = (query or "").strip()
     if not q:
         return {"status": "NOT_FOUND", "candidates": []}
@@ -66,15 +66,14 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
         tokens = [t for t in "".join(c if c.isalnum() else " " for c in q).split() if len(t) >= 2]
         rows_by_id: dict[str, dict] = {}
 
-        # Always include exact / LIKE matches so FTS stemming or ranking never hides exact plain dishes
         like_q = f"%{q}%"
         like_rows = conn.execute(
             """
-            SELECT food_id, name, aliases_json, region, source, license, serving_label, serving_g,
-                   calories_kcal, protein_g, carbs_g, fat_g, allergen_status
+            SELECT food_id, name, aliases_json, region, source, license, preparation_state, data_quality_flag,
+                   serving_label, serving_g, calories_kcal, protein_g, carbs_g, fat_g, allergen_status
             FROM foods
             WHERE lower(name) LIKE lower(?) OR lower(aliases_json) LIKE lower(?)
-            LIMIT 100
+            LIMIT 150
             """,
             (like_q, like_q),
         ).fetchall()
@@ -86,12 +85,13 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
             try:
                 fts_rows = conn.execute(
                     """
-                    SELECT f.food_id, f.name, f.aliases_json, f.region, f.source, f.license, f.serving_label, f.serving_g,
+                    SELECT f.food_id, f.name, f.aliases_json, f.region, f.source, f.license,
+                           f.preparation_state, f.data_quality_flag, f.serving_label, f.serving_g,
                            f.calories_kcal, f.protein_g, f.carbs_g, f.fat_g, f.allergen_status
                     FROM foods_fts fts
                     JOIN foods f ON f.food_id = fts.food_id
                     WHERE foods_fts MATCH ?
-                    LIMIT 100
+                    LIMIT 150
                     """,
                     (fts_expr,),
                 ).fetchall()
@@ -106,6 +106,16 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
 
         if not ranked:
             return {"status": "NOT_FOUND", "candidates": []}
+
+        wants_raw_or_dry = bool(re.search(r"\b(raw|dry|powder|flour|mix)\b", q, re.I))
+        top_prep = ranked[0].get("preparation_state")
+        if top_prep in ("raw", "dry") and not wants_raw_or_dry:
+            return {
+                "status": "RAW_OR_DRY_ONLY",
+                "preparation_warning": f"Only a {top_prep} entry ('{ranked[0]['name']}') is available; cooked values differ.",
+                "candidates": ranked,
+            }
+
         exact = ranked[0]["name"].lower() == q.lower()
         status = "EXACT" if (exact or len(ranked) == 1) else "AMBIGUOUS"
         return {"status": status, "candidates": ranked}
@@ -114,10 +124,7 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
 
 
 def get_food_nutrition(db_path: str | Path, food_id: str, grams: float | None = None) -> dict | None:
-    """Return grounded nutrition facts scaled deterministically to `grams` (or serving_g / 100g).
-
-    Preserves None for missing nutrients — never substitutes 0.
-    """
+    """Return grounded nutrition facts scaled deterministically to `grams` (or serving_g / 100g)."""
     conn = _connect(db_path)
     try:
         row = conn.execute("SELECT * FROM foods WHERE food_id = ?", (food_id,)).fetchone()
@@ -137,6 +144,8 @@ def get_food_nutrition(db_path: str | Path, food_id: str, grams: float | None = 
             "source": r["source"],
             "license": r["license"],
             "region": r["region"],
+            "preparation_state": r["preparation_state"],
+            "data_quality_flag": r["data_quality_flag"],
             "grams": target_g,
             "serving_label": r["serving_label"],
             "nutrients": scaled,

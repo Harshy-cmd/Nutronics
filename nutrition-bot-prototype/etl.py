@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sqlite3
 import zipfile
 from pathlib import Path
@@ -39,16 +40,34 @@ def to_float_or_none(val) -> float | None:
         return None
 
 
+def infer_preparation_state(name: str, source: str = "") -> str:
+    nl = (name or "").lower()
+    if re.search(r"\b(dry mix|mix|powder|dried|flakes|flour|atta|dehydrated)\b", nl):
+        return "dry"
+    if re.search(r"\b(raw|uncooked)\b", nl) or nl.endswith(", raw"):
+        return "raw"
+    if re.search(r"\b(cooked|boiled|steamed|roasted|baked|fried|grilled|sauteed)\b", nl):
+        return "cooked"
+    if "anna-data" in source.lower():
+        return "raw"
+    return "prepared_dish"
+
+
 def upsert_food(conn: sqlite3.Connection, row: dict) -> None:
+    row = dict(row)
+    row.setdefault("preparation_state", infer_preparation_state(row.get("name", ""), row.get("source", "")))
+    row.setdefault("data_quality_flag", None)
     conn.execute(
         """
         INSERT OR REPLACE INTO foods (
             food_id, source, license, region, name, aliases_json, diet_type,
+            preparation_state, data_quality_flag,
             serving_label, serving_g, calories_kcal, protein_g, carbs_g, fat_g,
             fiber_g, sugar_g, sodium_mg, potassium_mg, phosphorus_mg,
             ingredients_json, allergens_json, traces_json, allergen_status, raw_meta_json
         ) VALUES (
             :food_id, :source, :license, :region, :name, :aliases_json, :diet_type,
+            :preparation_state, :data_quality_flag,
             :serving_label, :serving_g, :calories_kcal, :protein_g, :carbs_g, :fat_g,
             :fiber_g, :sugar_g, :sodium_mg, :potassium_mg, :phosphorus_mg,
             :ingredients_json, :allergens_json, :traces_json, :allergen_status, :raw_meta_json
@@ -411,16 +430,72 @@ def write_attribution_file(conn: sqlite3.Connection, out_path: Path) -> None:
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def run_etl(db_path: str, off_limit: int = 300, off_scan_limit: int = 120000) -> dict:
+def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None) -> list[dict]:
+    """Flag like-for-like Indian 5K rows deviating >25% from sourced IFCT/USDA refs without overwriting."""
+    checks = [
+        ("in5k:idli", "ifct", "food-003"),
+        ("in5k:buttermilk-neer-mor", "usda", "usda:170874"),
+        ("in5k:masala-cooked-chole", "ifct", "food-016"),
+        ("in5k:palak-paneer-keerai-paneer", "ifct", "food-014"),
+    ]
+    ifct_db = None
+    if ifct_db_path and Path(ifct_db_path).exists():
+        ifct_db = sqlite3.connect(f"file:{ifct_db_path}?mode=ro", uri=True)
+        ifct_db.row_factory = sqlite3.Row
+
+    flagged_rows: list[dict] = []
+    try:
+        for fid, rtype, rid in checks:
+            row = conn.execute("SELECT food_id, name, calories_kcal FROM foods WHERE food_id = ?", (fid,)).fetchone()
+            if not row or row["calories_kcal"] is None:
+                continue
+            ref_kcal = None
+            if rtype == "usda":
+                r = conn.execute("SELECT calories_kcal FROM foods WHERE food_id = ?", (rid,)).fetchone()
+                if r and r["calories_kcal"] is not None:
+                    ref_kcal = float(r["calories_kcal"])
+            elif rtype == "ifct" and ifct_db is not None:
+                r = ifct_db.execute("SELECT servingSize, calories FROM foods WHERE id = ?", (rid,)).fetchone()
+                if r and r["calories"] is not None:
+                    m = re.search(r"(\d+(?:\.\d+)?)\s*g\b", r["servingSize"] or "", re.I)
+                    g = float(m.group(1)) if m else 100.0
+                    ref_kcal = round(float(r["calories"]) * (100.0 / g), 1)
+            if ref_kcal:
+                dev = round(((float(row["calories_kcal"]) - ref_kcal) / ref_kcal) * 100.0, 1)
+                if abs(dev) > 25.0:
+                    conn.execute("UPDATE foods SET data_quality_flag = 'DEVIATION_GT_25PCT' WHERE food_id = ?", (fid,))
+                    flagged_rows.append({
+                        "food_id": fid,
+                        "name": row["name"],
+                        "db_kcal_100g": row["calories_kcal"],
+                        "ref_kcal_100g": ref_kcal,
+                        "deviation_pct": dev,
+                        "data_quality_flag": "DEVIATION_GT_25PCT",
+                    })
+    finally:
+        if ifct_db:
+            ifct_db.close()
+    return flagged_rows
+
+
+def run_etl(
+    db_path: str,
+    off_limit: int = 300,
+    off_scan_limit: int = 120000,
+    skip_off: bool = False,
+    ifct_db_path: str | None = "../server/data/nutronics.sqlite",
+) -> dict:
     conn = init_db(db_path)
     summary: dict = {}
     summary["indian_5k"] = ingest_indian_5k(conn)
     summary["shivam_indian"] = ingest_shivam_indian(conn)
     summary["anna_data"] = ingest_anna_data(conn)
     summary["usda_bulk"] = ingest_usda_bulk(conn)
-    summary["openfoodfacts_parquet"] = ingest_openfoodfacts_parquet(
-        conn, max_india_rows=off_limit, max_scan_rows=off_scan_limit
-    )
+    if not skip_off:
+        summary["openfoodfacts_parquet"] = ingest_openfoodfacts_parquet(
+            conn, max_india_rows=off_limit, max_scan_rows=off_scan_limit
+        )
+    summary["data_quality_flagged_rows"] = apply_data_quality_flags(conn, ifct_db_path)
     conn.commit()
     write_attribution_file(conn, Path(__file__).resolve().parent / "ATTRIBUTION.md")
     total = conn.execute("SELECT COUNT(*) FROM foods").fetchone()[0]
@@ -434,5 +509,7 @@ if __name__ == "__main__":
     parser.add_argument("--db", default="nutrition.sqlite")
     parser.add_argument("--off-limit", type=int, default=300)
     parser.add_argument("--off-scan-limit", type=int, default=120000)
+    parser.add_argument("--skip-off", action="store_true")
+    parser.add_argument("--ifct-db", default="../server/data/nutronics.sqlite")
     args = parser.parse_args()
-    print(json.dumps(run_etl(args.db, args.off_limit, args.off_scan_limit), indent=2))
+    print(json.dumps(run_etl(args.db, args.off_limit, args.off_scan_limit, args.skip_off, args.ifct_db), indent=2))

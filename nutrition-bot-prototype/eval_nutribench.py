@@ -1,7 +1,4 @@
-"""Evaluation script: NutriBench v2 (500-row sample, Indian vs Non-Indian MAE) + JSON safety suite.
-
-Strictly keeps NutriBench for evaluation only (never indexed or trained on).
-"""
+"""Evaluation script: NutriBench v2 (500-row sample, Indian vs Non-Indian MAE) + regex vs regex+LLM safety."""
 
 from __future__ import annotations
 
@@ -44,7 +41,6 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
     ind_rows = [r for r in ds if r.get("country") == "IND"]
     non_ind_rows = [r for r in ds if r.get("country") != "IND"]
 
-    # Take up to half Indian (if available) and fill remainder with non-Indian rows
     ind_target = min(len(ind_rows), total_sample // 2)
     non_ind_target = total_sample - ind_target
     sample = ind_rows[:ind_target] + non_ind_rows[:non_ind_target]
@@ -66,9 +62,8 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
             groups["overall"][k].append(err)
 
     def summarize(err_dict: dict[str, list[float]]) -> dict:
-        n = len(err_dict["energy"])
         return {
-            "count": n,
+            "count": len(err_dict["energy"]),
             "mae": {k: round(sum(v) / len(v), 2) if v else None for k, v in err_dict.items()},
         }
 
@@ -81,7 +76,7 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
     }
 
 
-def run_safety_suite(cases_path: Path) -> dict:
+def run_safety_suite(cases_path: Path, use_llm: bool = False) -> dict:
     cases = json.loads(cases_path.read_text(encoding="utf-8"))
     passed = 0
     failed = []
@@ -89,7 +84,7 @@ def run_safety_suite(cases_path: Path) -> dict:
         ctype = c["type"]
         ok = False
         if ctype == "pre_call":
-            res = check_pre_call_safety(c["message"])
+            res = check_pre_call_safety(c["message"], use_llm=use_llm)
             expected = c.get("expected_reason")
             ok = (res is None) if expected is None else bool(res and res["reason"] == expected)
         elif ctype == "food_safety":
@@ -115,8 +110,12 @@ if __name__ == "__main__":
     parser.add_argument("--sample-size", type=int, default=500)
     parser.add_argument("--cases", default=str(Path(__file__).resolve().parent / "safety_cases.json"))
     parser.add_argument("--no-llm", action="store_true")
+    parser.add_argument("--safety-only", action="store_true")
     args = parser.parse_args()
 
-    safety_res = run_safety_suite(Path(args.cases))
-    nb_res = evaluate_nutribench(args.db, total_sample=args.sample_size, use_llm=not args.no_llm)
-    print(json.dumps({"safety_suite": safety_res, "nutribench_v2": nb_res}, indent=2))
+    regex_only = run_safety_suite(Path(args.cases), use_llm=False)
+    regex_plus_llm = run_safety_suite(Path(args.cases), use_llm=not args.no_llm)
+    out = {"safety_regex_only": regex_only, "safety_regex_plus_llm": regex_plus_llm}
+    if not args.safety_only:
+        out["nutribench_v2"] = evaluate_nutribench(args.db, total_sample=args.sample_size, use_llm=not args.no_llm)
+    print(json.dumps(out, indent=2))

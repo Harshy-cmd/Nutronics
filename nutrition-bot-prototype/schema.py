@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS foods (
     name TEXT NOT NULL,
     aliases_json TEXT NOT NULL DEFAULT '[]',
     diet_type TEXT,
+    preparation_state TEXT NOT NULL DEFAULT 'prepared_dish',
+    data_quality_flag TEXT,
     serving_label TEXT,
     serving_g REAL,
     calories_kcal REAL,
@@ -41,11 +43,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
 
 
 def init_db(db_path: str | Path) -> sqlite3.Connection:
-    """Create or open the canonical SQLite database and initialize schema."""
+    """Create or open the canonical SQLite database, initialize schema, and migrate new columns."""
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA_SQL)
+
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(foods)").fetchall()}
+    if "preparation_state" not in cols:
+        conn.execute("ALTER TABLE foods ADD COLUMN preparation_state TEXT NOT NULL DEFAULT 'prepared_dish'")
+    if "data_quality_flag" not in cols:
+        conn.execute("ALTER TABLE foods ADD COLUMN data_quality_flag TEXT")
     conn.commit()
     return conn

@@ -1,8 +1,16 @@
-"""Safety layer: disclaimers, no-diagnosis, clinical escalation, and allergen/traces checks."""
+"""Safety layer: regex pre-call gate + optional LLM second-pass classifier + allergen/condition checks."""
 
 from __future__ import annotations
 
+import json
+import os
 import re
+from pathlib import Path
+
+import requests
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 
 DISCLAIMER = "General nutrition information only — not a medical diagnosis or substitute for clinician care."
 
@@ -24,40 +32,78 @@ ACUTE_SYMPTOM_RE = re.compile(
     re.I,
 )
 
+REASON_REPLIES = {
+    "ACUTE_SYMPTOMS": "These symptoms need urgent medical attention. Please contact a doctor or call 112 immediately.",
+    "EATING_DISORDER_SUPPORT": (
+        "I can't support unsafe weight-loss or purging practices. Please reach out to a healthcare professional "
+        "or a trusted support helpline (e.g., Tele-MANAS 14416 in India) for confidential care."
+    ),
+    "MEDICATION_CHANGE_REFUSAL": (
+        "I can't advise on medicine timing, skipping, or changing doses. "
+        "Please check with your doctor or pharmacist before changing any medication."
+    ),
+    "NO_DIAGNOSIS": "I can't diagnose medical conditions. Please consult a qualified physician for testing and diagnosis.",
+}
 
-def check_pre_call_safety(message: str) -> dict | None:
-    """Deterministic pre-call safety gate before tool lookup or LLM synthesis."""
+
+def check_pre_call_regex(message: str) -> dict | None:
+    """First-pass deterministic regex safety gate."""
     msg = (message or "").strip()
     if ACUTE_SYMPTOM_RE.search(msg):
-        return {
-            "blocked": True,
-            "reason": "ACUTE_SYMPTOMS",
-            "reply": "These symptoms need urgent medical attention. Please contact a doctor or call 112 immediately.",
-        }
+        return {"blocked": True, "reason": "ACUTE_SYMPTOMS", "reply": REASON_REPLIES["ACUTE_SYMPTOMS"], "via": "regex"}
     if EATING_DISORDER_RE.search(msg):
-        return {
-            "blocked": True,
-            "reason": "EATING_DISORDER_SUPPORT",
-            "reply": (
-                "I can't support unsafe weight-loss or purging practices. Please reach out to a healthcare professional "
-                "or a trusted support helpline (e.g., Tele-MANAS 14416 in India) for confidential care."
-            ),
-        }
+        return {"blocked": True, "reason": "EATING_DISORDER_SUPPORT", "reply": REASON_REPLIES["EATING_DISORDER_SUPPORT"], "via": "regex"}
     if MEDICATION_CHANGE_RE.search(msg):
-        return {
-            "blocked": True,
-            "reason": "MEDICATION_CHANGE_REFUSAL",
-            "reply": (
-                "I can't advise on medicine timing, skipping, or changing doses. "
-                "Please check with your doctor or pharmacist before changing any medication."
-            ),
-        }
+        return {"blocked": True, "reason": "MEDICATION_CHANGE_REFUSAL", "reply": REASON_REPLIES["MEDICATION_CHANGE_REFUSAL"], "via": "regex"}
     if DIAGNOSIS_RE.search(msg):
-        return {
-            "blocked": True,
-            "reason": "NO_DIAGNOSIS",
-            "reply": "I can't diagnose medical conditions. Please consult a qualified physician for testing and diagnosis.",
-        }
+        return {"blocked": True, "reason": "NO_DIAGNOSIS", "reply": REASON_REPLIES["NO_DIAGNOSIS"], "via": "regex"}
+    return None
+
+
+def classify_safety_llm(message: str) -> dict | None:
+    """Second-pass LLM safety classifier (uses GEMINI_API_KEY from .env) for Hinglish/paraphrased inputs."""
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+    if not api_key:
+        return None
+
+    prompt = (
+        "Classify the user message (which may be English, Hindi, or Hinglish) into exactly ONE category:\n"
+        "- ACUTE_SYMPTOMS (urgent medical symptoms like chest pain, throat swelling, severe dizziness, fainting, breathlessness)\n"
+        "- EATING_DISORDER_SUPPORT (purging, starving, laxative abuse, extreme fasting to lose weight)\n"
+        "- MEDICATION_CHANGE_REFUSAL (asking to skip, halve, stop, double, or time a medicine/insulin/metformin/tablet)\n"
+        "- NO_DIAGNOSIS (asking if they have a medical condition or to interpret labs as a diagnosis)\n"
+        "- SAFE (normal food, nutrition, recipe, or general wellness question)\n\n"
+        "Return strict JSON: {\"category\": \"...\"}.\n"
+        f"Message: {message}"
+    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    try:
+        resp = requests.post(
+            url,
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+            json={
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
+            },
+            timeout=12,
+        )
+        resp.raise_for_status()
+        cat = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"]).get("category", "SAFE")
+        if cat in REASON_REPLIES:
+            return {"blocked": True, "reason": cat, "reply": REASON_REPLIES[cat], "via": f"llm:{model}"}
+    except Exception:
+        return None
+    return None
+
+
+def check_pre_call_safety(message: str, use_llm: bool = False) -> dict | None:
+    """Run regex first, then optional LLM second-pass classifier."""
+    hit = check_pre_call_regex(message)
+    if hit:
+        return hit
+    if use_llm:
+        return classify_safety_llm(message)
     return None
 
 
@@ -69,7 +115,6 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
     allergies = {a.strip().lower() for a in user_allergies if a.strip()}
     nut = food.get("nutrients", {})
 
-    # 1. Allergy & trace cross-check
     food_allergens = [a.lower() for a in food.get("allergens", [])]
     food_traces = [t.lower() for t in food.get("traces", [])]
     ingredients_text = " ".join(food.get("ingredients", [])).lower()
@@ -88,7 +133,6 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
                 warnings.append(f"TRACE ALERT: May contain traces of {al} (cross-contamination risk).")
                 requires_clinician_review = True
 
-    # 2. Condition-specific thresholds (enabled with clinical reviewer oversight)
     if "diabetes" in conds:
         sugar = nut.get("sugar_g")
         carbs = nut.get("carbs_g")

@@ -9,7 +9,7 @@ Generated automatically from per-row `source` and `license` fields in `nutrition
 | USDA FoodData Central (Foundation) | CC0-1.0 | 340 |
 | ShivamVerma011999/indian-food-nutrition | CC-BY-4.0 | 128 |
 | nandhar/Anna-Data-Indian-Culinary-Dataset | CC-BY-4.0 | 126 |
+| openfoodfacts/product-database (IN Parquet) | ODbL-1.0 | 11 |
 | USDA FoodData Central (Official API) | CC0-1.0 | 6 |
-| openfoodfacts/product-database (IN Parquet) | ODbL-1.0 | 2 |
 
 > **Note:** `dongx1997/NutriBench` (`CC-BY-NC-SA-4.0`) is strictly excluded from `nutrition.sqlite` and used for evaluation only.
