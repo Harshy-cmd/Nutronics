@@ -66,8 +66,8 @@ export function Assistant({
               id: m.id,
               question: m.question,
               answer: m.answer,
-              // Invariant: never compute, default or upgrade trust label client-side; offline replies always have null label
-              trustLabel: isOffline ? null : parseTrustLabel(m.trustLabel),
+              // Invariant: never compute, default or upgrade trust label client-side; preserve server label (including Needs review offline)
+              trustLabel: parseTrustLabel(m.trustLabel),
               tags: Array.isArray(m.tags) ? m.tags : [],
               replyKind: m.replyKind || null,
               offlineGuidance: isOffline,
@@ -127,7 +127,7 @@ export function Assistant({
 
       const replyText = res.reply || res.answer || "";
       const isOffline = Boolean(res.offlineGuidance);
-      const safeTrustLabel = isOffline ? null : parseTrustLabel(res.trustLabel);
+      const safeTrustLabel = parseTrustLabel(res.trustLabel);
 
       setMessages((prev) =>
         prev.map((item) =>
@@ -345,9 +345,9 @@ export function Assistant({
                   </div>
 
                   {/* Trust Badge & Neutral Tags */}
-                  {((!m.offlineGuidance && m.trustLabel) || (m.tags && m.tags.length > 0)) && (
+                  {(m.trustLabel || (m.tags && m.tags.length > 0)) && (
                     <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {m.reviewState !== "REJECTED" && !m.offlineGuidance && m.trustLabel && (
+                      {m.reviewState !== "REJECTED" && m.trustLabel && (
                         <TrustBadge label={m.trustLabel} lang={userLang} />
                       )}
                       {m.tags.map((tag) => (

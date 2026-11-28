@@ -706,12 +706,12 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     expect(assistantBubble!.textContent).toContain("AI answers are off, so this is general guidance.");
   });
 
-  it("never renders an amber 'Needs review' TrustBadge for any offline reply even if stale trustLabel='Needs review' arrives", async () => {
+  it("renders both amber 'Needs review' TrustBadge and 'Offline guidance' pill when offline reply carries trustLabel='Needs review'", async () => {
     setupFetchMock({
       history: [
         {
-          id: "msg-offline-stale",
-          question: "Old offline turn",
+          id: "msg-offline-needs-review",
+          question: "Offline CKD turn",
           answer: "Offline guidance text.",
           status: "PENDING",
           trustLabel: "Needs review",
@@ -733,10 +733,10 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
 
     const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
     expect(assistantBubble).not.toBeNull();
-    expect(assistantBubble!.querySelector(".trust-badge")).toBeNull();
-    expect(assistantBubble!.querySelector(".trust-badge-needs-review")).toBeNull();
-    expect(assistantBubble!.textContent).not.toContain("Needs review");
-    expect(assistantBubble!.textContent).toContain("Sent to your care team for review.");
+    expect(assistantBubble!.querySelector(".trust-badge-needs-review")).not.toBeNull();
+    expect(assistantBubble!.textContent).toContain("Needs review");
+    expect(assistantBubble!.textContent).toContain("Offline guidance");
+    expect(assistantBubble!.textContent).toContain("A clinician may review this answer.");
   });
 
   it("renders identical Safety guidance and Offline guidance tag pills on live /ask response and reloaded history", async () => {

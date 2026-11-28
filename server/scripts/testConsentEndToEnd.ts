@@ -118,8 +118,8 @@ try {
   });
   assert.equal(noConsentAskRes.status, 200);
   assert.equal(noConsentAskRes.data.offlineGuidance, true, "Without consent, offlineGuidance must be true");
-  assert.equal(noConsentAskRes.data.trustLabel, null, "Without consent, trustLabel must be null (offline invariant)");
-  assert.equal(noConsentAskRes.data.requiresDoctorReview, true, "Without consent, sensitive patient still sets requiresDoctorReview=true");
+  assert.equal(noConsentAskRes.data.trustLabel, "Needs review", "Without consent, sensitive patient gets trustLabel 'Needs review'");
+  assert.equal(noConsentAskRes.data.requiresDoctorReview, true, "Without consent, sensitive patient sets requiresDoctorReview=true");
   assert.equal(
     noConsentAskRes.data.tags.includes("Offline guidance"),
     true,
@@ -202,14 +202,14 @@ try {
   });
   assert.equal(revokedAskRes.status, 200);
   assert.equal(revokedAskRes.data.offlineGuidance, true, "Revoked consent must return offlineGuidance=true");
-  assert.equal(revokedAskRes.data.trustLabel, null, "Revoked consent must have trustLabel=null");
-  assert.equal(revokedAskRes.data.requiresDoctorReview, true, "Revoked consent sensitive patient still sets requiresDoctorReview=true");
+  assert.equal(revokedAskRes.data.trustLabel, "Needs review", "Revoked consent for sensitive patient carries trustLabel 'Needs review'");
+  assert.equal(revokedAskRes.data.requiresDoctorReview, true, "Revoked consent sensitive patient sets requiresDoctorReview=true");
   assert.equal(
     mockProvider.getRecordedRequests().length,
     countBeforeRevokedAsk,
     "Provider call count must not increase after consent revocation"
   );
-  console.log("✓ Revoked consent: offlineGuidance=true, trustLabel=null, requiresDoctorReview=true, 0 provider calls");
+  console.log("✓ Revoked consent: offlineGuidance=true, trustLabel='Needs review', requiresDoctorReview=true, 0 provider calls");
 
   // 7. Old consent version: must be rejected fail-closed to offline guidance
   console.log("\n[STEP 7] Set outdated consent version '0.9' directly in DB...");
@@ -223,14 +223,14 @@ try {
   });
   assert.equal(oldVerAskRes.status, 200);
   assert.equal(oldVerAskRes.data.offlineGuidance, true, "Outdated version must return offlineGuidance=true");
-  assert.equal(oldVerAskRes.data.trustLabel, null, "Outdated version must have trustLabel=null");
-  assert.equal(oldVerAskRes.data.requiresDoctorReview, true, "Outdated version sensitive patient still sets requiresDoctorReview=true");
+  assert.equal(oldVerAskRes.data.trustLabel, "Needs review", "Outdated version for sensitive patient carries trustLabel 'Needs review'");
+  assert.equal(oldVerAskRes.data.requiresDoctorReview, true, "Outdated version sensitive patient sets requiresDoctorReview=true");
   assert.equal(
     mockProvider.getRecordedRequests().length,
     countBeforeOldVerAsk,
     "Provider call count must not increase for outdated consent version"
   );
-  console.log("✓ Outdated consent version: offlineGuidance=true, trustLabel=null, requiresDoctorReview=true, 0 provider calls");
+  console.log("✓ Outdated consent version: offlineGuidance=true, trustLabel='Needs review', requiresDoctorReview=true, 0 provider calls");
 
   // 8. Re-grant consent via route: provider called again
   console.log("\n[STEP 8] Re-grant consent via route...");

@@ -176,7 +176,7 @@ describe("CareTeamNotice Presentational Component", () => {
     expect(htmlConsentOff).not.toContain("AI answers are off, so this is general guidance.");
   });
 
-  it("suppresses 'Needs review' notice on offline replies even if a stale Needs review label is passed", () => {
+  it("renders 'Needs review' notice on offline replies when trustLabel is 'Needs review'", () => {
     const html = renderToStaticMarkup(
       <CareTeamNotice
         trustLabel="Needs review"
@@ -186,9 +186,8 @@ describe("CareTeamNotice Presentational Component", () => {
         aiConsentOff={false}
       />
     );
-    expect(html).toContain("care-team-notice-pending-review");
-    expect(html).toContain("Sent to your care team for review.");
-    expect(html).not.toContain("A clinician may review");
+    expect(html).toContain("care-team-notice-needs-review");
+    expect(html).toContain("A clinician may review this answer. Please check with your care team before changing your diet or medicines.");
   });
 
   it("renders nothing when no variant condition is met", () => {

@@ -375,7 +375,7 @@ try {
   trackedAssert.equal(offlineResp.trustLabel, null, "Standard offline reply has trustLabel: null");
   trackedAssert.equal(offlineResp.referencedFoodIds.length, 0, "Standard offline reply has strictly empty referencedFoodIds");
 
-  // CKD patient without prescribed limits: trustLabel is strictly null (offline invariant), still requires doctor review and carries "Offline guidance" tag
+  // CKD patient without prescribed limits: gets BOTH "Needs review" AND "Offline guidance" tag!
   // Meera (patient-2) has CKD in seed. Delete limits from scratch DB to test missing limits
   const scratchDbCkd = new DatabaseSync(scratchDbPath);
   scratchDbCkd.prepare(`UPDATE users SET clinical_limits = '{}' WHERE id = 'patient-2'`).run();
@@ -387,7 +387,7 @@ try {
   });
   assertExactResponseShape(ckdOfflineResp, "CKD offline guidance");
   trackedAssert.equal(ckdOfflineResp.offlineGuidance, true, "CKD offline guidance flag must be true");
-  trackedAssert.equal(ckdOfflineResp.trustLabel, null, "CKD missing limits gets trustLabel null (offline invariant)");
+  trackedAssert.equal(ckdOfflineResp.trustLabel, "Needs review", "CKD missing limits gets trustLabel 'Needs review'");
   trackedAssert(ckdOfflineResp.tags.includes("Offline guidance"), "Must have tag 'Offline guidance'");
   trackedAssert.equal(ckdOfflineResp.requiresDoctorReview, true, "CKD missing limits requires doctor review");
   trackedAssert.equal(ckdOfflineResp.referencedFoodIds.length, 0, "CKD offline reply has strictly empty referencedFoodIds");
@@ -400,7 +400,7 @@ try {
   });
   assertExactResponseShape(allergenOfflineResp, "Allergen offline guidance");
   trackedAssert.equal(allergenOfflineResp.offlineGuidance, true, "Allergen offline reply has offlineGuidance: true");
-  trackedAssert.equal(allergenOfflineResp.trustLabel, null, "Allergen conflict offline reply gets trustLabel null (offline invariant)");
+  trackedAssert.equal(allergenOfflineResp.trustLabel, "Needs review", "Allergen conflict offline reply gets trustLabel 'Needs review'");
   trackedAssert(allergenOfflineResp.tags.includes("Offline guidance"), "Allergen offline reply includes 'Offline guidance' tag");
   trackedAssert(allergenOfflineResp.tags.includes("Safety guidance"), "Allergen offline reply includes 'Safety guidance' tag");
   trackedAssert.equal(allergenOfflineResp.requiresDoctorReview, true, "Allergen offline reply requires doctor review");
@@ -654,7 +654,7 @@ try {
     message: "Tell me spinach calories",
   });
   trackedAssert.equal(ungroundedSensitiveResp.requiresDoctorReview, true, "Ungrounded rejection for patient with DIABETES requires doctor review");
-  trackedAssert.equal(ungroundedSensitiveResp.trustLabel, null, "Ungrounded rejection for sensitive condition carries trustLabel null (offline invariant)");
+  trackedAssert.equal(ungroundedSensitiveResp.trustLabel, "Needs review", "Ungrounded rejection for sensitive condition carries trustLabel 'Needs review'");
   trackedAssert(ungroundedSensitiveResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Sensitive condition patient has SPECIAL_POPULATION_FLAGGED reason");
 
   // Also verify sensitive condition patient (patient-2 with CKD) routes ungrounded rejection to doctor review
@@ -673,7 +673,7 @@ try {
     message: "Tell me spinach calories",
   });
   trackedAssert.equal(ungroundedCkdResp.requiresDoctorReview, true, "Ungrounded rejection for patient with CKD requires doctor review");
-  trackedAssert.equal(ungroundedCkdResp.trustLabel, null, "Ungrounded rejection for CKD carries trustLabel null (offline invariant)");
+  trackedAssert.equal(ungroundedCkdResp.trustLabel, "Needs review", "Ungrounded rejection for CKD carries trustLabel 'Needs review'");
   trackedAssert(ungroundedCkdResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "CKD patient has SPECIAL_POPULATION_FLAGGED reason");
 
   // --------------------------------------------------------------------------
@@ -1562,7 +1562,7 @@ try {
   trackedAssert.equal(dialysisRejectedResp.executionStatus, "UNGROUNDED_REJECTED", "Dialysis ungrounded rejection status is UNGROUNDED_REJECTED");
   trackedAssert.equal(dialysisRejectedResp.requiresDoctorReview, true, "Dialysis ungrounded rejection requires doctor review");
   trackedAssert(dialysisRejectedResp.reviewReasons?.includes("SPECIAL_POPULATION_FLAGGED"), "Dialysis ungrounded review reason includes SPECIAL_POPULATION_FLAGGED");
-  trackedAssert.equal(dialysisRejectedResp.trustLabel, null, "Dialysis ungrounded rejection trustLabel is null");
+  trackedAssert.equal(dialysisRejectedResp.trustLabel, "Needs review", "Dialysis ungrounded rejection trustLabel is 'Needs review'");
   trackedAssert(Array.isArray(dialysisRejectedResp.validationIssues) && dialysisRejectedResp.validationIssues.length > 0, "Dialysis ungrounded rejection captures diagnostic validationIssues");
 
   // Scenario 5: South Indian Breakfast (Idli food-003, Sambar food-005)
@@ -1868,7 +1868,7 @@ try {
   trackedAssert.equal(hungResp.trustLabel, null, "Hung call fallback has trustLabel: null");
   trackedAssert(hungResp.tags.includes("Offline guidance"), "Hung call fallback has 'Offline guidance' tag");
 
-  // Also verify sensitive condition patient (patient-1 with DIABETES) keeps trustLabel null on timeout fallback while requiring doctor review
+  // Also verify sensitive condition patient (patient-1 with DIABETES) gets 'Needs review' on timeout fallback
   const hungSensitiveResp = await hangingOrchestrator.processMessage({
     userId: "patient-1",
     message: "Can I eat an apple?",
@@ -1876,13 +1876,13 @@ try {
   });
   trackedAssert.equal(hungSensitiveResp.executionStatus, "PROVIDER_TIMEOUT", "Sensitive hung call status is PROVIDER_TIMEOUT");
   trackedAssert.equal(hungSensitiveResp.offlineGuidance, true, "Sensitive hung call offlineGuidance is true");
-  trackedAssert.equal(hungSensitiveResp.trustLabel, null, "Hung call fallback for sensitive patient carries trustLabel null (offline invariant)");
+  trackedAssert.equal(hungSensitiveResp.trustLabel, "Needs review", "Hung call fallback for sensitive patient carries trustLabel 'Needs review'");
   trackedAssert.equal(hungSensitiveResp.requiresDoctorReview, true, "Sensitive patient timeout requires doctor review");
 
   // --------------------------------------------------------------------------
-  // [TEST 17] Table-Driven Matrix: Offline Invariant (trustLabel === null) Across All Offline Paths & Profiles
+  // [TEST 17] Table-Driven Matrix: Offline Review Label ("Needs review" vs null) Across All Offline Paths & Profiles
   // --------------------------------------------------------------------------
-  console.log("\n[TEST 17] Table-Driven Matrix: Offline trustLabel === null across every offline path & profile");
+  console.log("\n[TEST 17] Table-Driven Matrix: Offline review trustLabel across every offline path & profile");
 
   class FailingMockProvider implements LLMProvider {
     public readonly providerName = "FailingMockProvider";
@@ -2017,13 +2017,14 @@ try {
       for (const pathCase of offlineMatrixPaths) {
         const resp = await pathCase.run(prof.id);
         const label = `[Matrix ${prof.label} | ${pathCase.name}]`;
-        trackedAssert.equal(resp.trustLabel, null, `${label} trustLabel must strictly be null`);
+        const expectedReview = pathCase.forceReview ? true : prof.expectedClinicalReview;
+        const expectedTrustLabel = expectedReview ? "Needs review" : null;
+        trackedAssert.equal(resp.trustLabel, expectedTrustLabel, `${label} trustLabel must be '${expectedTrustLabel}'`);
         trackedAssert.equal(resp.offlineGuidance, true, `${label} offlineGuidance must be true`);
         trackedAssert.equal(resp.executionStatus, pathCase.expectedStatus, `${label} executionStatus is ${pathCase.expectedStatus}`);
         for (const t of pathCase.expectedTags) {
           trackedAssert(resp.tags.includes(t), `${label} tags includes '${t}'`);
         }
-        const expectedReview = pathCase.forceReview ? true : prof.expectedClinicalReview;
         trackedAssert.equal(resp.requiresDoctorReview, expectedReview, `${label} requiresDoctorReview is ${expectedReview}`);
       }
     }

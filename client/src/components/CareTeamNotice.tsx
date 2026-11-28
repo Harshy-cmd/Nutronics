@@ -30,11 +30,7 @@ export function CareTeamNotice({
   className = "",
   lang,
 }: CareTeamNoticeProps) {
-  const parsedLabel = parseTrustLabel(trustLabel);
-  // Offline invariant: offline guidance never surfaces a "Needs review" tier label;
-  // review state falls back cleanly to "Sent to your care team for review." or offline AI-off guidance.
-  const effectiveLabel =
-    offlineGuidance === true && parsedLabel === "Needs review" ? null : parsedLabel;
+  const effectiveLabel = parseTrustLabel(trustLabel);
   const strings = getAssistantStrings(lang);
 
   let message: string | null = null;

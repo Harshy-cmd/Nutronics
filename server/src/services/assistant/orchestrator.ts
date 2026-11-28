@@ -707,8 +707,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
 
       // UNGROUNDED NUMBER RULE: The reply must be REJECTED and replaced by an Offline guidance
       // fallback that does NOT contain the model's ungrounded number!
-      // Offline invariant: trustLabel is strictly null and tags carry ["Offline guidance"].
-      // Re-routes to doctor review if patient has sensitive condition or query matches high-risk pattern.
+      // Tags carry ["Offline guidance"]; trustLabel is "Needs review" if a review rule fires, or null.
       if (!validationResult.valid) {
         const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
           userId,
@@ -720,7 +719,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
           replyText:
             "We could not verify the exact nutrient quantities for this item against our clinical database. For safe portion and nutrient tracking, please consult your healthcare provider or dietitian.",
           replyKind: "OFFLINE",
-          trustLabel: null,
+          trustLabel: requiresReview ? "Needs review" : null,
           tags: computeAssistantTags({ offlineGuidance: true, replyKind: "OFFLINE", intent }),
           offlineGuidance: true,
           language,
@@ -935,7 +934,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
 
       return {
         ...offline,
-        trustLabel: null, // Offline invariant: trustLabel stays null on fallback
+        trustLabel: offline.trustLabel, // "Needs review" if sensitive review rule fired, or null
         executionStatus,
         errorDetail,
         errorStatus,
@@ -1019,9 +1018,8 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       message,
       isHighRiskCondition
     );
-    // Offline invariant: offline replies ALWAYS carry trustLabel: null; review routing is carried
-    // via requiresDoctorReview, reviewReasons, enqueueing, and tags.
-    const trustLabel: "AI-generated" | "Needs review" | null = null;
+    // "Needs review" applies whenever a review rule fires, offline or not; otherwise trustLabel is null.
+    let trustLabel: "AI-generated" | "Needs review" | null = requiresReview ? "Needs review" : null;
     let finalRequiresReview = requiresReview;
     const finalReviewReasons: ReviewReasonCode[] = [...reviewReasons];
 
@@ -1044,11 +1042,13 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
     if (!safetyFilter.passed) {
       replyText = safetyFilter.sanitizedText;
       finalRequiresReview = true;
+      trustLabel = "Needs review";
       if (safetyFilter.reviewReasons) {
         finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
       }
     } else if (safetyFilter.requiresDoctorReview) {
       finalRequiresReview = true;
+      trustLabel = "Needs review";
       if (safetyFilter.reviewReasons) {
         finalReviewReasons.push(...(safetyFilter.reviewReasons as ReviewReasonCode[]));
       }
