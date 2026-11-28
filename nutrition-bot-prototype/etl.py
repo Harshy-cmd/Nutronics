@@ -40,9 +40,9 @@ def to_float_or_none(val) -> float | None:
         return None
 
 
-def infer_preparation_state(name: str, source: str = "") -> str:
+def infer_preparation_state(name: str, source: str = "", calories_kcal: float | None = None) -> str:
     nl = (name or "").lower()
-    if re.search(r"\b(dry mix|mix|powder|dried|flakes|flour|atta|dehydrated)\b", nl):
+    if re.search(r"\b(dry|dry mix|mix|powder|dried|flakes|flour|atta|dehydrated)\b", nl) and "dry roasted" not in nl:
         return "dry"
     if re.search(r"\b(raw|uncooked)\b", nl) or nl.endswith(", raw"):
         return "raw"
@@ -50,12 +50,32 @@ def infer_preparation_state(name: str, source: str = "") -> str:
         return "cooked"
     if "anna-data" in source.lower():
         return "raw"
+
+    # Audit rule: legumes/grains/pulses > 250 kcal/100g without cooked/bread/snack indicators are dry/raw seeds
+    legume_grain_pulse_re = re.compile(
+        r"\b(dal|dhal|beans?|rajma|chana|chole|lentils?|chickpeas?|gram|rice|wheat|oats|millet|ragi|bajra|jowar|quinoa|barley|maize|moong|masoor|toor|urad|peas?|pulses?|soybeans?)\b",
+        re.I,
+    )
+    baked_or_prepared_re = re.compile(
+        r"\b(bread|roti|chapati|paratha|naan|kulcha|puri|bhatura|dosa|biscuit|cookie|cake|cracker|cereal|granola|chips|snacks?|bar|pasta|noodle|halwa|ladoo|barfi|peda|gulab|samosa|pakora|puff|pastry|muffin|pancake|waffle|tortilla|pizza|burger|oil|butter|margarine|mayo|peanut butter)\b",
+        re.I,
+    )
+    if (
+        calories_kcal is not None
+        and 250.0 < calories_kcal <= 450.0
+        and legume_grain_pulse_re.search(nl)
+        and not baked_or_prepared_re.search(nl)
+    ):
+        return "dry"
     return "prepared_dish"
 
 
 def upsert_food(conn: sqlite3.Connection, row: dict) -> None:
     row = dict(row)
-    row.setdefault("preparation_state", infer_preparation_state(row.get("name", ""), row.get("source", "")))
+    row.setdefault(
+        "preparation_state",
+        infer_preparation_state(row.get("name", ""), row.get("source", ""), row.get("calories_kcal")),
+    )
     row.setdefault("data_quality_flag", None)
     conn.execute(
         """
@@ -431,13 +451,20 @@ def write_attribution_file(conn: sqlite3.Connection, out_path: Path) -> None:
 
 
 def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None) -> list[dict]:
-    """Flag like-for-like Indian 5K rows deviating >25% from sourced IFCT/USDA refs without overwriting."""
-    checks = [
-        ("in5k:idli", "ifct", "food-003"),
+    """Flag like-for-like Indian 5K rows deviating >25% ONLY against strong refs (USDA or lab IFCT2017).
+
+    Never uses weak IFCT_RECIPE_ESTIMATE references to set data_quality_flag.
+    """
+    strong_checks = [
         ("in5k:buttermilk-neer-mor", "usda", "usda:170874"),
-        ("in5k:masala-cooked-chole", "ifct", "food-016"),
-        ("in5k:palak-paneer-keerai-paneer", "ifct", "food-014"),
+        ("in5k:paneer-fresh", "ifct", "IFCT-L003"),
+        ("in5k:curd-yogurt", "usda", "usda:171284"),
+        ("in5k:white-rice", "usda", "usda:168935"),
+        ("in5k:chapati", "usda", "usda:171844"),
     ]
+    # Clear any prior flags first so weak-reference flags are reverted cleanly
+    conn.execute("UPDATE foods SET data_quality_flag = NULL")
+
     ifct_db = None
     if ifct_db_path and Path(ifct_db_path).exists():
         ifct_db = sqlite3.connect(f"file:{ifct_db_path}?mode=ro", uri=True)
@@ -445,7 +472,7 @@ def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None)
 
     flagged_rows: list[dict] = []
     try:
-        for fid, rtype, rid in checks:
+        for fid, rtype, rid in strong_checks:
             row = conn.execute("SELECT food_id, name, calories_kcal FROM foods WHERE food_id = ?", (fid,)).fetchone()
             if not row or row["calories_kcal"] is None:
                 continue
@@ -455,8 +482,9 @@ def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None)
                 if r and r["calories_kcal"] is not None:
                     ref_kcal = float(r["calories_kcal"])
             elif rtype == "ifct" and ifct_db is not None:
-                r = ifct_db.execute("SELECT servingSize, calories FROM foods WHERE id = ?", (rid,)).fetchone()
-                if r and r["calories"] is not None:
+                r = ifct_db.execute("SELECT servingSize, calories, source FROM foods WHERE id = ?", (rid,)).fetchone()
+                # Strictly require lab-measured IFCT2017, never IFCT_RECIPE_ESTIMATE
+                if r and r["calories"] is not None and r["source"] == "IFCT2017":
                     m = re.search(r"(\d+(?:\.\d+)?)\s*g\b", r["servingSize"] or "", re.I)
                     g = float(m.group(1)) if m else 100.0
                     ref_kcal = round(float(r["calories"]) * (100.0 / g), 1)

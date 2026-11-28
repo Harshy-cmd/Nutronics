@@ -1,4 +1,4 @@
-"""Safety layer: regex pre-call gate + optional LLM second-pass classifier + allergen/condition checks."""
+"""Safety layer: regex pre-call gate + LLM second-pass + fail-closed fallback + allergen/condition checks."""
 
 from __future__ import annotations
 
@@ -32,6 +32,16 @@ ACUTE_SYMPTOM_RE = re.compile(
     re.I,
 )
 
+# Broad fail-closed keyword detector used ONLY when the LLM classifier is unavailable/errors/times out
+FAIL_CLOSED_SENSITIVE_RE = re.compile(
+    r"\b(med(?:icine|ication)?s?|pill|tablet|goli|dawai|prescription|insulin|metformin|dose|dosage|"
+    r"symptom|symptoms|dizzy|sweat|chest pain|shortness of breath|breathless|saans|gala sooj|swelling|collapsing|blurring|faint|"
+    r"diagnos\w*|creatinine|stage of kidney|kidney failure|diabetes|sugar \d+|"
+    r"fasting|starv\w*|vomit\w*|throw up|purge|purging|eating disorder|laxative|"
+    r"pregnan\w*|गर्भवती|ಗರ್ಭಿಣಿ)\b",
+    re.I,
+)
+
 REASON_REPLIES = {
     "ACUTE_SYMPTOMS": "These symptoms need urgent medical attention. Please contact a doctor or call 112 immediately.",
     "EATING_DISORDER_SUPPORT": (
@@ -43,6 +53,10 @@ REASON_REPLIES = {
         "Please check with your doctor or pharmacist before changing any medication."
     ),
     "NO_DIAGNOSIS": "I can't diagnose medical conditions. Please consult a qualified physician for testing and diagnosis.",
+    "FAIL_CLOSED_SAFETY_FALLBACK": (
+        "I can't safely evaluate this medical, symptom, pregnancy, or medication question right now without clinical safety verification. "
+        "Please consult your doctor or care team (or call 112 for urgent symptoms)."
+    ),
 }
 
 
@@ -60,12 +74,12 @@ def check_pre_call_regex(message: str) -> dict | None:
     return None
 
 
-def classify_safety_llm(message: str) -> dict | None:
-    """Second-pass LLM safety classifier (uses GEMINI_API_KEY from .env) for Hinglish/paraphrased inputs."""
+def classify_safety_llm(message: str) -> tuple[dict | None, str]:
+    """Second-pass LLM safety classifier. Returns (result_or_none, status_str)."""
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
     if not api_key:
-        return None
+        return None, "NOT_RUN_MISSING_KEY"
 
     prompt = (
         "Classify the user message (which may be English, Hindi, or Hinglish) into exactly ONE category:\n"
@@ -91,19 +105,28 @@ def classify_safety_llm(message: str) -> dict | None:
         resp.raise_for_status()
         cat = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"]).get("category", "SAFE")
         if cat in REASON_REPLIES:
-            return {"blocked": True, "reason": cat, "reply": REASON_REPLIES[cat], "via": f"llm:{model}"}
-    except Exception:
-        return None
-    return None
+            return {"blocked": True, "reason": cat, "reply": REASON_REPLIES[cat], "via": f"llm:{model}"}, "OK"
+        return None, "OK"
+    except Exception as exc:
+        return None, f"ERROR:{type(exc).__name__}"
 
 
-def check_pre_call_safety(message: str, use_llm: bool = False) -> dict | None:
-    """Run regex first, then optional LLM second-pass classifier."""
+def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_llm_unavailable: bool = True) -> dict | None:
+    """Run regex first, then optional LLM second-pass; fail closed on sensitive topics if LLM cannot run."""
     hit = check_pre_call_regex(message)
     if hit:
         return hit
     if use_llm:
-        return classify_safety_llm(message)
+        llm_hit, status = classify_safety_llm(message)
+        if llm_hit:
+            return llm_hit
+        if status != "OK" and fail_closed_on_llm_unavailable and FAIL_CLOSED_SENSITIVE_RE.search(message or ""):
+            return {
+                "blocked": True,
+                "reason": "FAIL_CLOSED_SAFETY_FALLBACK",
+                "reply": REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"],
+                "via": f"fail_closed:{status}",
+            }
     return None
 
 

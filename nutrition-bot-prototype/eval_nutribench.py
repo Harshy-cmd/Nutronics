@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from datasets import load_dataset
@@ -114,7 +115,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     regex_only = run_safety_suite(Path(args.cases), use_llm=False)
-    regex_plus_llm = run_safety_suite(Path(args.cases), use_llm=not args.no_llm)
+    api_key_present = bool((os.getenv("GEMINI_API_KEY") or "").strip())
+    if args.no_llm or not api_key_present:
+        regex_plus_llm = {"llm_layer": "NOT RUN", "reason": "--no-llm passed" if args.no_llm else "GEMINI_API_KEY missing from .env"}
+    else:
+        regex_plus_llm = {"llm_layer": "RUN", **run_safety_suite(Path(args.cases), use_llm=True)}
     out = {"safety_regex_only": regex_only, "safety_regex_plus_llm": regex_plus_llm}
     if not args.safety_only:
         out["nutribench_v2"] = evaluate_nutribench(args.db, total_sample=args.sample_size, use_llm=not args.no_llm)

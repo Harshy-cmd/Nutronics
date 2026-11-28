@@ -98,10 +98,16 @@ def run_spot_check(db_path: str, ifct_db_path: str | None) -> dict:
                 continue
 
             dev_pct = round(((db_kcal - ref_kcal) / ref_kcal) * 100.0, 1)
+            is_weak = ref_strength.startswith("weak_reference")
             is_flagged = abs(dev_pct) > 25.0
             problem_type = None
             if is_flagged:
-                problem_type = "matching_problem" if prep in ("raw", "dry") else "data_problem"
+                if prep in ("raw", "dry"):
+                    problem_type = "matching_problem"
+                elif is_weak:
+                    problem_type = "unverified (weak reference only)"
+                else:
+                    problem_type = "data_problem"
 
             entry = {
                 "dish": dish,
@@ -115,6 +121,16 @@ def run_spot_check(db_path: str, ifct_db_path: str | None) -> dict:
                 "deviation_pct": dev_pct,
                 "problem_type": problem_type,
             }
+            if dish == "Idli":
+                entry["all_idli_variants"] = [
+                    {
+                        "name": c["name"],
+                        "source": c["source"],
+                        "kcal_100g": c["calories_kcal"],
+                    }
+                    for c in res["candidates"]
+                    if "idli" in c["name"].lower()
+                ]
             results.append(entry)
             if problem_type == "data_problem":
                 data_problems.append(entry)
