@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS foods (
     diet_type TEXT,
     preparation_state TEXT NOT NULL DEFAULT 'prepared_dish',
     is_plain_ingredient INTEGER NOT NULL DEFAULT 0,
+    provenance TEXT NOT NULL DEFAULT 'other',
     data_quality_flag TEXT,
     serving_label TEXT,
     serving_g REAL,
@@ -56,6 +57,8 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
         conn.execute("ALTER TABLE foods ADD COLUMN preparation_state TEXT NOT NULL DEFAULT 'prepared_dish'")
     if "is_plain_ingredient" not in cols:
         conn.execute("ALTER TABLE foods ADD COLUMN is_plain_ingredient INTEGER NOT NULL DEFAULT 0")
+    if "provenance" not in cols:
+        conn.execute("ALTER TABLE foods ADD COLUMN provenance TEXT NOT NULL DEFAULT 'other'")
     if "data_quality_flag" not in cols:
         conn.execute("ALTER TABLE foods ADD COLUMN data_quality_flag TEXT")
     conn.commit()

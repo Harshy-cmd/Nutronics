@@ -108,6 +108,62 @@ def run_regression_tests(db_path: str) -> None:
             print(f"PASS held-out '{ing}' -> {top['name']} ({top['source']})")
     print(f"HELD_OUT_SUMMARY: {len(held_out_40) - len(held_out_failures)}/{len(held_out_40)} passed; {len(held_out_failures)} failures")
 
+    # 6. NEW held-out 40 ingredients and 20 dishes (unseen)
+    new_held_out_ingredients_40 = [
+        "Asparagus", "Basil", "Bell Pepper", "Black Beans", "Brinjal", "Brown Sugar", "Buckwheat", "Butter",
+        "Cantaloupe", "Cardamom", "Cashew", "Chia Seeds", "Chili Pepper", "Corn", "Cottage Cheese", "Cranberries",
+        "Cumin", "Eggplant", "Fennel Seeds", "Ghee", "Ginger Root", "Grapefruit", "Green Peas", "Hazelnuts",
+        "Jaggery", "Kale", "Kidney Beans", "Lime", "Mint", "Mustard Seeds", "Nutmeg", "Olive Oil",
+        "Paprika", "Pecans", "Pistachios", "Plum", "Pomegranate", "Pumpkin Seeds", "Quinoa", "Turmeric",
+    ]
+    new_ing_failures = []
+    for ing in new_held_out_ingredients_40:
+        res = search_foods(db_path, ing, limit=3)
+        if not res["candidates"]:
+            new_ing_failures.append((ing, "NO_CANDIDATES"))
+            print(f"FAIL new-ing '{ing}' -> NO_CANDIDATES")
+            continue
+        top = res["candidates"][0]
+        nl = top["name"].lower()
+        if any(bad in nl for bad in ("pancake", "bread", "dal", "sambar", "kootu", "rasam", "naan", "chutney", "salad", "curry", "pie", "cake", "cookies", "muffin")):
+            new_ing_failures.append((ing, f"{top['name']} ({top['source']})"))
+            print(f"FAIL new-ing '{ing}' -> {top['name']} ({top['source']})")
+        else:
+            print(f"PASS new-ing '{ing}' -> {top['name']} ({top['source']})")
+    print(f"NEW_ING_40_SUMMARY: {len(new_held_out_ingredients_40) - len(new_ing_failures)}/{len(new_held_out_ingredients_40)} passed; {len(new_ing_failures)} failures")
+
+    new_held_out_dishes_20 = [
+        "Aloo Gobi", "Aloo Paratha", "Biryani", "Butter Chicken", "Chana Masala",
+        "Dal Makhani", "Dal Tadka", "Dhokla", "Dosa", "Idli",
+        "Masala Dosa", "Matar Paneer", "Palak Paneer", "Pani Puri", "Pav Bhaji",
+        "Poha", "Pongal", "Pulao", "Samosa", "Upma",
+    ]
+    new_dish_failures = []
+    for dish in new_held_out_dishes_20:
+        res = search_foods(db_path, dish, limit=3)
+        if not res["candidates"]:
+            new_dish_failures.append((dish, "NO_CANDIDATES"))
+            print(f"FAIL new-dish '{dish}' -> NO_CANDIDATES")
+            continue
+        top = res["candidates"][0]
+        d_toks = [t for t in dish.lower().split() if len(t) >= 2]
+        nl = top["name"].lower()
+        if not all(t in nl for t in d_toks) or top.get("preparation_state") == "dry":
+            new_dish_failures.append((dish, f"{top['name']} (prep={top.get('preparation_state')})"))
+            print(f"FAIL new-dish '{dish}' -> {top['name']} (prep={top.get('preparation_state')})")
+        else:
+            print(f"PASS new-dish '{dish}' -> {top['name']} ({top['source']})")
+    print(f"NEW_DISH_20_SUMMARY: {len(new_held_out_dishes_20) - len(new_dish_failures)}/{len(new_held_out_dishes_20)} passed; {len(new_dish_failures)} failures")
+
+    # 7. Micronutrient preference check for CKD/hypertension
+    micro_res = search_foods(db_path, "Spinach", limit=3, prefer_micronutrients=True)
+    assert micro_res["candidates"], "No candidates for Spinach with prefer_micronutrients=True"
+    top_m = micro_res["candidates"][0]
+    assert any(top_m.get(k) is not None for k in ("potassium_mg", "phosphorus_mg", "sodium_mg")), (
+        f"Expected potassium/phosphorus/sodium for Spinach with prefer_micronutrients=True, got {top_m}"
+    )
+    print(f"PASS prefer_micronutrients=True Spinach -> {top_m['name']} ({top_m['source']}) | note={micro_res.get('micronutrient_fallback_note')}")
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

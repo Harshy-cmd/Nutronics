@@ -14,26 +14,45 @@ from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 
 ITEM_GRAM_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\s+(?:of\s+)?([A-Za-z][A-Za-z\s,-]{1,45}?)(?=,|\.| and |\band\b|\bfor\b|$)",
+    r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\s+(?:of\s+)?([A-Za-z][A-Za-z\s,-]{1,60}?)(?=,|\.| and |\band\b|\bor\b|\bfor\b|\bif\b|\bwith\b|\bwhile\b|\bokay\b|$)",
     re.I,
 )
 GENERIC_GRAM_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:g|grams?)\b", re.I)
 
 
+def _clean_food_phrase(phrase: str) -> str:
+    s = (phrase or "").strip(" ?.,!")
+    # Strip trailing condition/allergy/drug clauses
+    s = re.sub(
+        r"\b(?:if i have|for someone with|with a|with|while taking|okay with|safe for me|safe for|during)\b.*$",
+        "",
+        s,
+        flags=re.I,
+    )
+    # Strip leading question/nutrition prefixes repeatedly
+    for _ in range(3):
+        s = re.sub(
+            r"^\s*(?:what is in|what is|how many calories in|nutrition facts for|nutrition facts|nutrition info for|nutrition in|nutrition for|nutrition of|macros for|macros in|macros of|calories in|calories for|can i eat|is|are|tell me about|give me)\b",
+            "",
+            s,
+            flags=re.I,
+        ).strip(" ?.,!")
+    # Strip trailing filler nouns like 'nutrition' or 'macros'
+    s = re.sub(r"\b(?:nutrition facts|nutrition|macros|calories|safe)\s*$", "", s, flags=re.I).strip(" ?.,!")
+    return " ".join(s.split())
+
+
 def regex_parse_items(text: str) -> list[dict]:
     items = []
     for grams_str, phrase in ITEM_GRAM_RE.findall(text or ""):
-        items.append({"food_name": phrase.strip(" ,."), "grams": float(grams_str)})
+        cleaned = _clean_food_phrase(phrase)
+        if cleaned:
+            items.append({"food_name": cleaned, "grams": float(grams_str)})
     if not items and text.strip():
         m = GENERIC_GRAM_RE.search(text)
-        grams = float(m.group(1)) if m else None
-        cleaned = re.sub(
-            r"\b(how many|what is|calories in|nutrition of|can i eat|grams? of|\d+(?:\.\d+)?\s*(?:g|grams?))\b",
-            " ",
-            text,
-            flags=re.I,
-        )
-        cleaned = " ".join(cleaned.split())
+        grams = float(m.group(1)) if m else 100.0
+        cleaned = re.sub(r"\b\d+(?:\.\d+)?\s*(?:g|grams?)\s*(?:of\s*)?", " ", text, flags=re.I)
+        cleaned = _clean_food_phrase(cleaned)
         if cleaned:
             items.append({"food_name": cleaned, "grams": grams})
     return items

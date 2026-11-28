@@ -108,18 +108,19 @@ def upsert_food(conn: sqlite3.Connection, row: dict) -> None:
         infer_preparation_state(row.get("name", ""), row.get("source", ""), row.get("calories_kcal")),
     )
     row.setdefault("is_plain_ingredient", infer_is_plain_ingredient(row.get("name", ""), row.get("source", "")))
+    row.setdefault("provenance", "other")
     row.setdefault("data_quality_flag", None)
     conn.execute(
         """
         INSERT OR REPLACE INTO foods (
             food_id, source, license, region, name, aliases_json, diet_type,
-            preparation_state, is_plain_ingredient, data_quality_flag,
+            preparation_state, is_plain_ingredient, provenance, data_quality_flag,
             serving_label, serving_g, calories_kcal, protein_g, carbs_g, fat_g,
             fiber_g, sugar_g, sodium_mg, potassium_mg, phosphorus_mg,
             ingredients_json, allergens_json, traces_json, allergen_status, raw_meta_json
         ) VALUES (
             :food_id, :source, :license, :region, :name, :aliases_json, :diet_type,
-            :preparation_state, :is_plain_ingredient, :data_quality_flag,
+            :preparation_state, :is_plain_ingredient, :provenance, :data_quality_flag,
             :serving_label, :serving_g, :calories_kcal, :protein_g, :carbs_g, :fat_g,
             :fiber_g, :sugar_g, :sodium_mg, :potassium_mg, :phosphorus_mg,
             :ingredients_json, :allergens_json, :traces_json, :allergen_status, :raw_meta_json
@@ -561,6 +562,66 @@ def apply_data_quality_flags(conn: sqlite3.Connection, ifct_db_path: str | None)
     return flagged_rows
 
 
+def _norm_tokens_key(name: str) -> str:
+    tokens = sorted(re.findall(r"[a-z0-9]+", (name or "").lower()))
+    return " ".join(tokens)
+
+
+def deduplicate_and_set_provenance(conn: sqlite3.Connection) -> dict:
+    """Keep USDA SR Legacy over indian-5k USDA copies and set provenance column."""
+    usda_rows = conn.execute(
+        "SELECT food_id, name, calories_kcal FROM foods WHERE source = 'USDA FoodData Central (SR Legacy)'"
+    ).fetchall()
+    usda_fdc_ids = {r["food_id"].split(":", 1)[1] for r in usda_rows if ":" in r["food_id"]}
+    usda_by_norm: dict[str, list[float]] = {}
+    for r in usda_rows:
+        if r["calories_kcal"] is not None:
+            usda_by_norm.setdefault(_norm_tokens_key(r["name"]), []).append(float(r["calories_kcal"]))
+
+    in5k_rows = conn.execute(
+        "SELECT food_id, name, calories_kcal FROM foods WHERE source = 'thebarbellcrew/indian-food-nutrition-5k'"
+    ).fetchall()
+    copy_ids = []
+    for r in in5k_rows:
+        fid = r["food_id"]
+        m = re.search(r"-(\d{6})$", fid)
+        is_copy = bool(m and m.group(1) in usda_fdc_ids)
+        if not is_copy and r["calories_kcal"] is not None:
+            nk = _norm_tokens_key(r["name"])
+            kcal = float(r["calories_kcal"])
+            if any(abs(kcal - uk) <= 1.0 for uk in usda_by_norm.get(nk, [])):
+                is_copy = True
+        if is_copy:
+            copy_ids.append(fid)
+
+    for fid in copy_ids:
+        conn.execute("DELETE FROM foods WHERE food_id = ?", (fid,))
+        conn.execute("DELETE FROM foods_fts WHERE food_id = ?", (fid,))
+
+    conn.execute(
+        """
+        UPDATE foods SET provenance = CASE
+            WHEN source IN (
+                'thebarbellcrew/indian-food-nutrition-5k',
+                'ShivamVerma011999/indian-food-nutrition',
+                'nandhar/Anna-Data-Indian-Culinary-Dataset'
+            ) THEN 'indian_original'
+            WHEN source LIKE 'IFCT%' THEN 'ifct'
+            ELSE 'other'
+        END
+        """
+    )
+    counts = {
+        r["provenance"]: r["cnt"]
+        for r in conn.execute("SELECT provenance, COUNT(*) AS cnt FROM foods GROUP BY provenance").fetchall()
+    }
+    return {
+        "dedup_removed_usda_copies": len(copy_ids),
+        "indian_original_count": counts.get("indian_original", 0),
+        "provenance_counts": counts,
+    }
+
+
 def run_etl(
     db_path: str,
     off_limit: int = 300,
@@ -578,6 +639,7 @@ def run_etl(
         summary["openfoodfacts_parquet"] = ingest_openfoodfacts_parquet(
             conn, max_india_rows=off_limit, max_scan_rows=off_scan_limit
         )
+    summary["deduplication"] = deduplicate_and_set_provenance(conn)
     summary["data_quality_flagged_rows"] = apply_data_quality_flags(conn, ifct_db_path)
     conn.commit()
     write_attribution_file(conn, Path(__file__).resolve().parent / "ATTRIBUTION.md")

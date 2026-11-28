@@ -1,4 +1,4 @@
-"""Deterministic nutrition lookup and portion math tools using ETL-computed is_plain_ingredient."""
+"""Deterministic nutrition lookup and portion math tools using unified scoring and micronutrient fallback."""
 
 from __future__ import annotations
 
@@ -26,63 +26,92 @@ def _connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
-def _rank_candidate(cand: dict, query: str) -> tuple:
-    """Rank candidates: exact name/slash-part first -> is_plain_ingredient -> prep_state -> shorter name.
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", (text or "").lower())
 
-    Does NOT demote rows solely for DEVIATION_GT_25PCT.
+
+def _token_matches(q_tok: str, name_tokens: set[str]) -> bool:
+    if q_tok in name_tokens:
+        return True
+    if q_tok.endswith("s") and q_tok[:-1] in name_tokens:
+        return True
+    if (q_tok + "s") in name_tokens or (q_tok + "es") in name_tokens:
+        return True
+    return False
+
+
+def _source_rank(source: str) -> int:
+    sl = (source or "").lower()
+    if "anna-data" in sl or "indian-food-nutrition" in sl:
+        return 0
+    if "usda" in sl:
+        return 1
+    return 2
+
+
+def _rank_candidate(cand: dict, query: str) -> tuple:
+    """Single unified scoring function:
+    1. Exact name match (or slash-part / comma-head exact match)
+    2. All query tokens present with fewest extra tokens
+    3. Plain-ingredient or cooked-dish preference by query type
+    4. Source preference (Indian local -> USDA -> OpenFoodFacts)
     """
     ql = query.lower().strip()
+    q_tokens = _tokens(ql)
     name = (cand.get("name") or "").strip()
     nl = name.lower()
+    n_tokens = _tokens(nl)
+    n_token_set = set(n_tokens)
     slash_parts = [p.strip() for p in nl.split("/") if p.strip()]
     comma_head = nl.split(",")[0].strip()
     aliases = [str(a).lower().strip() for a in json.loads(cand.get("aliases_json") or "[]")]
 
-    if nl == ql or ql in slash_parts:
-        tier = 0
+    # 1. Exact name match
+    if nl == ql or ql in slash_parts or ql in aliases:
+        exact_rank = 0
     elif comma_head == ql or comma_head == ql + "s" or comma_head == ql + "es":
-        tier = 1
-    elif nl.startswith(ql + " ") or nl.startswith(ql + "(") or nl.startswith(ql + "/") or nl.startswith(ql + ","):
-        tier = 2
-    elif re.search(rf"\b{re.escape(ql)}\b", nl):
-        tier = 3
-    elif ql in nl:
-        tier = 4
-    elif ql in aliases:
-        tier = 5
+        exact_rank = 1
     else:
-        tier = 6
+        exact_rank = 2
 
+    # 2. All query tokens present with fewest extra tokens
+    all_present = 0 if (q_tokens and all(_token_matches(t, n_token_set) for t in q_tokens)) else 1
+    extra_tokens = max(0, len(n_tokens) - len(q_tokens)) if all_present == 0 else len(n_tokens)
+
+    # 3. Plain-ingredient or cooked-dish preference by query type
     wants_raw_or_dry = bool(re.search(r"\b(raw|dry|powder|flour|mix)\b", ql))
+    wants_salad = "salad" in ql
     wants_canned = "canned" in ql
     prep = cand.get("preparation_state") or "prepared_dish"
     is_plain = int(cand.get("is_plain_ingredient") or 0)
 
-    # Exact match (tier 0) always wins; dry rows never outrank cooked/prepared/raw unless user asked for dry/raw
     dry_penalty = 1 if (prep == "dry" and not wants_raw_or_dry) else 0
-    plain_pref = 0 if (is_plain == 1 and tier <= 3) else 1
-    # For non-plain queries (e.g. Rajma, Chole, Dal), prefer cooked/prepared over raw/dry
-    if is_plain == 1:
-        prep_penalty = 1 if prep == "dry" else 0
-    else:
-        prep_penalty = 0 if (wants_raw_or_dry or prep in ("cooked", "prepared_dish")) else 1
+    salad_penalty = 1 if ("salad" in n_token_set and not wants_salad) else 0
+    canned_penalty = 1 if (not wants_canned and re.search(r"\b(canned|frozen|unenriched)\b", nl)) else 0
+    state_pref = 0 if (is_plain == 1 or prep in ("cooked", "prepared_dish")) else 1
 
-    ingredient_penalty = 1 if (not wants_canned and re.search(r"\b(canned|frozen|unenriched|mature seeds)\b", nl)) else 0
-    region_pref = 0 if cand.get("region") == "IN" else 1
+    # 4. Source preference
+    src_rank = _source_rank(cand.get("source", ""))
+
     return (
-        0 if tier == 0 else 1,
+        exact_rank,
+        all_present,
         dry_penalty,
-        plain_pref if tier <= 3 else 1,
-        tier,
-        prep_penalty,
-        ingredient_penalty,
+        salad_penalty,
+        extra_tokens,
+        state_pref,
+        canned_penalty,
+        src_rank,
         len(nl),
-        region_pref,
         nl,
     )
 
 
-def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
+def _has_ckd_htn_micronutrients(row: dict) -> bool:
+    return any(row.get(k) is not None for k in ("potassium_mg", "phosphorus_mg", "sodium_mg"))
+
+
+def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronutrients: bool = False) -> dict:
     """Search canonical foods, excluding SOURCE_CATEGORY_MISLABELED rows."""
     q = (query or "").strip()
     if not q:
@@ -97,8 +126,9 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
         like_rows = conn.execute(
             """
             SELECT food_id, name, aliases_json, region, source, license, preparation_state,
-                   is_plain_ingredient, data_quality_flag, serving_label, serving_g,
-                   calories_kcal, protein_g, carbs_g, fat_g, allergen_status
+                   is_plain_ingredient, provenance, data_quality_flag, serving_label, serving_g,
+                   calories_kcal, protein_g, carbs_g, fat_g, sodium_mg, potassium_mg, phosphorus_mg,
+                   allergen_status
             FROM foods
             WHERE (lower(name) LIKE lower(?) OR lower(aliases_json) LIKE lower(?))
               AND COALESCE(data_quality_flag, '') != 'SOURCE_CATEGORY_MISLABELED'
@@ -116,9 +146,10 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
                 fts_rows = conn.execute(
                     """
                     SELECT f.food_id, f.name, f.aliases_json, f.region, f.source, f.license,
-                           f.preparation_state, f.is_plain_ingredient, f.data_quality_flag,
+                           f.preparation_state, f.is_plain_ingredient, f.provenance, f.data_quality_flag,
                            f.serving_label, f.serving_g, f.calories_kcal, f.protein_g,
-                           f.carbs_g, f.fat_g, f.allergen_status
+                           f.carbs_g, f.fat_g, f.sodium_mg, f.potassium_mg, f.phosphorus_mg,
+                           f.allergen_status
                     FROM foods_fts fts
                     JOIN foods f ON f.food_id = fts.food_id
                     WHERE foods_fts MATCH ?
@@ -133,7 +164,20 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
             except sqlite3.OperationalError:
                 pass
 
-        ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, q))[:limit]
+        all_ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, q))
+        micronutrient_fallback_note = None
+        if prefer_micronutrients and all_ranked and not _has_ckd_htn_micronutrients(all_ranked[0]):
+            orig_source = all_ranked[0]["source"]
+            for idx, cand in enumerate(all_ranked[1:], start=1):
+                if _has_ckd_htn_micronutrients(cand) and _rank_candidate(cand, q)[1] == 0:
+                    all_ranked.insert(0, all_ranked.pop(idx))
+                    micronutrient_fallback_note = (
+                        f"Switched from {orig_source} (missing potassium/phosphorus/sodium) "
+                        f"to {cand['source']} ({cand['name']})."
+                    )
+                    break
+
+        ranked = all_ranked[:limit]
         for c in ranked:
             c.pop("aliases_json", None)
 
@@ -144,15 +188,21 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5) -> dict:
         top_prep = ranked[0].get("preparation_state")
         top_plain = int(ranked[0].get("is_plain_ingredient") or 0)
         if top_prep in ("raw", "dry") and not wants_raw_or_dry and top_plain == 0:
-            return {
+            out = {
                 "status": "RAW_OR_DRY_ONLY",
                 "preparation_warning": f"Only a {top_prep} entry ('{ranked[0]['name']}') is available; cooked values differ.",
                 "candidates": ranked,
             }
+            if micronutrient_fallback_note:
+                out["micronutrient_fallback_note"] = micronutrient_fallback_note
+            return out
 
         exact = ranked[0]["name"].lower() == q.lower()
         status = "EXACT" if (exact or len(ranked) == 1) else "AMBIGUOUS"
-        return {"status": status, "candidates": ranked}
+        out = {"status": status, "candidates": ranked}
+        if micronutrient_fallback_note:
+            out["micronutrient_fallback_note"] = micronutrient_fallback_note
+        return out
     finally:
         conn.close()
 
@@ -178,6 +228,7 @@ def get_food_nutrition(db_path: str | Path, food_id: str, grams: float | None = 
             "source": r["source"],
             "license": r["license"],
             "region": r["region"],
+            "provenance": r["provenance"],
             "preparation_state": r["preparation_state"],
             "is_plain_ingredient": bool(r["is_plain_ingredient"]),
             "data_quality_flag": r["data_quality_flag"],

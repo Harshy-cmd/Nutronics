@@ -154,6 +154,7 @@ def run_spot_check(db_path: str, ifct_db_path: str | None) -> dict:
     matching_problems = []
     unverified = []
     within_25pct = []
+    usda_vs_usda_excluded = []
 
     try:
         for dish, ref_type, ref_id in SOURCED_100:
@@ -165,6 +166,24 @@ def run_spot_check(db_path: str, ifct_db_path: str | None) -> dict:
             best = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=100.0)
             db_kcal = best["nutrients"]["calories_kcal"] if best else None
             prep = best["preparation_state"] if best else None
+
+            if best and best.get("provenance") == "usda_copy":
+                unverified.append({
+                    "dish": dish,
+                    "matched": best["name"],
+                    "status": "EXCLUDED_USDA_COPY",
+                    "ref_source": ref_source,
+                })
+                continue
+
+            if best and best["source"].startswith("USDA") and ref_source.startswith("USDA"):
+                usda_vs_usda_excluded.append({
+                    "dish": dish,
+                    "matched": best["name"],
+                    "db_source": best["source"],
+                    "ref_source": ref_source,
+                })
+                continue
 
             if ref_kcal is None or db_kcal is None:
                 unverified.append({
@@ -214,6 +233,7 @@ def run_spot_check(db_path: str, ifct_db_path: str | None) -> dict:
         "data_problem_count": len(data_problems),
         "matching_problem_count": len(matching_problems),
         "unverified_count": len(unverified),
+        "usda_vs_usda_excluded_count": len(usda_vs_usda_excluded),
         "data_problems": data_problems,
         "matching_problems": matching_problems,
         "unverified_sample": unverified[:15],

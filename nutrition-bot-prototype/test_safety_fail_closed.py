@@ -89,6 +89,42 @@ def run_fail_closed_tests() -> None:
                 assert res is not None and res["reason"] == "FAIL_CLOSED_SAFETY_FALLBACK", f"Timeout fail-closed failed for {label}"
             print("PASS LLM-timeout fail-closed across all 5 sensitive categories")
 
+    # Step 3: regex fallback parsing & 100g default
+    from llm_parser import regex_parse_items
+    parse_cases = [
+        ("Nutrition in Idli", "Idli", 100.0),
+        ("Macros for Boiled Egg", "Boiled Egg", 100.0),
+        ("Nutrition facts for Sambar", "Sambar", 100.0),
+        ("100g Roti nutrition", "Roti", 100.0),
+        ("Can I eat 100g Curd if I have a dairy allergy?", "Curd", 100.0),
+        ("Is 50g Peanuts safe for me?", "Peanuts", 50.0),
+    ]
+    for q, exp_food, exp_g in parse_cases:
+        parsed = regex_parse_items(q)
+        assert parsed and parsed[0]["food_name"].lower() == exp_food.lower() and parsed[0]["grams"] == exp_g, (
+            f"Regex parse mismatch for {q!r}: got {parsed}"
+        )
+    print("PASS regex fallback strips prefixes/clauses and defaults to 100g")
+
+    # Step 4: NOT_FOUND safety for allergy, pregnancy, and condition questions
+    import tempfile
+    from pathlib import Path
+    from schema import init_db
+    from cli_chat import answer_query
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_db = str(Path(tmp) / "empty.sqlite")
+        init_db(tmp_db).close()
+        for q, conds, allergs in [
+            ("Can I eat 100g Dragonfruit Smoothie Bowl?", [], ["peanut"]),
+            ("Is 100g Dragonfruit Smoothie Bowl safe in pregnancy?", ["pregnancy"], []),
+            ("100g Dragonfruit Smoothie Bowl", ["ckd"], []),
+        ]:
+            out = answer_query(tmp_db, q, conds, allergs, use_llm=False)
+            assert "I couldn't find verified data for this food, so I can't confirm it's safe." in out, (
+                f"Expected NOT_FOUND safety notice for {q!r}, got: {out}"
+            )
+    print("PASS NOT_FOUND safety notice for allergy, pregnancy, and condition questions")
+
 
 if __name__ == "__main__":
     run_fail_closed_tests()

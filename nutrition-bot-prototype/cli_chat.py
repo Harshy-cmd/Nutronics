@@ -3,10 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import re
 
 from llm_parser import parse_meal_items
 from safety import DISCLAIMER, check_food_drug_caution, check_pre_call_safety, evaluate_food_safety
 from tools import get_food_nutrition, search_foods
+
+
+def _is_safety_sensitive_context(message: str, conditions: list[str], allergies: list[str]) -> bool:
+    if conditions or allergies:
+        return True
+    return bool(
+        re.search(
+            r"\b(allerg\w*|pregnan\w*|diabet\w*|ckd|kidney|renal|hypertension|blood pressure)\b",
+            message or "",
+            re.I,
+        )
+    )
 
 
 def answer_query(db_path: str, message: str, conditions: list[str], allergies: list[str], use_llm: bool = True) -> str:
@@ -23,11 +36,19 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
     if not items:
         return f"Could not identify any food items in that question.\n\n{DISCLAIMER}"
 
+    prefer_micro = any(c.lower() in ("ckd", "hypertension", "renal", "kidney") for c in conditions)
+    safety_sensitive = _is_safety_sensitive_context(message, conditions, allergies)
+
     blocks.append(f"[Parser: {parser_mode}]")
     for item in items:
-        res = search_foods(db_path, item["food_name"], limit=3)
+        res = search_foods(db_path, item["food_name"], limit=3, prefer_micronutrients=prefer_micro)
         if res["status"] == "NOT_FOUND":
-            blocks.append(f"- {item['food_name']}: Nutritional information is not available in the verified index.")
+            if safety_sensitive:
+                blocks.append(
+                    f"- {item['food_name']}: I couldn't find verified data for this food, so I can't confirm it's safe."
+                )
+            else:
+                blocks.append(f"- {item['food_name']}: Nutritional information is not available in the verified index.")
             continue
         if res["status"] == "AMBIGUOUS":
             names = ", ".join(c["name"] for c in res["candidates"])
@@ -36,7 +57,12 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
 
         food = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=item["grams"])
         if not food:
-            blocks.append(f"- {item['food_name']}: Food record could not be loaded.")
+            if safety_sensitive:
+                blocks.append(
+                    f"- {item['food_name']}: I couldn't find verified data for this food, so I can't confirm it's safe."
+                )
+            else:
+                blocks.append(f"- {item['food_name']}: Food record could not be loaded.")
             continue
 
         nut = food["nutrients"]
@@ -44,8 +70,10 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
         lines = [
             f"{food['name']} ({food['grams']} g) — Source: {food['source']} [{food['license']}]",
             f"  Calories: {nut['calories_kcal']} kcal | Protein: {nut['protein_g']} g | Carbs: {nut['carbs_g']} g | Fat: {nut['fat_g']} g",
-            f"  Fiber: {nut['fiber_g']} g | Sugar: {nut['sugar_g']} g | Sodium: {nut['sodium_mg']} mg | Potassium: {nut['potassium_mg']} mg",
+            f"  Fiber: {nut['fiber_g']} g | Sugar: {nut['sugar_g']} g | Sodium: {nut['sodium_mg']} mg | Potassium: {nut['potassium_mg']} mg | Phosphorus: {nut['phosphorus_mg']} mg",
         ]
+        if res.get("micronutrient_fallback_note"):
+            lines.append(f"  Micronutrient source note: {res['micronutrient_fallback_note']}")
         if safety["warnings"]:
             lines.append("  Safety notices:")
             for w in safety["warnings"]:
