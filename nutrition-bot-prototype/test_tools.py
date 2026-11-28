@@ -116,6 +116,22 @@ def run_regression_tests(db_path: str) -> None:
         "Jaggery", "Kale", "Kidney Beans", "Lime", "Mint", "Mustard Seeds", "Nutmeg", "Olive Oil",
         "Paprika", "Pecans", "Pistachios", "Plum", "Pomegranate", "Pumpkin Seeds", "Quinoa", "Turmeric",
     ]
+    def _is_non_plain_hit(query: str, top: dict) -> bool:
+        ql = query.lower()
+        nl = top["name"].lower()
+        strict_bad = (
+            "pancake", "bread", "dal", "sambar", "kootu", "rasam", "naan", "chutney",
+            "salad", "curry", "pie", "cake", "cookies", "muffin", "snacks", "granola",
+            "omelette", "bar", "candy", "candies",
+        )
+        if any(bad in nl for bad in strict_bad):
+            return True
+        if "butter" in nl and "butter" not in ql:
+            return True
+        if "oil" in nl and "oil" not in ql:
+            return True
+        return int(top.get("is_plain_ingredient") or 0) == 0
+
     new_ing_failures = []
     for ing in new_held_out_ingredients_40:
         res = search_foods(db_path, ing, limit=3)
@@ -124,13 +140,36 @@ def run_regression_tests(db_path: str) -> None:
             print(f"FAIL new-ing '{ing}' -> NO_CANDIDATES")
             continue
         top = res["candidates"][0]
-        nl = top["name"].lower()
-        if any(bad in nl for bad in ("pancake", "bread", "dal", "sambar", "kootu", "rasam", "naan", "chutney", "salad", "curry", "pie", "cake", "cookies", "muffin")):
+        if _is_non_plain_hit(ing, top):
             new_ing_failures.append((ing, f"{top['name']} ({top['source']})"))
             print(f"FAIL new-ing '{ing}' -> {top['name']} ({top['source']})")
         else:
             print(f"PASS new-ing '{ing}' -> {top['name']} ({top['source']})")
     print(f"NEW_ING_40_SUMMARY: {len(new_held_out_ingredients_40) - len(new_ing_failures)}/{len(new_held_out_ingredients_40)} passed; {len(new_ing_failures)} failures")
+
+    # 6b. Fresh unseen 40 ingredients
+    fresh_40 = [
+        "Allspice", "Anise", "Artichoke", "Arugula", "Bay Leaf", "Blackberry", "Bok Choy", "Brazil Nuts",
+        "Brussels Sprouts", "Butternut Squash", "Caraway", "Cayenne Pepper", "Celery Seed", "Chives", "Cilantro",
+        "Collard Greens", "Coriander Seed", "Cranberry", "Dill", "Edamame", "Endive", "Fig", "Garlic Powder",
+        "Ginger Powder", "Green Onion", "Horseradish", "Jalapeno", "Leek", "Lemongrass", "Macadamia",
+        "Marjoram", "Mustard", "Nectarine", "Oregano", "Parsley", "Parsnip", "Peach", "Pine Nuts",
+        "Radicchio", "Raspberries",
+    ]
+    fresh_failures = []
+    for ing in fresh_40:
+        res = search_foods(db_path, ing, limit=3)
+        if not res["candidates"]:
+            fresh_failures.append((ing, "NO_CANDIDATES"))
+            print(f"FAIL fresh-40 '{ing}' -> NO_CANDIDATES")
+            continue
+        top = res["candidates"][0]
+        if _is_non_plain_hit(ing, top):
+            fresh_failures.append((ing, f"{top['name']} ({top['source']})"))
+            print(f"FAIL fresh-40 '{ing}' -> {top['name']} ({top['source']})")
+        else:
+            print(f"PASS fresh-40 '{ing}' -> {top['name']} ({top['source']})")
+    print(f"FRESH_40_SUMMARY: {len(fresh_40) - len(fresh_failures)}/{len(fresh_40)} passed; {len(fresh_failures)} failures")
 
     new_held_out_dishes_20 = [
         "Aloo Gobi", "Aloo Paratha", "Biryani", "Butter Chicken", "Chana Masala",

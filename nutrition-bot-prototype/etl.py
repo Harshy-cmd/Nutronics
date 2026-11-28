@@ -568,35 +568,74 @@ def _norm_tokens_key(name: str) -> str:
 
 
 def deduplicate_and_set_provenance(conn: sqlite3.Connection) -> dict:
-    """Keep USDA SR Legacy over indian-5k USDA copies and set provenance column."""
+    """Keep USDA SR Legacy over indian-5k USDA copies, preserve custom Indian serving sizes, and set provenance."""
+    import random
+
     usda_rows = conn.execute(
-        "SELECT food_id, name, calories_kcal FROM foods WHERE source = 'USDA FoodData Central (SR Legacy)'"
+        "SELECT food_id, name, calories_kcal, serving_label, serving_g FROM foods WHERE source = 'USDA FoodData Central (SR Legacy)'"
     ).fetchall()
-    usda_fdc_ids = {r["food_id"].split(":", 1)[1] for r in usda_rows if ":" in r["food_id"]}
-    usda_by_norm: dict[str, list[float]] = {}
+    usda_by_fdc = {r["food_id"].split(":", 1)[1]: dict(r) for r in usda_rows if ":" in r["food_id"]}
+    usda_by_norm: dict[str, list[dict]] = {}
     for r in usda_rows:
         if r["calories_kcal"] is not None:
-            usda_by_norm.setdefault(_norm_tokens_key(r["name"]), []).append(float(r["calories_kcal"]))
+            usda_by_norm.setdefault(_norm_tokens_key(r["name"]), []).append(dict(r))
 
     in5k_rows = conn.execute(
-        "SELECT food_id, name, calories_kcal FROM foods WHERE source = 'thebarbellcrew/indian-food-nutrition-5k'"
+        "SELECT food_id, name, calories_kcal, serving_label, serving_g FROM foods WHERE source = 'thebarbellcrew/indian-food-nutrition-5k'"
     ).fetchall()
-    copy_ids = []
+    removed_records = []
+    name_kcal_only_removed = []
+    servings_carried_over = []
+
     for r in in5k_rows:
         fid = r["food_id"]
         m = re.search(r"-(\d{6})$", fid)
-        is_copy = bool(m and m.group(1) in usda_fdc_ids)
-        if not is_copy and r["calories_kcal"] is not None:
+        matched_usda = None
+        rule = None
+        if m and m.group(1) in usda_by_fdc:
+            matched_usda = usda_by_fdc[m.group(1)]
+            rule = "fdc_id"
+        elif r["calories_kcal"] is not None:
             nk = _norm_tokens_key(r["name"])
             kcal = float(r["calories_kcal"])
-            if any(abs(kcal - uk) <= 1.0 for uk in usda_by_norm.get(nk, [])):
-                is_copy = True
-        if is_copy:
-            copy_ids.append(fid)
+            for ur in usda_by_norm.get(nk, []):
+                if abs(kcal - float(ur["calories_kcal"])) <= 1.0:
+                    matched_usda = ur
+                    rule = "name_plus_kcal"
+                    break
+        if matched_usda:
+            # Preserve non-100g Indian serving sizes if the kept USDA row only has default 100 g
+            in5k_slabel = (r["serving_label"] or "").strip()
+            in5k_sg = r["serving_g"]
+            if in5k_sg is not None and (abs(float(in5k_sg) - 100.0) > 1e-6 or (in5k_slabel and in5k_slabel.lower() != "100 g")):
+                if matched_usda["serving_g"] is None or abs(float(matched_usda["serving_g"]) - 100.0) < 1e-6:
+                    conn.execute(
+                        "UPDATE foods SET serving_label = ?, serving_g = ? WHERE food_id = ?",
+                        (in5k_slabel or matched_usda["serving_label"], in5k_sg, matched_usda["food_id"]),
+                    )
+                    servings_carried_over.append({
+                        "from_in5k_id": fid,
+                        "to_usda_id": matched_usda["food_id"],
+                        "serving_label": in5k_slabel,
+                        "serving_g": in5k_sg,
+                    })
+            rec = {
+                "removed_id": fid,
+                "removed_name": r["name"],
+                "removed_kcal": r["calories_kcal"],
+                "removed_serving": f"{in5k_slabel} ({in5k_sg}g)",
+                "replaced_by_id": matched_usda["food_id"],
+                "replaced_by_name": matched_usda["name"],
+                "replaced_by_kcal": matched_usda["calories_kcal"],
+                "rule": rule,
+            }
+            removed_records.append(rec)
+            if rule == "name_plus_kcal":
+                name_kcal_only_removed.append(rec)
 
-    for fid in copy_ids:
-        conn.execute("DELETE FROM foods WHERE food_id = ?", (fid,))
-        conn.execute("DELETE FROM foods_fts WHERE food_id = ?", (fid,))
+    for rec in removed_records:
+        conn.execute("DELETE FROM foods WHERE food_id = ?", (rec["removed_id"],))
+        conn.execute("DELETE FROM foods_fts WHERE food_id = ?", (rec["removed_id"],))
 
     conn.execute(
         """
@@ -615,11 +654,85 @@ def deduplicate_and_set_provenance(conn: sqlite3.Connection) -> dict:
         r["provenance"]: r["cnt"]
         for r in conn.execute("SELECT provenance, COUNT(*) AS cnt FROM foods GROUP BY provenance").fetchall()
     }
+    rng = random.Random(42)
+    sample_30 = rng.sample(removed_records, min(30, len(removed_records)))
     return {
-        "dedup_removed_usda_copies": len(copy_ids),
+        "dedup_removed_usda_copies": len(removed_records),
+        "servings_carried_over_count": len(servings_carried_over),
+        "servings_carried_over": servings_carried_over[:20],
+        "name_plus_kcal_only_count": len(name_kcal_only_removed),
+        "name_plus_kcal_only_removed": name_kcal_only_removed,
+        "sample_30_removed": sample_30,
         "indian_original_count": counts.get("indian_original", 0),
         "provenance_counts": counts,
     }
+
+
+def ingest_ifct_2017(conn: sqlite3.Connection, ifct_db_path: str | None) -> int:
+    """Ingest verified IFCT2017 rows from main app SQLite (read-only) with provenance='ifct'."""
+    if not ifct_db_path or not Path(ifct_db_path).exists():
+        return 0
+    ifct_conn = sqlite3.connect(f"file:{ifct_db_path}?mode=ro", uri=True)
+    ifct_conn.row_factory = sqlite3.Row
+    count = 0
+    try:
+        rows = ifct_conn.execute(
+            "SELECT id, name, category, servingSize, calories, proteinG, carbsG, fatG, fiberG, sodiumMg, sugarG, potassiumMg, phosphorusMg, source, preparationState FROM foods WHERE source = 'IFCT2017'"
+        ).fetchall()
+        for r in rows:
+            m = re.search(r"(\d+(?:\.\d+)?)\s*g\b", r["servingSize"] or "", re.I)
+            g = float(m.group(1)) if m else 100.0
+            factor = 100.0 / g if g > 0 else 1.0
+
+            def sc(val):
+                v = to_float_or_none(val)
+                return round(v * factor, 2) if v is not None else None
+
+            raw_prep = (r["preparationState"] or "").lower()
+            if raw_prep == "raw":
+                prep = "raw"
+            elif raw_prep == "dried":
+                prep = "dry"
+            elif raw_prep == "processed":
+                prep = "prepared_dish"
+            else:
+                prep = infer_preparation_state(r["name"], "IFCT2017", sc(r["calories"]))
+
+            upsert_food(
+                conn,
+                {
+                    "food_id": f"ifct:{r['id']}",
+                    "source": "IFCT2017 (ICMR-NIN / ifct2017)",
+                    "license": "AGPL-3.0-or-later",
+                    "region": "IN",
+                    "name": r["name"],
+                    "aliases_json": "[]",
+                    "diet_type": None,
+                    "preparation_state": prep,
+                    "is_plain_ingredient": 1,
+                    "provenance": "ifct",
+                    "serving_label": "100 g",
+                    "serving_g": 100.0,
+                    "calories_kcal": sc(r["calories"]),
+                    "protein_g": sc(r["proteinG"]),
+                    "carbs_g": sc(r["carbsG"]),
+                    "fat_g": sc(r["fatG"]),
+                    "fiber_g": sc(r["fiberG"]),
+                    "sugar_g": sc(r["sugarG"]),
+                    "sodium_mg": sc(r["sodiumMg"]),
+                    "potassium_mg": sc(r["potassiumMg"]),
+                    "phosphorus_mg": sc(r["phosphorusMg"]),
+                    "ingredients_json": "[]",
+                    "allergens_json": "[]",
+                    "traces_json": "[]",
+                    "allergen_status": "unverified",
+                    "raw_meta_json": json.dumps({"category": r["category"], "ifct_id": r["id"]}),
+                },
+            )
+            count += 1
+    finally:
+        ifct_conn.close()
+    return count
 
 
 def run_etl(
@@ -635,6 +748,7 @@ def run_etl(
     summary["shivam_indian"] = ingest_shivam_indian(conn)
     summary["anna_data"] = ingest_anna_data(conn)
     summary["usda_bulk"] = ingest_usda_bulk(conn)
+    summary["ifct_2017"] = ingest_ifct_2017(conn, ifct_db_path)
     if not skip_off:
         summary["openfoodfacts_parquet"] = ingest_openfoodfacts_parquet(
             conn, max_india_rows=off_limit, max_scan_rows=off_scan_limit

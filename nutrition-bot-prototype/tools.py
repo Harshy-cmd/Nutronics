@@ -42,28 +42,39 @@ def _token_matches(q_tok: str, name_tokens: set[str]) -> bool:
 
 def _source_rank(source: str) -> int:
     sl = (source or "").lower()
-    if "anna-data" in sl or "indian-food-nutrition" in sl:
+    if "ifct" in sl:
         return 0
-    if "usda" in sl:
+    if "anna-data" in sl or "indian-food-nutrition" in sl:
         return 1
-    return 2
+    if "usda" in sl:
+        return 2
+    return 3
+
+
+_COMPOUND_CAT_PREFIXES = {
+    "bread", "snacks", "cereals", "fast foods", "restaurant",
+    "candies", "babyfood", "soups", "sauces", "beverages", "baked products",
+}
+_INGREDIENT_CAT_PREFIXES = {"spices", "oil", "oils", "sugars", "sugar", "nuts", "seeds"}
 
 
 def _rank_candidate(cand: dict, query: str) -> tuple:
     """Single unified scoring function:
-    1. Exact name match (or slash-part / comma-head exact match)
-    2. All query tokens present with fewest extra tokens
+    1. Exact name match (or slash-part / alias / comma-head exact match)
+    2. USDA/IFCT category-prefix awareness + all query tokens present with fewest extra tokens
     3. Plain-ingredient or cooked-dish preference by query type
-    4. Source preference (Indian local -> USDA -> OpenFoodFacts)
+    4. Source preference (IFCT / Indian local -> USDA -> OpenFoodFacts)
     """
     ql = query.lower().strip()
     q_tokens = _tokens(ql)
+    q_token_set = set(q_tokens)
     name = (cand.get("name") or "").strip()
     nl = name.lower()
     n_tokens = _tokens(nl)
     n_token_set = set(n_tokens)
     slash_parts = [p.strip() for p in nl.split("/") if p.strip()]
-    comma_head = nl.split(",")[0].strip()
+    comma_parts = [p.strip() for p in nl.split(",") if p.strip()]
+    comma_head = comma_parts[0] if comma_parts else nl
     aliases = [str(a).lower().strip() for a in json.loads(cand.get("aliases_json") or "[]")]
 
     # 1. Exact name match
@@ -74,11 +85,37 @@ def _rank_candidate(cand: dict, query: str) -> tuple:
     else:
         exact_rank = 2
 
-    # 2. All query tokens present with fewest extra tokens
+    # 2. Category prefix handling (e.g., "Spices, cinnamon, ground" vs "Bread, cinnamon")
+    cat_penalty = 0
+    primary_match = 0
+    if len(comma_parts) >= 2:
+        cat_head = comma_parts[0]
+        cat_toks = set(_tokens(cat_head))
+        item_part = comma_parts[1]
+        item_toks = set(_tokens(item_part))
+        # Does the query ask for the category prefix itself?
+        cat_requested = bool(cat_toks & q_token_set) or any(
+            t.rstrip("s") in {ct.rstrip("s") for ct in cat_toks} for t in q_token_set
+        )
+        if cat_head in _COMPOUND_CAT_PREFIXES and not cat_requested:
+            cat_penalty = 2
+        elif cat_head in _INGREDIENT_CAT_PREFIXES:
+            if cat_requested:
+                # e.g. "Olive Oil" -> "Oil, olive, ...", "Brown Sugar" -> "Sugars, brown"
+                primary_match = 0 if (q_token_set <= (cat_toks | item_toks)) else 1
+            else:
+                # e.g. "Nutmeg" -> "Spices, nutmeg, ground" (primary=nutmeg) vs "Oil, nutmeg butter"
+                primary_match = 0 if (q_token_set <= item_toks) else 1
+                if cat_head in {"oil", "oils"}:
+                    cat_penalty = 1
+    elif comma_head not in _COMPOUND_CAT_PREFIXES:
+        primary_match = 0 if (q_tokens and all(_token_matches(t, n_token_set) for t in q_tokens)) else 1
+
+    # 3. All query tokens present with fewest extra tokens
     all_present = 0 if (q_tokens and all(_token_matches(t, n_token_set) for t in q_tokens)) else 1
     extra_tokens = max(0, len(n_tokens) - len(q_tokens)) if all_present == 0 else len(n_tokens)
 
-    # 3. Plain-ingredient or cooked-dish preference by query type
+    # 4. Plain-ingredient or cooked-dish preference by query type
     wants_raw_or_dry = bool(re.search(r"\b(raw|dry|powder|flour|mix)\b", ql))
     wants_salad = "salad" in ql
     wants_canned = "canned" in ql
@@ -89,18 +126,22 @@ def _rank_candidate(cand: dict, query: str) -> tuple:
     salad_penalty = 1 if ("salad" in n_token_set and not wants_salad) else 0
     canned_penalty = 1 if (not wants_canned and re.search(r"\b(canned|frozen|unenriched)\b", nl)) else 0
     state_pref = 0 if (is_plain == 1 or prep in ("cooked", "prepared_dish")) else 1
+    cooked_pref = 0 if (wants_raw_or_dry or prep in ("cooked", "prepared_dish")) else 1
 
-    # 4. Source preference
+    # 5. Source preference
     src_rank = _source_rank(cand.get("source", ""))
 
     return (
         exact_rank,
         all_present,
+        cat_penalty,
+        primary_match,
         dry_penalty,
         salad_penalty,
-        extra_tokens,
         state_pref,
         canned_penalty,
+        extra_tokens,
+        cooked_pref,
         src_rank,
         len(nl),
         nl,
