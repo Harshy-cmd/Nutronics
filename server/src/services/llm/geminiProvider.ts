@@ -125,12 +125,10 @@ export class GeminiProvider implements LLMProvider {
     this.apiKey = options?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
     this.model = options?.model ?? process.env.GEMINI_MODEL ?? "";
     this.timeoutMs = options?.timeoutMs ?? parseTimeout(process.env.AI_REQUEST_TIMEOUT);
-    this.minDeadlineMs = Math.max(
-      MIN_SERVER_DEADLINE_MS,
+    this.minDeadlineMs =
       options?.minDeadlineMs !== undefined
         ? getAiMinDeadlineMs(options.minDeadlineMs)
-        : getAiMinDeadlineMs()
-    );
+        : getAiMinDeadlineMs();
     this.maxRetries = options?.maxRetries ?? 2;
     this.retryBaseDelayMs = options?.retryBaseDelayMs ?? 500;
     this.sleepFn = options?.sleepFn;

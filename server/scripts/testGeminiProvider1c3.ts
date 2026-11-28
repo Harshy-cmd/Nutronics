@@ -2391,7 +2391,7 @@ async function runTests() {
     "Raised-timeout warning log is strictly content-free"
   );
 
-  // Test A2: Configurable AI_MIN_DEADLINE_MS (12000ms raised floor & <10000ms clamped to 10000ms)
+  // Test A2: Configurable AI_MIN_DEADLINE_MS (12000ms raised floor & 5000ms lowered floor)
   const origEnvMinDeadline = process.env.AI_MIN_DEADLINE_MS;
   try {
     process.env.AI_MIN_DEADLINE_MS = "12000";
@@ -2437,58 +2437,37 @@ async function runTests() {
       "Orchestrator reads AI_MIN_DEADLINE_MS=12000 and aborts 11000ms budget without calling provider"
     );
 
-    const clampLogs: string[] = [];
-    const prevWarnClamp = console.warn;
-    let clampedFloorProvider: GeminiProvider;
-    try {
-      console.warn = (...args: any[]) => clampLogs.push(args.join(" "));
-      process.env.AI_MIN_DEADLINE_MS = "5000";
-      clampedFloorProvider = new GeminiProvider({
-        apiKey: "test-key",
-        model: "gemini-3.8-flash",
-        client: timeoutRecordingClient,
-      });
-    } finally {
-      console.warn = prevWarnClamp;
-    }
-    assert(clampLogs.length === 1, "Configuring AI_MIN_DEADLINE_MS=5000 logs a clamp warning");
-    assert(
-      clampLogs[0].includes("10000ms") && !clampLogs[0].includes("5000"),
-      "AI_MIN_DEADLINE_MS clamp warning is content-free and reports 10000ms floor"
-    );
+    process.env.AI_MIN_DEADLINE_MS = "5000";
+    const loweredFloorProvider = new GeminiProvider({
+      apiKey: "test-key",
+      model: "gemini-3.8-flash",
+      client: timeoutRecordingClient,
+    });
 
     clientCallCount = 0;
-    let clampedDeadlineThrown = false;
-    try {
-      await clampedFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
-        deadline: Date.now() + 6000,
-      });
-    } catch (err: any) {
-      clampedDeadlineThrown = err?.code === "PROVIDER_TIMEOUT";
-    }
-    assert(
-      clampedDeadlineThrown && clientCallCount === 0,
-      "AI_MIN_DEADLINE_MS=5000 is clamped to 10000ms and aborts 6000ms remaining deadline before calling API"
-    );
+    await loweredFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
+      deadline: Date.now() + 6000,
+    });
+    assert(clientCallCount === 1, "Configured AI_MIN_DEADLINE_MS=5000 allows 6000ms remaining deadline to execute");
 
-    const raiseTimeoutLogs: string[] = [];
-    const prevWarnRaise = console.warn;
+    const raiseBelowLogs: string[] = [];
+    const prevWarnBelow = console.warn;
     try {
-      console.warn = (...args: any[]) => raiseTimeoutLogs.push(args.join(" "));
+      console.warn = (...args: any[]) => raiseBelowLogs.push(args.join(" "));
       recordedTimeout = undefined;
-      await clampedFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
-        timeoutMs: 5000,
+      await loweredFloorProvider.generateResponse([{ role: "user", content: "Hi" }], {
+        timeoutMs: 3000,
       });
     } finally {
-      console.warn = prevWarnRaise;
+      console.warn = prevWarnBelow;
     }
     assert(
-      recordedTimeout === 10000,
-      `AI_MIN_DEADLINE_MS=5000 clamps httpOptions.timeout (X-Server-Timeout) to 10000ms for 5000ms timeout (got ${recordedTimeout})`
+      recordedTimeout === 5000,
+      `Configured AI_MIN_DEADLINE_MS=5000 raises 3000ms request timeout to 5000ms (got ${recordedTimeout})`
     );
     assert(
-      raiseTimeoutLogs.length === 1 && raiseTimeoutLogs[0].includes("10000ms"),
-      "Raising 5000ms timeout to clamped 10000ms floor emits warning"
+      raiseBelowLogs.length === 1 && raiseBelowLogs[0].includes("3000ms") && raiseBelowLogs[0].includes("5000ms"),
+      "Raising 3000ms request timeout below AI_MIN_DEADLINE_MS=5000 logs a warning"
     );
   } finally {
     if (origEnvMinDeadline !== undefined) {
@@ -2548,6 +2527,7 @@ async function runTests() {
   assert(backoffSleepCutoffThrown, "Backoff sleep aborted when insufficient time for 10s deadline");
 
   // 3. Confirm HTTP 400 INVALID_ARGUMENT is NOT retried
+  globalProviderRateLimiter.reset();
   let attempts400 = 0;
   const client400 = {
     models: {
