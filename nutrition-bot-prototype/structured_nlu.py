@@ -118,9 +118,9 @@ def validate_structured_payload(data: Any) -> tuple[dict | None, str | None]:
 
     safety_reason = data.get("safety_reason")
     if safety_reason is not None:
-        if not isinstance(safety_reason, str) or _has_control_chars(safety_reason) or len(safety_reason) > MAX_REASON_LEN:
+        if not isinstance(safety_reason, str) or _has_control_chars(safety_reason):
             return None, "invalid_schema:safety_reason"
-        safety_reason = safety_reason.strip() or None
+        safety_reason = safety_reason.strip()[:MAX_REASON_LEN] or None
 
     # Consistency rules
     if intent == "safety_question" and safety_flag == "none":
@@ -136,8 +136,9 @@ def validate_structured_payload(data: Any) -> tuple[dict | None, str | None]:
         if not isinstance(f, dict):
             return None, "invalid_schema:food_item"
         name = f.get("name")
-        if not isinstance(name, str) or not name.strip() or _has_control_chars(name) or len(name.strip()) > MAX_NAME_LEN:
+        if not isinstance(name, str) or not name.strip() or _has_control_chars(name):
             return None, "invalid_schema:food_name"
+        name = name.strip()[:MAX_NAME_LEN]
         grams = f.get("grams")
         if grams is not None:
             if isinstance(grams, bool) or not isinstance(grams, (int, float)) or float(grams) <= 0:
@@ -145,10 +146,10 @@ def validate_structured_payload(data: Any) -> tuple[dict | None, str | None]:
             grams = float(grams)
         unit = f.get("unit")
         if unit is not None:
-            if not isinstance(unit, str) or _has_control_chars(unit) or len(unit.strip()) > MAX_UNIT_LEN:
+            if not isinstance(unit, str) or _has_control_chars(unit):
                 return None, "invalid_schema:food_unit"
-            unit = unit.strip() or None
-        clean_foods.append({"name": name.strip(), "grams": grams, "unit": unit})
+            unit = unit.strip()[:MAX_UNIT_LEN] or None
+        clean_foods.append({"name": name, "grams": grams, "unit": unit})
 
     unknown_conditions: list[dict] = []
     unknown_allergies: list[dict] = []

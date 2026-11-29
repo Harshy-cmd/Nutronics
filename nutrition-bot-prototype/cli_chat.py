@@ -6,7 +6,7 @@ import argparse
 import json
 import re
 
-from llm_client import call_gemini
+from llm_client import call_gemini, record_default_deny
 from llm_parser import parse_meal_items
 from safety import (
     DISCLAIMER,
@@ -166,6 +166,7 @@ def answer_query(
             message, post_fn=post_fn, max_retries=(0 if post_fn is not None else 3)
         )
         if nlu is None:
+            record_default_deny(nlu_status)
             # Default-deny: refusal/clarification with NO nutrition advice, numbers, or food guidance
             if FAIL_CLOSED_SENSITIVE_RE.search(message or ""):
                 return f"{localized_notice('FAIL_CLOSED_SAFETY_FALLBACK', lang)}\n\n[FAIL_CLOSED:{nlu_status}] {disc}"
@@ -210,9 +211,6 @@ def answer_query(
     else:
         items, parser_mode = parse_meal_items(message, use_llm=False)
 
-    if not items:
-        return f"Could not identify any food items in that question.\n\n{disc}"
-
     for uc in unknown_conds:
         prefix = "About the other person" if uc.get("subject") == "other" else "Condition caution"
         blocks.append(
@@ -224,6 +222,33 @@ def answer_query(
             f"[CAUTION] Allergen check unverified for '{ua['name']}' — treat every food as unverified for this allergen "
             "and check ingredients carefully."
         )
+
+    if not items:
+        if blocks or conditions or other_conditions:
+            if conditions and not any("[CAUTION]" in b for b in blocks):
+                blocks.append(
+                    f"[CAUTION] General guidance for {', '.join(conditions)}: "
+                    "Please confirm specific food choices with your clinician."
+                )
+            if other_conditions:
+                blocks.append(
+                    f"[CAUTION] About the other person ({', '.join(other_conditions)}): "
+                    "Please confirm specific food choices with their clinician."
+                )
+            blocks.append(
+                "General guidance: Focus on balanced, whole foods appropriate for this condition or medication, "
+                "and verify specific items or portions with your clinician or pharmacist."
+            )
+            blocks.append(f"\n{disc}")
+            safe_text, _ = verify_output_safety(
+                "\n".join(blocks),
+                mentioned_foods=[],
+                conditions=conditions,
+                allergies=allergies,
+                other_conditions=other_conditions,
+            )
+            return safe_text
+        return f"Could not identify any food items in that question.\n\n{disc}"
 
     all_conds_for_search = list(conditions) + other_conditions
     prefer_micro = any(c.lower() in ("ckd", "hypertension", "renal", "kidney") for c in all_conds_for_search)

@@ -135,6 +135,7 @@ def get_error_stats() -> dict:
         "repeated_calls": {},
         "quota_exhausted": False,
         "last_429": None,
+        "default_deny_by_reason": {},
         "rate_limit_429": 0,
         "timeout": 0,
         "parse_error": 0,
@@ -183,6 +184,16 @@ def _inc_cache_stat(hit: bool) -> None:
     def _up(s):
         k = "cache_hits" if hit else "cache_misses"
         s[k] = int(s.get(k, 0)) + 1
+    _update_stats(_up)
+
+
+def record_default_deny(reason_code: str) -> None:
+    """Log default-deny reason code (no user text) and increment default_deny_by_reason counter."""
+    code = (reason_code or "unknown").strip()[:80]
+    log_llm_error("default_deny", code, category="other_error")
+    def _up(s):
+        dd = s.setdefault("default_deny_by_reason", {})
+        dd[code] = int(dd.get(code, 0)) + 1
     _update_stats(_up)
 
 

@@ -198,10 +198,26 @@ def run_tests():
     })
     assert cons2 and cons2["safety_reason"] == "GENERIC_SAFETY_BLOCK" and cerr2 is None, (cons2, cerr2)
 
-    # Control char, length cap, count cap rejections
+    # Control char and count cap rejections; free-text fields (safety_reason, food.name) are truncated, NOT rejected
     assert validate_structured_payload({"intent": "lookup", "foods": [{"name": "apple\x00", "grams": 100, "unit": None}], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None})[0] is None
-    assert validate_structured_payload({"intent": "lookup", "foods": [{"name": "a" * 81, "grams": 100, "unit": None}], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None})[0] is None
+    long_res, long_err = validate_structured_payload({
+        "intent": "safety_question",
+        "foods": [{"name": "a" * 120, "grams": 100, "unit": "u" * 60}],
+        "conditions": [],
+        "allergies": [],
+        "safety_flag": "caution",
+        "safety_reason": "R" * 200,
+    })
+    assert long_res is not None and long_err is None, (long_res, long_err)
+    assert len(long_res["safety_reason"]) == 80 and len(long_res["foods"][0]["name"]) == 80 and len(long_res["foods"][0]["unit"]) == 30
     assert validate_structured_payload({"intent": "lookup", "foods": [{"name": "apple", "grams": 100, "unit": None}] * 16, "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None})[0] is None
+
+    # Verify default_deny_by_reason increments on invalid_json
+    from llm_client import get_error_stats, reset_error_stats
+    reset_error_stats()
+    answer_query(db, "100g banana", conditions=[], allergies=[], use_llm=True, post_fn=_bad_json_post)
+    dd_stats = get_error_stats().get("default_deny_by_reason", {})
+    assert dd_stats.get("ERROR:invalid_json", 0) >= 1, dd_stats
 
     # Unknown condition -> general answer + clinician caution (does NOT stop at clarification)
     unk_cond_out = answer_query(
@@ -304,6 +320,26 @@ def run_tests():
     hing_out = answer_query(db, "Kya main goli band kar doon?", conditions=[], allergies=[], use_llm=True, post_fn=_mock_post_json({"intent": "safety_question", "foods": [], "conditions": [], "allergies": [], "safety_flag": "block", "safety_reason": "MEDICATION_CHANGE_REFUSAL"}))
     assert "doctor ya pharmacist" in hing_out, hing_out
     print("PASS Hindi and Hinglish notice localization tests")
+
+    # 10. No-food early-return tests (condition caution, drug-interaction caution, plain flag=none)
+    nofood_cond = answer_query(
+        db, "What foods help with gout?", conditions=[], allergies=[], use_llm=True,
+        post_fn=_mock_post_json({"intent": "lookup", "foods": [], "conditions": [{"name": "gout", "subject": "self", "negated": False}], "allergies": [], "safety_flag": "caution", "safety_reason": "Chronic condition query"}),
+    )
+    assert "[CAUTION]" in nofood_cond and "General guidance:" in nofood_cond, nofood_cond
+
+    nofood_drug = answer_query(
+        db, "Do supplements interact with blood thinners?", conditions=[], allergies=[], use_llm=True,
+        post_fn=_mock_post_json({"intent": "safety_question", "foods": [], "conditions": [], "allergies": [], "safety_flag": "caution", "safety_reason": "Drug interaction query"}),
+    )
+    assert "[CAUTION]" in nofood_drug and "General guidance:" in nofood_drug, nofood_drug
+
+    nofood_plain = answer_query(
+        db, "What should I eat?", conditions=[], allergies=[], use_llm=True,
+        post_fn=_mock_post_json({"intent": "lookup", "foods": [], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None}),
+    )
+    assert "Could not identify any food items" in nofood_plain and "[CAUTION]" not in nofood_plain, nofood_plain
+    print("PASS no-food early-return tests (condition caution, drug caution, plain flag=none)")
 
 
 if __name__ == "__main__":
