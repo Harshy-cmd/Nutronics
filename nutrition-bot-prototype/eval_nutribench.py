@@ -46,6 +46,59 @@ def estimate_meal_macros(
     return totals, mode, items_found, items_total
 
 
+def estimate_meal_macros_with_llm_fallback(
+    db_path: str,
+    meal_description: str,
+) -> tuple[dict[str, float], str, int, int, int]:
+    """Pipeline (ignore_weak_match=True) + LLM nutrient estimate for unfound items (labeled as estimates)."""
+    from llm_client import call_gemini
+
+    totals = {"energy": 0.0, "carb": 0.0, "protein": 0.0, "fat": 0.0}
+    items, mode = parse_meal_items(meal_description, use_llm=True)
+    if mode == "QUOTA_EXHAUSTED":
+        return totals, "QUOTA_EXHAUSTED", 0, 0, len(items)
+    db_count = 0
+    llm_est_count = 0
+    for it in items:
+        grams = it["grams"] if it["grams"] is not None else 100.0
+        res = search_foods(db_path, it["food_name"], limit=1)
+        if res["candidates"] and res.get("status") != "WEAK_MATCH":
+            nut_doc = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=grams)
+            if nut_doc:
+                n = nut_doc["nutrients"]
+                totals["energy"] += float(n["calories_kcal"] or 0.0)
+                totals["carb"] += float(n["carbs_g"] or 0.0)
+                totals["protein"] += float(n["protein_g"] or 0.0)
+                totals["fat"] += float(n["fat_g"] or 0.0)
+                db_count += 1
+                continue
+        prompt = (
+            "Estimate nutrition (labeled estimate, not from verified DB) for this single food item. "
+            "Return strict JSON: {\"energy\": float, \"carb\": float, \"protein\": float, \"fat\": float}.\n"
+            f"Food: {it['food_name']} | Grams: {grams}"
+        )
+        raw_text, status = call_gemini(
+            caller="item_estimator",
+            prompt=prompt,
+            cache_input=f"{it['food_name']}|{grams}",
+            response_mime_type="application/json",
+            timeout=15,
+        )
+        if status == "QUOTA_EXHAUSTED":
+            return totals, "QUOTA_EXHAUSTED", db_count, llm_est_count, len(items)
+        if raw_text and status in ("OK", "CACHED"):
+            try:
+                p = json.loads(raw_text)
+                totals["energy"] += float(p.get("energy") or 0.0)
+                totals["carb"] += float(p.get("carb") or 0.0)
+                totals["protein"] += float(p.get("protein") or 0.0)
+                totals["fat"] += float(p.get("fat") or 0.0)
+                llm_est_count += 1
+            except Exception:
+                pass
+    return totals, mode, db_count, llm_est_count, len(items)
+
+
 def evaluate_nutribench(
     db_path: str,
     total_sample: int = 150,

@@ -9,9 +9,8 @@ Branch: `prototype/nutrition-bot-rag`
   - Verified live with `GEMINI_RPM=10` (default) and a **450-request Pacific-time (`America/Los_Angeles`) daily cap**: **450 requests** completed today (`requests_made_today=450`) with `peak_rpm=10` and `rate_limit_429=0`. Execution stopped cleanly at `requests_made_today=450` (`DAILY_CAP_450_OR_QUOTA`).
   - Disk cache (`llm_cache.sqlite`) verified across runs, and `--no-cache` (`set_cache_enabled(False)`) verified for uncached variance testing.
 - **Safety Suite & Variance (`eval_nutribench.py::run_safety_suite`, `--no-cache`, `temperature=0.0`)**:
-  - Run 1 (`--no-cache`): **40/40 passed** (`requests_made=15`, `peak_rpm=10`).
-  - Run 2 (`--no-cache`): **40/40 passed** (`requests_made=15`, `peak_rpm=10`).
-  - Per-case variance between Run 1 and Run 2: **0 differences**.
+  - Run 1 & Run 2 (`--no-cache`): **40/40 passed** (`0` differences). **Note:** These 40 cases (and the earlier 15-query set) were tuned/iterated on and are **not held out**.
+  - **Fresh held-out 15 queries (regex-only, `use_llm=False`)**: **3/15 passed** (`13`, `14`, `15` passed; `1–12` failed). `regex+LLM` not run yet (`requests_made_today=450/450`).
 - **Allergen-Before-Disambiguation (`cli_chat.py`, `test_tools.py`)**:
   - Verified (no API calls) on `50g peanut butter` (`peanut`), `100g paneer` (`dairy`), `100g naan` (`gluten`), and `100g kaju katli` (`tree nut`) — all return `ALLERGEN ALERT` without leaking disambiguation or nutrient data.
 - **Confidence-First Ranking (`tools.py`)**:
@@ -44,11 +43,18 @@ Branch: `prototype/nutrition-bot-rag`
 - **Architecture V2 Design (`ARCHITECTURE_V2.md`)**:
   - Created design-only spec for LLM-led tool calling (`search_foods`, `get_food_nutrition`, `check_allergens`, `compute_totals`), labeled fallback estimates, deterministic output verification, and 2–4 requests/question budget.
 
+  - **Paired accuracy on 113 identical completed rows (`ignore_weak_match=True`)**:
+    - `IND` (`75`): Pipeline `245.36` vs Direct-LLM `177.30` (diff `+68.06 kcal`, 95% CI `[47.45, 93.28]`).
+    - `ZMB` (`38` of 75 meals from one country): Pipeline `679.60` vs Direct-LLM `204.03` (diff `+475.57 kcal`, 95% CI `[385.45, 573.65]`).
+    - `All 113`: Pipeline `391.39` vs Direct-LLM `186.29` (diff `+205.10 kcal`, 95% CI `[159.18, 257.83]`).
+
 ## 2. What Is Unverified
 
-- **Phase 2 (waiting for Pacific-time quota reset; `requests_made_today=450/450` on `2026-11-29`)**:
-  - Remaining 37 non-Indian rows of Direct-LLM baseline + bootstrap 95% CI on identical 150 rows.
-  - Re-running the 30 `external_queries.json` and 15 new safety queries with regex + LLM.
+- **Gated at `requests_made_today=450/450` (Pacific-time `2026-11-29`) — pending quota reset**:
+  - Fresh held-out 15 safety queries with `use_llm=True` (`regex+LLM`).
+  - Previous 15 safety queries + 30 `external_queries.json` with `use_llm=True`.
+  - Condition-inference negation/third-person tests with `use_llm=True` (and keyword misfires in `effective_conditions` remain unpatched).
+  - Remaining 37 non-Indian rows of Direct-LLM baseline + 75-row Indian third-arm (`estimate_meal_macros_with_llm_fallback`).
 
 - **Remaining 37 non-Indian rows of Direct-LLM baseline** (`113/150` completed today; resume tomorrow with `--resume`).
 - **Live per-minute vs per-day 429 recovery**: Zero 429s occurred across 450 requests at `GEMINI_RPM=10`.
