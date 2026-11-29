@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Bell,
   BookOpen,
   CalendarCheck,
-  Check,
   ChevronRight,
   CircleHelp,
   Eye,
@@ -47,6 +46,7 @@ import { DoctorGuidelines } from "./pages/DoctorGuidelines";
 import { AdminDashboard } from "./pages/AdminDashboard";
 import { AdminUsers } from "./pages/AdminUsers";
 import { AdminPanel } from "./pages/AdminPanel";
+import { DevComponentsPreview } from "./pages/DevComponentsPreview";
 import {
   completeFirebaseEmailLink,
   exchangeGoogleCredentialForFirebaseToken,
@@ -105,7 +105,14 @@ function PageRouter({
 }
 
 export default function App() {
-  const [me, setMe] = useState<User | null>(null);
+  const [me, setMe] = useState<User | null>(() => {
+    try {
+      const u = localStorage.getItem("nutronics_user");
+      return u ? JSON.parse(u) : null;
+    } catch {
+      return null;
+    }
+  });
   const [route] = useState("home");
   const [data, setData] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -277,6 +284,7 @@ export default function App() {
 
   useEffect(() => {
     const onNutronicsLogout = () => {
+      setAccessToken(null);
       setMe(null);
       navigate("/auth");
     };
@@ -294,9 +302,11 @@ export default function App() {
       await api("/auth/logout", { method: "POST" });
     } catch {}
     setAccessToken(null);
+    localStorage.removeItem("nutronics_token");
+    localStorage.removeItem("nutronics_user");
     localStorage.removeItem("nutronics_pending_staff_email");
     setMe(null);
-    navigate("/auth");
+    navigate("/");
   };
 
   const finishLogin = (a: any) => {
@@ -402,16 +412,31 @@ export default function App() {
     }
   };
 
+  if (import.meta.env.DEV && loc.pathname === "/dev/components") {
+    return <DevComponentsPreview />;
+  }
+  if (!me && loc.pathname === "/") return <Landing login={login} />;
   if (!me && loc.pathname === "/auth/forgot-password")
     return <ForgotPasswordPage disclaimer={DISCLAIMER} />;
   if (!me && loc.pathname === "/auth/reset-password")
     return <ResetPasswordPage disclaimer={DISCLAIMER} />;
+
   const portalRole = loc.pathname === "/doctor/login"
     ? "DOCTOR"
     : loc.pathname === "/admin/login"
       ? "ADMIN"
       : undefined;
-  if (!me && (loc.pathname === "/auth" || loc.pathname === "/auth/register" || portalRole))
+
+  if (loc.pathname === "/auth" || loc.pathname === "/auth/register" || portalRole) {
+    if (me) {
+      const dest =
+        me.role === "PATIENT"
+          ? "/patient/home"
+          : me.role === "DOCTOR"
+            ? "/doctor/dashboard"
+            : "/admin/dashboard";
+      return <Navigate to={dest} replace />;
+    }
     return (
       <AuthPage
         login={login}
@@ -424,9 +449,9 @@ export default function App() {
         disclaimer={DISCLAIMER}
       />
     );
-  if (!me && !loc.pathname.startsWith("/auth"))
-    return <Landing login={login} />;
-  if (!me) return <Landing login={login} />;
+  }
+
+  if (!me) return <Navigate to="/auth" replace />;
 
   const sosAction = async () => {
     setSosSubmitting(true);
@@ -575,6 +600,7 @@ export default function App() {
               onClick={() => role === "ADMIN" ? navigate("/admin/config") : msg("You’re all caught up")}
             >
               <Bell size={19} />
+              <i />
             </button>
             {role === "PATIENT" && (
               <button className="sos-button" onClick={openSos} aria-label="SOS Emergency" title="SOS Emergency">
@@ -584,57 +610,26 @@ export default function App() {
           </div>
         </header>
         <section className="content">
-          <div className="page-heading">
-            <div>
-              <div className="eyebrow">
-                {role === "PATIENT"
-                  ? "YOUR PERSONAL HEALTH SPACE"
-                  : role === "DOCTOR"
-                    ? "PATIENT CARE"
-                    : "SYSTEM OVERVIEW"}
-              </div>
-              <h1>{title}</h1>
-              <p>
-                {key === "home"
-                  ? `Good ${new Date().getHours() < 12 ? "morning" : "afternoon"}, ${me.name.split(" ")[0]}. Here’s your health at a glance.`
-                  : "A clearer view of your care, all in one place."}
-              </p>
-            </div>
-            <span className="today-pill">
-              <span className="dot" />
-              {new Date().toLocaleDateString("en-IN", {
-                weekday: "long",
-                month: "short",
-                day: "numeric",
-              })}
-            </span>
-          </div>
-          {busy && !data ? (
-            <div className="loading">Loading your health information…</div>
-          ) : (
-            <PageRouter
-              key={key}
-              page={key}
-              data={data}
-              role={role}
-              refresh={() => load(key)}
-              notify={msg}
-            />
-          )}
+          {busy && <div className="loading-bar" />}
+          <PageRouter
+            page={key}
+            data={data}
+            role={role}
+            refresh={load}
+            notify={msg}
+          />
         </section>
-        <footer className="app-footer">
-          <span>
-            <HeartPulse size={15} /> Nutronics · SDG 3: Good Health & Well-Being
-          </span>
-          <span>{DISCLAIMER}</span>
+        <footer className="footer-disclaimer">
+          <p>{DISCLAIMER}</p>
         </footer>
       </main>
+
       {toast && (
-        <div className="toast">
-          <Check size={17} />
+        <div className="toast" role="status" aria-live="polite">
           {toast}
         </div>
       )}
+
       {sos && (
         <div className="modal-back">
           <div className="modal sos-modal" role="dialog" aria-modal="true" aria-labelledby="sos-title" aria-describedby="sos-description">
@@ -645,7 +640,7 @@ export default function App() {
             >
               <X />
             </button>
-            <div className="sos-icon">
+            <div className="card-icon red">
               <AlertTriangle size={26} />
             </div>
             <div className="eyebrow red">URGENT ASSISTANCE</div>

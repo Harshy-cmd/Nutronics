@@ -227,28 +227,30 @@ export function AuthPage({
         </p>
 
         {/* Tab Switcher */}
-        {!portalRole && <div className="auth-tabs">
-          <button
-            type="button"
-            className={tab === 'signin' ? 'active' : ''}
-            onClick={() => {
-              setTab('signin');
-              setError('');
-            }}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            className={tab === 'register' ? 'active' : ''}
-            onClick={() => {
-              setTab('register');
-              setError('');
-            }}
-          >
-            Create Account
-          </button>
-        </div>}
+        {!portalRole && (
+          <div className="auth-tabs">
+            <button
+              type="button"
+              className={tab === 'signin' ? 'active' : ''}
+              onClick={() => {
+                setTab('signin');
+                setError('');
+              }}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              className={tab === 'register' ? 'active' : ''}
+              onClick={() => {
+                setTab('register');
+                setError('');
+              }}
+            >
+              Create Account
+            </button>
+          </div>
+        )}
 
         {portalRole && (
           <div className="auth-tabs" role="tablist" aria-label="Staff sign-in method">
@@ -473,7 +475,7 @@ export function AuthPage({
             <div className="auth-divider">or continue with</div>
             <GoogleAuthButton
               onSuccess={handleGoogleSuccess}
-              onError={(err) => setError(err)}
+              onError={() => setError('Google sign-in could not be completed')}
             />
           </>
         )}

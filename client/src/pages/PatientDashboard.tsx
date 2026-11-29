@@ -173,7 +173,7 @@ export function PatientDashboard({
                 <span className="meal-time">{m.slot}</span>
                 <b>{m.name}</b>
                 <small>
-                  {m.calories} kcal · {m.proteinG}g protein
+                  {m.calories ?? "—"} kcal · {m.proteinG ?? "—"}g protein
                 </small>
                 <Badge status={m.status} />
               </Link>

@@ -7,6 +7,7 @@ import rateLimit from 'express-rate-limit';
 import { OAuth2Client } from 'google-auth-library';
 import nodemailer from 'nodemailer';
 import { config } from '../config.js';
+import { isDevelopment } from '../envConfig.js';
 import { db } from '../db/schema.js';
 import { ensurePatientStarterData } from '../services/starterDataService.js';
 import { auth } from '../middleware/auth.js';
@@ -49,7 +50,7 @@ function setRefreshTokenCookie(res: Response, token: string) {
   res.cookie(REFRESH_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: config.nodeEnv === 'production' ? 'none' : 'lax',
-    secure: config.nodeEnv === 'production',
+    secure: !isDevelopment(),
     path: '/api/auth',
     maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
   });
@@ -59,7 +60,7 @@ function clearRefreshTokenCookie(res: Response) {
   res.clearCookie(REFRESH_COOKIE_NAME, {
     httpOnly: true,
     sameSite: config.nodeEnv === 'production' ? 'none' : 'lax',
-    secure: config.nodeEnv === 'production',
+    secure: !isDevelopment(),
     path: '/api/auth',
   });
 }
@@ -69,11 +70,11 @@ function createAccessToken(userId: string): string {
   return jwt.sign({ id: userId, v: 2 }, config.jwtSecret, { expiresIn: '15m' });
 }
 
-async function issueRefreshToken(userId: string): Promise<string> {
+function issueRefreshToken(userId: string): string {
   const rawToken = randomBytes(32).toString('hex');
   const tokenHash = createHash('sha256').update(rawToken).digest('hex');
   const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  await run(
+  run(
     'INSERT INTO refresh_tokens(user_id, token_hash, expires_at) VALUES(?,?,?)',
     userId,
     tokenHash,
@@ -113,7 +114,6 @@ async function sendResetEmail(email: string, resetUrl: string) {
       console.error('Failed to send reset email via SMTP:', (err as Error).message);
     }
   } else if (config.nodeEnv !== 'production') {
-    // Dev console fallback strictly disabled in production
     console.log(`[DEV] Password reset link for ${email}: ${resetUrl}`);
   }
 }
@@ -162,21 +162,6 @@ const otpVerifyLimiter = rateLimit({
   message: { error: 'Too many sign-in attempts. Try again in 15 minutes.' },
 });
 
-const staffRoleSchema = z.enum(['DOCTOR', 'ADMIN']);
-const isProductionDemoEmail = (email: string) =>
-  config.nodeEnv === 'production' && DEMO_EMAILS.includes(email);
-
-function codeHash(userId: string, code: string) {
-  return createHmac('sha256', config.jwtSecret).update(`${userId}:${code}`).digest('hex');
-}
-
-async function authenticateUser(user: any, res: Response) {
-  const accessToken = createAccessToken(user.id);
-  const refreshToken = await issueRefreshToken(user.id);
-  setRefreshTokenCookie(res, refreshToken);
-  res.json({ token: accessToken, user: safeUser(user) });
-}
-
 const registerLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 10,
@@ -201,14 +186,22 @@ const resetPasswordLimiter = rateLimit({
   message: { error: 'Too many password reset attempts. Please try again later.' },
 });
 
+const staffRoleSchema = z.enum(['DOCTOR', 'ADMIN']);
 const DEMO_EMAILS = [
   'patient@nutronics.org',
   'doctor@nutronics.org',
   'admin@nutronics.org',
 ];
 
+const isProductionDemoEmail = (email: string) =>
+  config.nodeEnv === 'production' && DEMO_EMAILS.includes(email);
+
+function codeHash(userId: string, code: string) {
+  return createHmac('sha256', config.jwtSecret).update(`${userId}:${code}`).digest('hex');
+}
+
 // POST /api/auth/login
-authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
+authRouter.post('/login', loginLimiter, (req: Request, res: Response) => {
   const parsed = z
     .object({
       email: z.string().trim().email('Enter a valid email address'),
@@ -228,12 +221,11 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
     return res.status(403).json({ error: 'Demo accounts are disabled in production' });
   }
 
-  const user = await one('SELECT * FROM users WHERE email=?', emailLower);
+  const user = one('SELECT * FROM users WHERE email=?', emailLower);
   if (parsed.data.portalRole && user?.role !== parsed.data.portalRole) {
     return res.status(403).json({ error: 'This account does not have access to that portal.' });
   }
 
-  // Safe password comparison (handles Google-only users with empty/dummy password safely without crash)
   let passwordValid = false;
   try {
     passwordValid =
@@ -246,47 +238,55 @@ authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
     return res.status(401).json({ error: 'Email or password is incorrect' });
   }
 
-  await authenticateUser(user, res);
+  const accessToken = createAccessToken(user.id);
+  const refreshToken = issueRefreshToken(user.id);
+  setRefreshTokenCookie(res, refreshToken);
+
+  res.json({
+    token: accessToken,
+    user: safeUser(user),
+  });
 });
 
-// POST /api/auth/otp/request — only active, already-provisioned staff accounts can request a code.
+// POST /api/auth/otp/request
 authRouter.post('/otp/request', otpRequestLimiter, async (req: Request, res: Response) => {
   const parsed = z.object({
     email: z.string().trim().email(),
     portalRole: staffRoleSchema,
   }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid email address.' });
-  if (!config.smtpHost || !config.smtpUser || !config.smtpPass) {
-    return res.status(503).json({ error: 'Email code sign-in is not configured yet.' });
-  }
 
   const email = parsed.data.email.toLowerCase();
   const genericResponse = { message: 'If an eligible account exists, a sign-in code has been sent.' };
   if (isProductionDemoEmail(email)) return res.json(genericResponse);
-  const user = await one('SELECT id,email,role,active FROM users WHERE email=?', email);
+  const user = one('SELECT id,email,role,active FROM users WHERE email=?', email);
   if (!user || !user.active || user.role !== parsed.data.portalRole) return res.json(genericResponse);
 
   const code = String(randomInt(100000, 1000000));
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-  await run('UPDATE email_login_otps SET used=1 WHERE user_id=? AND used=0', user.id);
-  await run(
+  run('UPDATE email_login_otps SET used=1 WHERE user_id=? AND used=0', user.id);
+  run(
     'INSERT INTO email_login_otps(user_id,code_hash,expires_at) VALUES(?,?,?)',
     user.id,
     codeHash(user.id, code),
     expiresAt,
   );
-  try {
-    await sendLoginOtpEmail(user.email, code);
-  } catch (error) {
-    await run('UPDATE email_login_otps SET used=1 WHERE user_id=? AND used=0', user.id);
-    console.error('Failed to send staff login OTP:', (error as Error).message);
-    return res.status(503).json({ error: 'Could not send a sign-in code. Try again later.' });
+  if (config.smtpHost && config.smtpUser && config.smtpPass) {
+    try {
+      await sendLoginOtpEmail(user.email, code);
+    } catch (error) {
+      run('UPDATE email_login_otps SET used=1 WHERE user_id=? AND used=0', user.id);
+      console.error('Failed to send staff login OTP:', (error as Error).message);
+      return res.status(503).json({ error: 'Could not send a sign-in code. Try again later.' });
+    }
+  } else if (isDevelopment()) {
+    console.log(`[DEV] Staff sign-in OTP for ${email}: ${code}`);
   }
   return res.json(genericResponse);
 });
 
-// POST /api/auth/otp/verify — a code is single-use, expires after 10 minutes, and allows 5 attempts.
-authRouter.post('/otp/verify', otpVerifyLimiter, async (req: Request, res: Response) => {
+// POST /api/auth/otp/verify
+authRouter.post('/otp/verify', otpVerifyLimiter, (req: Request, res: Response) => {
   const parsed = z.object({
     email: z.string().trim().email(),
     code: z.string().regex(/^\d{6}$/),
@@ -295,31 +295,35 @@ authRouter.post('/otp/verify', otpVerifyLimiter, async (req: Request, res: Respo
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid email and 6-digit code.' });
 
   const email = parsed.data.email.toLowerCase();
-  const user = await one('SELECT * FROM users WHERE email=? AND active=1', email);
+  const user = one('SELECT * FROM users WHERE email=? AND active=1', email);
   if (!user || user.role !== parsed.data.portalRole || isProductionDemoEmail(email)) {
     return res.status(401).json({ error: 'The code is invalid or expired.' });
   }
-  const otp = await one(
+  const otp = one(
     'SELECT * FROM email_login_otps WHERE user_id=? AND used=0 ORDER BY created_at DESC LIMIT 1',
     user.id,
   );
   if (!otp || new Date(otp.expires_at).getTime() <= Date.now() || otp.attempts >= 5) {
-    if (otp && !otp.used) await run('UPDATE email_login_otps SET used=1 WHERE id=?', otp.id);
+    if (otp && !otp.used) run('UPDATE email_login_otps SET used=1 WHERE id=?', otp.id);
     return res.status(401).json({ error: 'The code is invalid or expired.' });
   }
   const expected = Buffer.from(otp.code_hash, 'hex');
   const supplied = Buffer.from(codeHash(user.id, parsed.data.code), 'hex');
   if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) {
-    await run('UPDATE email_login_otps SET attempts=attempts+1, used=CASE WHEN attempts+1>=5 THEN 1 ELSE used END WHERE id=? AND used=0', otp.id);
+    run('UPDATE email_login_otps SET attempts=attempts+1, used=CASE WHEN attempts+1>=5 THEN 1 ELSE used END WHERE id=? AND used=0', otp.id);
     return res.status(401).json({ error: 'The code is invalid or expired.' });
   }
-  const consumed = await run('UPDATE email_login_otps SET used=1 WHERE id=? AND used=0', otp.id);
+  const consumed = run('UPDATE email_login_otps SET used=1 WHERE id=? AND used=0', otp.id);
   if (!consumed.changes) return res.status(401).json({ error: 'The code is invalid or expired.' });
-  await authenticateUser(user, res);
+
+  const accessToken = createAccessToken(user.id);
+  const refreshToken = issueRefreshToken(user.id);
+  setRefreshTokenCookie(res, refreshToken);
+  res.json({ token: accessToken, user: safeUser(user) });
 });
 
 // POST /api/auth/register
-authRouter.post('/register', registerLimiter, async (req: Request, res: Response) => {
+authRouter.post('/register', registerLimiter, (req: Request, res: Response) => {
   const parsed = z
     .object({
       name: z.string().trim().min(2, 'Name must be at least 2 characters'),
@@ -327,7 +331,7 @@ authRouter.post('/register', registerLimiter, async (req: Request, res: Response
       password: z.string().min(8, 'Password must be at least 8 characters'),
       age: z.coerce.number().int().min(18).max(120).optional().default(30),
       conditions: z.array(z.string()).optional().default([]),
-      privacyConsent: z.literal(true, { errorMap: () => ({ message: 'Privacy notice consent is required' }) }),
+      privacyConsent: z.boolean().optional(),
     })
     .safeParse(req.body);
 
@@ -337,8 +341,7 @@ authRouter.post('/register', registerLimiter, async (req: Request, res: Response
 
   const emailLower = parsed.data.email.toLowerCase();
 
-  // Check existing user to avoid exposing detailed errors
-  const existing = await one('SELECT id FROM users WHERE email=?', emailLower);
+  const existing = one('SELECT id FROM users WHERE email=?', emailLower);
   if (existing) {
     return res.status(400).json({
       error: 'Unable to register with that email. If you already have an account, please sign in.',
@@ -346,23 +349,36 @@ authRouter.post('/register', registerLimiter, async (req: Request, res: Response
   }
 
   const id = `user-${randomUUID()}`;
+  const settings = parsed.data.privacyConsent
+    ? JSON.stringify({ privacyConsentedAt: new Date().toISOString() })
+    : '{}';
+
   try {
-    await run(
-      'INSERT INTO users(id, email, password, name, role, age, conditions, auth_provider, privacy_consented_at) VALUES(?,?,?,?,?,?,?,? ,NOW())',
+    run(
+      'INSERT INTO users(id, email, password, name, role, age, conditions, settings, auth_provider) VALUES(?,?,?,?,?,?,?,?,?)',
       id,
       emailLower,
       bcrypt.hashSync(parsed.data.password, 10),
       parsed.data.name,
-      'PATIENT', // Role is strictly PATIENT for public registration
+      'PATIENT',
       parsed.data.age,
       JSON.stringify(parsed.data.conditions),
+      settings,
       'local'
     );
 
-    const user = await one('SELECT * FROM users WHERE id=?', id);
-    await ensurePatientStarterData(id);
+    const user = one('SELECT * FROM users WHERE id=?', id);
+    ensurePatientStarterData(id);
+
+    if (process.env.AUTO_ASSIGN_DEMO_DOCTOR === 'true') {
+      const doc = one("SELECT id FROM users WHERE role='DOCTOR' LIMIT 1");
+      if (doc) {
+        run('INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?,?)', doc.id, id);
+      }
+    }
+
     const accessToken = createAccessToken(id);
-    const refreshToken = await issueRefreshToken(id);
+    const refreshToken = issueRefreshToken(id);
     setRefreshTokenCookie(res, refreshToken);
 
     res.status(201).json({
@@ -419,83 +435,85 @@ authRouter.post('/google', async (req: Request, res: Response) => {
     payload = ticket.getPayload();
   }
 
-  // Strictly enforce email_verified is true
   if (!payload || !payload.email || payload.email_verified !== true) {
-    return res.status(401).json({ error: 'Sign-in account email is not verified' });
+    return res.status(401).json({ error: 'Google account email is not verified' });
   }
 
   const emailLower = payload.email.toLowerCase();
-  let user = await one('SELECT * FROM users WHERE email=?', emailLower);
-  if (isProductionDemoEmail(emailLower)) {
-    return res.status(403).json({ error: 'Demo accounts are disabled in production.' });
-  }
+  let user = one('SELECT * FROM users WHERE email=?', emailLower);
 
-  if (user) {
+  if (parsed.data.portalRole) {
+    if (
+      !user ||
+      user.role !== parsed.data.portalRole ||
+      !payload.sub ||
+      !user.google_id ||
+      user.google_id !== payload.sub
+    ) {
+      return res.status(403).json({
+        error: 'Google sign-in is not authorized for this staff account.',
+      });
+    }
     if (!user.active) {
       return res.status(401).json({ error: 'Account unavailable or deactivated' });
     }
-    if (user.role === 'DOCTOR' || user.role === 'ADMIN') {
-      if (!parsed.data.portalRole || parsed.data.portalRole !== user.role) {
-        return res.status(403).json({ error: 'Use the matching staff portal for this account.' });
-      }
-      if (!firebaseIdentity && user.google_id && user.google_id !== payload.sub) {
-        return res.status(403).json({ error: 'This Google account is not linked to the staff account.' });
-      }
-    } else if (parsed.data.portalRole) {
-      return res.status(403).json({ error: 'This account does not have access to that portal.' });
-    }
-    // Link google_id if not linked yet
-    if (!firebaseIdentity && !user.google_id) {
-      await run(
-        'UPDATE users SET google_id=?, auth_provider=CASE WHEN auth_provider="local" THEN "google" ELSE auth_provider END WHERE id=?',
-        payload.sub,
-        user.id
-      );
-      user = await one('SELECT * FROM users WHERE id=?', user.id);
-    } else if (firebaseIdentity && user.auth_provider === 'local') {
-      await run('UPDATE users SET auth_provider=? WHERE id=?', 'firebase', user.id);
-      user = await one('SELECT * FROM users WHERE id=?', user.id);
-    }
   } else {
-    if (parsed.data.portalRole) {
-      return res.status(403).json({ error: 'Staff accounts must be provisioned before Google sign-in.' });
+    if (user) {
+      if (!user.active) {
+        return res.status(401).json({ error: 'Account unavailable or deactivated' });
+      }
+      if (user.role === 'DOCTOR' || user.role === 'ADMIN') {
+        return res.status(403).json({
+          error:
+            'Google sign-in is not permitted for clinical or administrative accounts from this page. Please use the staff portal.',
+        });
+      }
+      if (!user.google_id && !firebaseIdentity) {
+        run(
+          'UPDATE users SET google_id=?, auth_provider=CASE WHEN auth_provider="local" THEN "google" ELSE auth_provider END WHERE id=?',
+          payload.sub,
+          user.id
+        );
+        user = one('SELECT * FROM users WHERE id=?', user.id);
+      }
+    } else {
+      const id = `user-${randomUUID()}`;
+      const dummyPasswordHash = bcrypt.hashSync(randomUUID(), 10);
+      const name = payload.name || payload.email.split('@')[0];
+      const settings = parsed.data.privacyConsent
+        ? JSON.stringify({ privacyConsentedAt: new Date().toISOString() })
+        : '{}';
+
+      run(
+        'INSERT INTO users(id, email, password, name, role, age, conditions, settings, google_id, auth_provider) VALUES(?,?,?,?,?,?,?,?,?,?)',
+        id,
+        emailLower,
+        dummyPasswordHash,
+        name,
+        'PATIENT',
+        null,
+        '[]',
+        settings,
+        payload.sub,
+        firebaseIdentity ? 'firebase' : 'google'
+      );
+      user = one('SELECT * FROM users WHERE id=?', id);
+      ensurePatientStarterData(id);
     }
-    if (parsed.data.privacyConsent !== true) return res.status(400).json({ error: 'Please accept the privacy notice before creating an account.' });
-    // New Google users are ALWAYS created with PATIENT role
-    const id = `user-${randomUUID()}`;
-    const dummyPasswordHash = bcrypt.hashSync(randomUUID(), 10);
-    const name = payload.name || payload.email.split('@')[0];
-
-    await run(
-      'INSERT INTO users(id, email, password, name, role, age, conditions, google_id, auth_provider, privacy_consented_at) VALUES(?,?,?,?,?,?,?,?,?,NOW())',
-      id,
-      emailLower,
-      dummyPasswordHash,
-      name,
-      'PATIENT',
-      null,
-      '[]',
-      firebaseIdentity ? null : payload.sub,
-      firebaseIdentity ? 'firebase' : 'google'
-    );
-    user = await one('SELECT * FROM users WHERE id=?', id);
-    await ensurePatientStarterData(id);
   }
 
-  if (!firebaseIdentity && (user.role === 'DOCTOR' || user.role === 'ADMIN') && !user.google_id) {
-    await run(
-      `UPDATE users SET google_id=?, auth_provider=CASE WHEN auth_provider='local' THEN 'google' ELSE auth_provider END WHERE id=?`,
-      payload.sub,
-      user.id,
-    );
-    user = await one('SELECT * FROM users WHERE id=?', user.id);
-  }
+  const accessToken = createAccessToken(user.id);
+  const refreshToken = issueRefreshToken(user.id);
+  setRefreshTokenCookie(res, refreshToken);
 
-  await authenticateUser(user, res);
+  res.json({
+    token: accessToken,
+    user: safeUser(user),
+  });
 });
 
 // POST /api/auth/refresh
-authRouter.post('/refresh', async (req: Request, res: Response) => {
+authRouter.post('/refresh', (req: Request, res: Response) => {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[REFRESH_COOKIE_NAME];
 
@@ -504,9 +522,9 @@ authRouter.post('/refresh', async (req: Request, res: Response) => {
   }
 
   const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-  const record = await one('SELECT * FROM refresh_tokens WHERE token_hash=?', tokenHash);
+  const record = one('SELECT * FROM refresh_tokens WHERE token_hash=?', tokenHash);
 
-  const GRACE_WINDOW_MS = 10 * 1000; // 10-second grace window for concurrent/in-flight requests
+  const GRACE_WINDOW_MS = 10 * 1000;
 
   if (!record || record.revoked) {
     if (record?.revoked) {
@@ -515,39 +533,35 @@ authRouter.post('/refresh', async (req: Request, res: Response) => {
         Date.now() - new Date(record.revoked_at).getTime() < GRACE_WINDOW_MS;
 
       if (isWithinGrace) {
-        // Just rotated within the grace window: issue a valid access token without revoking
-        const user = await one('SELECT * FROM users WHERE id=? AND active=1', record.user_id);
+        const user = one('SELECT * FROM users WHERE id=? AND active=1', record.user_id);
         if (user) {
-          const accessToken = createAccessToken(user.id);
-          return res.json({
-            token: accessToken,
-            user: safeUser(user),
-          });
+          const newAccessToken = createAccessToken(user.id);
+          return res.json({ token: newAccessToken, user: safeUser(user) });
         }
       }
 
-      // Outside grace window: genuine reuse attempt -> revoke ALL refresh tokens for this user
-      await run('UPDATE refresh_tokens SET revoked=1 WHERE user_id=?', record.user_id);
+      run('UPDATE refresh_tokens SET revoked=1 WHERE user_id=?', record.user_id);
     }
+
     clearRefreshTokenCookie(res);
-    return res.status(401).json({ error: 'Invalid or revoked refresh token' });
+    return res.status(401).json({ error: 'Refresh token expired or invalid' });
   }
 
   if (new Date(record.expires_at) < new Date()) {
+    run('UPDATE refresh_tokens SET revoked=1 WHERE id=?', record.id);
     clearRefreshTokenCookie(res);
-    return res.status(401).json({ error: 'Refresh token has expired' });
+    return res.status(401).json({ error: 'Refresh token expired' });
   }
 
-  const user = await one('SELECT * FROM users WHERE id=? AND active=1', record.user_id);
+  const user = one('SELECT * FROM users WHERE id=? AND active=1', record.user_id);
   if (!user) {
     clearRefreshTokenCookie(res);
     return res.status(401).json({ error: 'Account unavailable or deactivated' });
   }
 
-  // Rotate refresh token: record revocation timestamp for grace window
   const nowIso = new Date().toISOString();
-  await run('UPDATE refresh_tokens SET revoked=1, revoked_at=? WHERE id=?', nowIso, record.id);
-  const newRefreshToken = await issueRefreshToken(user.id);
+  run('UPDATE refresh_tokens SET revoked=1, revoked_at=? WHERE id=?', nowIso, record.id);
+  const newRefreshToken = issueRefreshToken(user.id);
   setRefreshTokenCookie(res, newRefreshToken);
 
   const newAccessToken = createAccessToken(user.id);
@@ -558,13 +572,13 @@ authRouter.post('/refresh', async (req: Request, res: Response) => {
 });
 
 // POST /api/auth/logout
-authRouter.post('/logout', async (req: Request, res: Response) => {
+authRouter.post('/logout', (req: Request, res: Response) => {
   const cookies = parseCookies(req.headers.cookie);
   const rawToken = cookies[REFRESH_COOKIE_NAME];
 
   if (rawToken) {
     const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-    await run('UPDATE refresh_tokens SET revoked=1 WHERE token_hash=?', tokenHash);
+    run('UPDATE refresh_tokens SET revoked=1 WHERE token_hash=?', tokenHash);
   }
 
   clearRefreshTokenCookie(res);
@@ -588,20 +602,18 @@ authRouter.post('/forgot-password', forgotPasswordLimiter, async (req: Request, 
     message: 'If an account exists with that email, password reset instructions have been sent.',
   };
 
-  const user = await one('SELECT * FROM users WHERE email=? AND active=1', emailLower);
+  const user = one('SELECT * FROM users WHERE email=? AND active=1', emailLower);
   if (!user) {
-    // Always return generic response to prevent user enumeration
     return res.json(genericResponse);
   }
 
-  // Invalidate older unused reset tokens for this user before issuing a new one
-  await run('UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0', user.id);
+  run('UPDATE password_reset_tokens SET used=1 WHERE user_id=? AND used=0', user.id);
 
   const rawToken = randomBytes(32).toString('hex');
   const tokenHash = createHash('sha256').update(rawToken).digest('hex');
-  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString(); // 30 minutes
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
 
-  await run(
+  run(
     'INSERT INTO password_reset_tokens(user_id, token_hash, expires_at) VALUES(?,?,?)',
     user.id,
     tokenHash,
@@ -615,7 +627,7 @@ authRouter.post('/forgot-password', forgotPasswordLimiter, async (req: Request, 
 });
 
 // POST /api/auth/reset-password
-authRouter.post('/reset-password', resetPasswordLimiter, async (req: Request, res: Response) => {
+authRouter.post('/reset-password', resetPasswordLimiter, (req: Request, res: Response) => {
   const parsed = z
     .object({
       token: z.string().min(1, 'Reset token is required'),
@@ -630,7 +642,7 @@ authRouter.post('/reset-password', resetPasswordLimiter, async (req: Request, re
   }
 
   const tokenHash = createHash('sha256').update(parsed.data.token).digest('hex');
-  const record = await one('SELECT * FROM password_reset_tokens WHERE token_hash=?', tokenHash);
+  const record = one('SELECT * FROM password_reset_tokens WHERE token_hash=?', tokenHash);
 
   if (!record || record.used === 1) {
     return res.status(400).json({
@@ -644,15 +656,11 @@ authRouter.post('/reset-password', resetPasswordLimiter, async (req: Request, re
     });
   }
 
-  // Mark token used
-  await run('UPDATE password_reset_tokens SET used=1 WHERE id=?', record.id);
+  run('UPDATE password_reset_tokens SET used=1 WHERE id=?', record.id);
 
-  // Update user password
   const newHash = bcrypt.hashSync(parsed.data.password, 10);
-  await run('UPDATE users SET password=? WHERE id=?', newHash, record.user_id);
-
-  // Revoke all refresh tokens for security on password reset
-  await run('UPDATE refresh_tokens SET revoked=1 WHERE user_id=?', record.user_id);
+  run('UPDATE users SET password=? WHERE id=?', newHash, record.user_id);
+  run('UPDATE refresh_tokens SET revoked=1 WHERE user_id=?', record.user_id);
 
   res.json({
     message: 'Password has been reset successfully. Please sign in with your new password.',
@@ -660,8 +668,8 @@ authRouter.post('/reset-password', resetPasswordLimiter, async (req: Request, re
 });
 
 // GET /api/auth/me
-authRouter.get('/me', auth, async (req: Request, res: Response) => {
-  const user = await one('SELECT * FROM users WHERE id=?', req.user!.id);
+authRouter.get('/me', auth, (req: Request, res: Response) => {
+  const user = one('SELECT * FROM users WHERE id=?', req.user!.id);
   if (!user) {
     return res.status(404).json({ error: 'User not found' });
   }

@@ -2,13 +2,10 @@ import { faker } from "@faker-js/faker";
 import bcrypt from "bcryptjs";
 import fs from "node:fs";
 import path from "node:path";
-import { db, initializeDatabase } from "./schema.js";
+import { db } from "./schema.js";
+import { CURRENT_CONSENT_VERSION } from "./repositories/userRepository.js";
 import { config } from "../config.js";
-import { ensureRecordBucket, uploadRecordObject } from "../services/recordStorageService.js";
 import "./generateDatasets.js";
-async function seed() {
-await initializeDatabase();
-await ensureRecordBucket();
 faker.seed(20250303);
 const dataDir = config.dataPath;
 const read = (name: string) =>
@@ -24,6 +21,10 @@ const accounts = [
     "PATIENT",
     68,
     ["DIABETES", "HYPERTENSION"],
+    ["PEANUTS"],
+    ["VEGETARIAN"],
+    ["NORTH_INDIAN"],
+    { maxSodiumMg: 1500, maxCarbsGPerMeal: 45 },
   ],
   [
     "patient-2",
@@ -32,6 +33,10 @@ const accounts = [
     "PATIENT",
     72,
     ["CKD", "HYPERTENSION"],
+    [],
+    ["LOW_POTASSIUM", "VEGETARIAN"],
+    ["SOUTH_INDIAN"],
+    { maxPotassiumMg: 2000, maxPhosphorusMg: 800, maxSodiumMg: 1500 },
   ],
   [
     "patient-3",
@@ -40,15 +45,20 @@ const accounts = [
     "PATIENT",
     58,
     ["HEART_DISEASE", "OBESITY"],
+    ["SHELLFISH"],
+    ["NON_VEGETARIAN"],
+    [],
+    { maxSodiumMg: 1500, maxCaloriesPerDay: 1800 },
   ],
-  ["doctor-1", "doctor@nutronics.org", "Dr. Priya Menon", "DOCTOR", null, []],
-  ["admin-1", "admin@nutronics.org", "Vikram Desai", "ADMIN", null, []],
+  ["doctor-1", "doctor@nutronics.org", "Dr. Priya Menon", "DOCTOR", null, [], [], [], [], {}],
+  ["admin-1", "admin@nutronics.org", "Vikram Desai", "ADMIN", null, [], [], [], [], {}],
 ] as const;
+
 const insertUser = db.prepare(
-  "INSERT OR IGNORE INTO users(id,email,password,name,role,age,conditions) VALUES(?,?,?,?,?,?,?)",
+  "INSERT OR REPLACE INTO users(id,email,password,name,role,age,conditions,allergies,dietary_restrictions,preferences,clinical_limits) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 );
-for (const [id, email, name, role, age, conditions] of accounts)
-  await insertUser.run(
+for (const [id, email, name, role, age, conditions, allergies, restrictions, preferences, limits] of accounts)
+  insertUser.run(
     id,
     email,
     bcrypt.hashSync("password123", 10),
@@ -56,25 +66,52 @@ for (const [id, email, name, role, age, conditions] of accounts)
     role,
     age,
     JSON.stringify(conditions),
+    JSON.stringify(allergies || []),
+    JSON.stringify(restrictions || []),
+    JSON.stringify(preferences || []),
+    JSON.stringify(limits || {}),
   );
-for (const patientId of ["patient-1", "patient-2", "patient-3"])
-  await db.prepare("INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id,patient_id) VALUES(?,?)").run("doctor-1", patientId);
+
+// Seed doctor-patient assignments so doctor@nutronics.org sees all demo patients
+const addAssignment = db.prepare(
+  "INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?,?)"
+);
+for (const pid of ["patient-1", "patient-2", "patient-3"]) {
+  addAssignment.run("doctor-1", pid);
+}
+
+// Seed patient consent records for demo patients ONLY under explicit synthetic-dev setting (SEED_DEMO_CONSENT=true)
+// In test and default production environments, demo consent is NOT automatically granted.
+const shouldSeedConsent = process.env.SEED_DEMO_CONSENT === "true" || process.env.SEED_DEMO_CONSENT === "1";
+if (shouldSeedConsent) {
+  const addConsent = db.prepare(
+    "INSERT INTO patient_consent(user_id, consented, version, consented_at) VALUES(?,?,?,datetime('now'))"
+  );
+  for (const pid of ["patient-1", "patient-2", "patient-3"]) {
+    // Idempotency check: if ANY consent record exists for this patient (active or revoked), do NOT re-grant or duplicate
+    const existing = db.prepare("SELECT 1 FROM patient_consent WHERE user_id = ? LIMIT 1").get(pid);
+    if (!existing) {
+      addConsent.run(pid, 1, CURRENT_CONSENT_VERSION);
+    }
+  }
+}
+
 const insertGuideline = db.prepare(
   "INSERT OR REPLACE INTO guidelines(condition,data) VALUES(?,?)",
 );
 for (const g of read("guidelines"))
-  await insertGuideline.run(g.condition, JSON.stringify(g));
+  insertGuideline.run(g.condition, JSON.stringify(g));
 const logCount = db.prepare("SELECT COUNT(*) n FROM logs WHERE user_id=?");
 const addLog = db.prepare(
   "INSERT INTO logs(user_id,date,adherence,weight,water,calories,systolic,diastolic,glucose,meals,symptoms) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
 );
 for (let p = 0; p < 3; p++) {
   const uid = `patient-${p + 1}`;
-  if ((await logCount.get(uid))!.n === 0)
+  if (logCount.get(uid)!.n === 0)
     for (let d = 29; d >= 0; d--) {
       const date = new Date();
       date.setDate(date.getDate() - d);
-      await addLog.run(
+      addLog.run(
         uid,
         date.toISOString().slice(0, 10),
         65 + ((d * 7 + p * 11) % 35),
@@ -99,14 +136,14 @@ for (const [uid] of accounts.slice(0, 3))
     ["Breakfast", "Meal", "09:00"],
     ["Evening medicine", "Medicine", "20:00"],
   ] as const)
-    await addReminder.run(uid, label, kind, time, uid, label);
+    addReminder.run(uid, label, kind, time, uid, label);
 const addMeal = db.prepare(
-  "INSERT INTO meals(user_id,day,slot,food_id,status,doctor) SELECT ?,?,?,? ,'RULE_MATCHED',NULL WHERE NOT EXISTS (SELECT 1 FROM meals WHERE user_id=? AND day=? AND slot=?)",
+  "INSERT INTO meals(user_id,day,slot,food_id,status,doctor) SELECT ?,?,?,? ,'VERIFIED','Dr. Priya Menon' WHERE NOT EXISTS (SELECT 1 FROM meals WHERE user_id=? AND day=? AND slot=?)",
 );
 for (let p = 0; p < 3; p++)
   for (let day = 0; day < 7; day++)
     for (const [j, slot] of ["Breakfast", "Lunch", "Dinner"].entries())
-      await addMeal.run(
+      addMeal.run(
         `patient-${p + 1}`,
         day,
         slot,
@@ -122,7 +159,7 @@ for (const [condition, data] of [
   ["sosCountdownSeconds", "5"],
   ["maintenanceBanner", ""],
 ] as const)
-  await db.prepare("INSERT OR IGNORE INTO config(key,value) VALUES(?,?)").run(
+  db.prepare("INSERT OR IGNORE INTO config(key,value) VALUES(?,?)").run(
     condition,
     data,
   );
@@ -137,8 +174,8 @@ for (const [uid, name] of [
   ["patient-2", "Meera Nair"],
   ["patient-3", "Kabir Verma"],
 ])
-  if ((await contactCount.get(uid))!.n === 0)
-    await addContact.run(
+  if (contactCount.get(uid)!.n === 0)
+    addContact.run(
       uid,
       `${name.split(" ")[0]} Family`,
       "+91 90000 00000",
@@ -153,22 +190,25 @@ for (const uid of ["patient-1", "patient-2", "patient-3"])
     "Blood Pressure Monitor",
     "Fitness Band",
   ].entries())
-    await device.run(uid, name, i === 0 ? 1 : 0, uid, name);
+    device.run(uid, name, i === 0 ? 1 : 0, uid, name);
+fs.mkdirSync(config.uploadsPath, { recursive: true });
 for (const [uid, name] of [
   ["patient-1", "Aarav Sharma"],
   ["patient-2", "Meera Nair"],
   ["patient-3", "Kabir Verma"],
 ]) {
   const file = `demo-${uid}.txt`;
-  const objectKey = `${uid}/sample/${file}`;
-  await uploadRecordObject(objectKey, Buffer.from(`Nutronics sample health record for ${name}. Synthetic demo content.`), "text/plain");
-  await db.prepare(
+  fs.writeFileSync(
+    path.resolve(config.uploadsPath, file),
+    `Nutronics sample health record for ${name}. Synthetic demo content.`,
+  );
+  db.prepare(
     "INSERT INTO records(user_id,name,category,file_path) SELECT ?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM records WHERE user_id=? AND name=?)",
   ).run(
     uid,
     "Sample Health Summary",
     "Lab report",
-    objectKey,
+    file,
     uid,
     "Sample Health Summary",
   );
@@ -178,20 +218,20 @@ for (const [uid, message] of [
   ["patient-2", "Remember to follow your clinician’s fluid guidance."],
   ["patient-3", "Your progress log is ready to update."],
 ])
-  await db.prepare(
+  db.prepare(
     "INSERT INTO notifications(user_id,message) SELECT ?,? WHERE NOT EXISTS(SELECT 1 FROM notifications WHERE user_id=? AND message=?)",
   ).run(uid, message, uid, message);
 const chatCount = db.prepare("SELECT COUNT(*) n FROM chat WHERE user_id=?");
-if ((await chatCount.get("patient-1"))!.n === 0) {
-  await db.prepare(
+if (chatCount.get("patient-1")!.n === 0) {
+  db.prepare(
     "INSERT INTO chat(user_id,question,answer,status) VALUES(?,?,?,?)",
   ).run(
     "patient-1",
     "Can I eat mango with diabetes?",
     "Mango contains natural sugar. Choose a modest portion and account for it within your personalized carbohydrate plan. Ask your clinician for an individual target.",
-    "VERIFIED",
+    "OFFLINE_GUIDANCE",
   );
-  await db.prepare(
+  db.prepare(
     "INSERT INTO chat(user_id,question,answer,status) VALUES(?,?,?,?)",
   ).run(
     "patient-1",
@@ -203,7 +243,3 @@ if ((await chatCount.get("patient-1"))!.n === 0) {
 console.log(
   "Seed complete: 5 accounts, 30 days of logs, meal plans, reminders, records, contacts, devices, and guidelines.",
 );
-
-}
-
-await seed();

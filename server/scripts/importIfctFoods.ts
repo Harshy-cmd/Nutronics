@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { db } from "../src/db/schema.js";
+import { db, populateIngredientsIfMissing } from "../src/db/schema.js";
 
 function parseCsv(content: string): string[][] {
   const rows: string[][] = [];
@@ -39,9 +39,9 @@ interface NutrientProfile {
 }
 
 export function importIfct() {
-  const compositionsPath = path.resolve(
-    "node_modules/ifct2017/compositions/index.csv",
-  );
+  const localPath = path.resolve("node_modules/ifct2017/compositions/index.csv");
+  const rootPath = path.resolve(import.meta.dirname, "../../node_modules/ifct2017/compositions/index.csv");
+  const compositionsPath = fs.existsSync(localPath) ? localPath : rootPath;
   if (!fs.existsSync(compositionsPath)) {
     throw new Error(`IFCT compositions file not found at ${compositionsPath}`);
   }
@@ -67,50 +67,32 @@ export function importIfct() {
 
   const ifctNutrients = new Map<string, NutrientProfile>();
 
-  // Ensure foods table matches nullable nutrient schema
-  db.exec(`
-    DROP TABLE IF EXISTS foods;
-    CREATE TABLE foods (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      category TEXT NOT NULL,
-      servingSize TEXT NOT NULL,
-      calories REAL DEFAULT NULL,
-      proteinG REAL DEFAULT NULL,
-      carbsG REAL DEFAULT NULL,
-      fatG REAL DEFAULT NULL,
-      fiberG REAL DEFAULT NULL,
-      sodiumMg REAL DEFAULT NULL,
-      sugarG REAL DEFAULT NULL,
-      potassiumMg REAL DEFAULT NULL,
-      phosphorusMg REAL DEFAULT NULL,
-      glycemicIndex TEXT DEFAULT NULL,
-      safeForConditions TEXT DEFAULT NULL,
-      source TEXT NOT NULL,
-      isEstimated INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
-    CREATE INDEX IF NOT EXISTS idx_foods_name ON foods(name);
-    CREATE INDEX IF NOT EXISTS idx_foods_category ON foods(category);
-  `);
+  const cols = (db.prepare("PRAGMA table_info(foods)").all() as { name: string }[]).map(c => c.name);
+  if (!cols.includes("preparationState")) {
+    db.exec("ALTER TABLE foods ADD COLUMN preparationState TEXT DEFAULT NULL;");
+  }
 
+  // schema.ts owns the foods table, FTS, and triggers. Do NOT DROP foods.
   const insertStmt = db.prepare(`
     INSERT OR REPLACE INTO foods (
       id, name, category, servingSize, calories, proteinG, carbsG, fatG,
       fiberG, sodiumMg, sugarG, potassiumMg, phosphorusMg, glycemicIndex,
-      safeForConditions, source, isEstimated
+      safeForConditions, source, isEstimated, preparationState
     ) VALUES (
       ?, ?, ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
-      ?, ?, ?
+      ?, ?, ?, ?
     )
   `);
 
   let ifctCount = 0;
-
-  db.exec("BEGIN TRANSACTION;");
+  let inTx = false;
 
   try {
+    db.exec("BEGIN TRANSACTION;");
+    inTx = true;
+    db.exec("DELETE FROM foods;");
+
     // 1. Insert all 542 real IFCT foods
     for (let i = 1; i < rows.length; i++) {
       const r = rows[i];
@@ -122,7 +104,7 @@ export function importIfct() {
       const carbs = parseFloat(r[colIdx.choavldf]) || 0;
       const fat = parseFloat(r[colIdx.fatce]) || 0;
       const fib = parseFloat(r[colIdx.fibtg]) || 0;
-      const naG = parseFloat(r[colIdx.na]) || 0;
+      const naG = parseFloat(r[colIdx.na]);
       const sugar = parseFloat(r[colIdx.fsugar]);
       const kG = parseFloat(r[colIdx.k]);
       const pG = parseFloat(r[colIdx.p]);
@@ -132,7 +114,7 @@ export function importIfct() {
         // Group T oils had enerc=0 in IFCT CSV; calculate standard Atwater energy (9 kcal/g fat)
         calories = Math.round((4 * prot + 4 * carbs + 9 * fat) * 10) / 10;
       }
-      const sodiumMg = Math.round(naG * 1000 * 10) / 10;
+      const sodiumMg = !isNaN(naG) ? Math.round(naG * 1000 * 10) / 10 : null;
       const potassiumMg = !isNaN(kG) ? Math.round(kG * 1000 * 10) / 10 : null;
       const phosphorusMg = !isNaN(pG) ? Math.round(pG * 1000 * 10) / 10 : null;
       const sugarG = !isNaN(sugar) ? Math.round(sugar * 10) / 10 : 0;
@@ -150,6 +132,16 @@ export function importIfct() {
       };
 
       ifctNutrients.set(code, profile);
+
+      let ifctPrep: "raw" | "processed" | "dried" = "raw";
+      const lowerName = name.toLowerCase();
+      if (/\b(flakes|puffed|flour|powder|oil|refined|syrup|juice|vermicelli)\b/i.test(lowerName)) {
+        ifctPrep = "processed";
+      } else if (/\b(dried|dry)\b/i.test(lowerName) && !/\b(raw dry weight)\b/i.test(lowerName)) {
+        ifctPrep = "dried";
+      } else {
+        ifctPrep = "raw";
+      }
 
       insertStmt.run(
         `IFCT-${code}`,
@@ -169,13 +161,15 @@ export function importIfct() {
         null, // safeForConditions null per instruction
         "IFCT2017",
         0, // measured raw food
+        ifctPrep,
       );
       ifctCount++;
     }
 
     // Helper to calculate composite dish nutrient values from IFCT ingredient amounts (in grams)
     function computeRecipe(ingredients: { code: string; grams: number }[]): NutrientProfile {
-      let cal = 0, p = 0, c = 0, f = 0, fib = 0, na = 0, sug = 0;
+      let cal = 0, p = 0, c = 0, f = 0, fib = 0, sug = 0;
+      let na: number | null = 0;
       let k: number | null = 0;
       let phos: number | null = 0;
 
@@ -188,8 +182,9 @@ export function importIfct() {
         c += nut.carbsG * ratio;
         f += nut.fatG * ratio;
         fib += nut.fiberG * ratio;
-        na += nut.sodiumMg * ratio;
         sug += nut.sugarG * ratio;
+        if (nut.sodiumMg !== null && na !== null) na += nut.sodiumMg * ratio;
+        else na = null;
         if (nut.potassiumMg !== null && k !== null) k += nut.potassiumMg * ratio;
         else k = null;
         if (nut.phosphorusMg !== null && phos !== null) phos += nut.phosphorusMg * ratio;
@@ -202,7 +197,7 @@ export function importIfct() {
         carbsG: Math.round(c * 10) / 10,
         fatG: Math.round(f * 10) / 10,
         fiberG: Math.round(fib * 10) / 10,
-        sodiumMg: Math.round(na * 10) / 10,
+        sodiumMg: na !== null ? Math.round(na * 10) / 10 : null,
         sugarG: Math.round(sug * 10) / 10,
         potassiumMg: k !== null ? Math.round(k * 10) / 10 : null,
         phosphorusMg: phos !== null ? Math.round(phos * 10) / 10 : null,
@@ -321,12 +316,6 @@ export function importIfct() {
         category: "Milk and Milk Products",
         ing: [{ code: "L002", grams: 150 }],
       },
-      "food-012": {
-        name: "Sprouts",
-        serving: "100 g",
-        category: "Grain Legumes",
-        ing: [{ code: "B011", grams: 100 }],
-      },
       "food-014": {
         name: "Palak Paneer",
         serving: "1 cup (180g)",
@@ -370,6 +359,7 @@ export function importIfct() {
         serving: string;
         category: string;
         isEstimated?: number;
+        preparationState?: "raw" | "cooked" | "processed" | "dried" | "unspecified";
       }
     > = {
       "food-017": {
@@ -443,8 +433,9 @@ export function importIfct() {
       "food-029": {
         code: "C033",
         name: "Spinach",
-        serving: "1 cup (100g)",
+        serving: "100 g (~3 cups raw leaves)",
         category: "Green Leafy Vegetables",
+        preparationState: "raw",
       },
       "food-030": {
         code: "D075",
@@ -473,9 +464,10 @@ export function importIfct() {
       "food-034": {
         code: "A009",
         name: "Quinoa",
-        serving: "1 cup (185g raw; values for raw food, cooked weight unknown)",
+        serving: "100 g raw dry",
         category: "Cereals and Millets",
-        isEstimated: 1,
+        isEstimated: 0,
+        preparationState: "raw",
       },
     };
 
@@ -561,7 +553,9 @@ export function importIfct() {
     let nullCount = 0;
 
     // Load all legacy food IDs
-    const legacyPath = path.resolve("server/data/legacy/foods.json");
+    const localLegacy = path.resolve("data/legacy/foods.json");
+    const rootLegacy = path.resolve(import.meta.dirname, "../data/legacy/foods.json");
+    const legacyPath = fs.existsSync(localLegacy) ? localLegacy : rootLegacy;
     if (fs.existsSync(legacyPath)) {
       const legacyFoods = JSON.parse(fs.readFileSync(legacyPath, "utf8"));
       for (const item of legacyFoods) {
@@ -597,6 +591,7 @@ export function importIfct() {
             null,
             "IFCT_RECIPE_ESTIMATE",
             1, // marked as estimated composite recipe
+            "cooked",
           );
           computedRecipeCount++;
         } else if (directMappings[item.id]) {
@@ -623,6 +618,7 @@ export function importIfct() {
               null,
               "IFCT2017",
               dm.isEstimated ? 1 : 0,
+              dm.preparationState || (dm.code === "M004" ? "cooked" : "raw"),
             );
             computedRecipeCount++;
           }
@@ -646,6 +642,7 @@ export function importIfct() {
             null, // safeForConditions NULL
             "LEGACY_UNVERIFIED",
             1, // unmeasured
+            item.id === "food-012" ? "raw" : "unspecified",
           );
           nullCount++;
         }
@@ -653,6 +650,18 @@ export function importIfct() {
     }
 
     db.exec("COMMIT;");
+    inTx = false;
+
+    // Repopulate standalone foods_fts index from foods table
+    db.exec(`
+      DELETE FROM foods_fts;
+      INSERT INTO foods_fts(id, name, category, servingSize)
+      SELECT id, name, category, servingSize FROM foods;
+    `);
+
+    // Ensure recipe ingredients are populated
+    populateIngredientsIfMissing(db);
+
     console.log(`Successfully imported ${ifctCount} IFCT 2017 foods.`);
     console.log(`Computed ${computedRecipeCount} care-plan dishes from real IFCT ingredient ratios.`);
     console.log(`Set ${nullCount} unverified legacy food items to strict NULL nutrient values.`);
@@ -667,7 +676,11 @@ export function importIfct() {
       .all();
     console.log("Foods breakdown by source:", bySource);
   } catch (err) {
-    db.exec("ROLLBACK;");
+    if (inTx) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {}
+    }
     throw err;
   }
 }
