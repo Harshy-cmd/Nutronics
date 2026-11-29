@@ -276,10 +276,14 @@ def run_regression_tests(db_path: str) -> None:
     assert not non_existent_failures, f"Non-existent food queries returned strong match: {non_existent_failures}"
 
     # 6f. Dry-grain/seed warning on meal-plan queries regardless of preparation_state
-    for grain_q in ["Corn", "Buckwheat", "Fennel", "Amaranth"]:
+    # Corn, Buckwheat, and Fennel resolve to a single row (>250 kcal/100g) and must show the warning.
+    for grain_q in ["Corn", "Buckwheat", "Fennel"]:
         out = answer_query(db_path, f"Plan a meal with 100g {grain_q}", conditions=[], allergies=[], use_llm=False)
         assert "[DRY/RAW VALUE WARNING]" in out, f"Expected [DRY/RAW VALUE WARNING] for {grain_q}, got: {out}"
-    print("PASS dry-grain [DRY/RAW VALUE WARNING] on Corn, Buckwheat, Fennel, and Amaranth")
+    # Amaranth is correctly ambiguous in the DB (puffed, leaves, flour), so it must ask for clarification.
+    amaranth_out = answer_query(db_path, "Plan a meal with 100g Amaranth", conditions=[], allergies=[], use_llm=False)
+    assert "Multiple matches found" in amaranth_out, f"Expected clarification prompt for Amaranth, got: {amaranth_out}"
+    print("PASS dry-grain [DRY/RAW VALUE WARNING] on Corn, Buckwheat, Fennel and clarification on Amaranth")
 
     # 6g. Wrong-food guard tests: Black Salt, Coconut Milk, Guava Juice, Kidney Beans
     assert search_foods(db_path, "Black Salt", limit=3)["status"] in ("NOT_FOUND", "WEAK_MATCH")

@@ -119,8 +119,14 @@ def parse_meal_items(text: str, use_llm: bool = True) -> tuple[list[dict], str]:
     return regex_parse_items(text), "regex_fallback"
 
 
-def pick_best_candidate_llm(query: str, candidates: list[dict]) -> tuple[dict | None, str]:
-    """Ask Gemini to pick the best matching food from top-5 candidates (or None if none fits)."""
+def pick_best_candidate_llm(
+    query: str,
+    candidates: list[dict],
+    *,
+    user_sentence: str = "",
+    context: str = "nutrition lookup",
+) -> tuple[dict | None, str]:
+    """Ask Gemini to pick the closest plain ingredient from top-5 candidates (or 'none' if none fits)."""
     if not candidates:
         return None, "NO_CANDIDATES"
     compact = [
@@ -129,34 +135,42 @@ def pick_best_candidate_llm(query: str, candidates: list[dict]) -> tuple[dict | 
             "name": c["name"],
             "source": c["source"],
             "preparation_state": c.get("preparation_state"),
+            "is_plain_ingredient": c.get("is_plain_ingredient"),
             "calories_kcal": c.get("calories_kcal"),
         }
         for c in candidates[:5]
     ]
+    sentence = user_sentence or query
     prompt = (
-        "Given the user's food query and up to 5 database candidates, pick the SINGLE best matching food_id, "
-        "or null if none of the candidates is a good match for the food.\n"
-        "Return strict JSON: {\"selected_food_id\": string|null, \"reason\": string}.\n\n"
-        f"Query: {query}\nCandidates: {json.dumps(compact, ensure_ascii=False)}"
+        "Given the user's original sentence, query context ('nutrition lookup' vs 'meal-plan/cooked'), "
+        "and up to 5 database candidates, choose the SINGLE closest plain ingredient food_id that matches the user's food, "
+        "or answer 'none' if none of the candidates is a good match.\n"
+        "For 'meal-plan/cooked' context, prefer plain cooked forms when available; for 'nutrition lookup', prefer the closest plain ingredient.\n"
+        "Return strict JSON: {\"selected_food_id\": string|\"none\", \"reason\": string}.\n\n"
+        f"User sentence: {sentence}\n"
+        f"Context: {context}\n"
+        f"Food query: {query}\n"
+        f"Candidates: {json.dumps(compact, ensure_ascii=False)}"
     )
     raw_text, status = call_gemini(
         caller="candidate_picker",
         prompt=prompt,
-        cache_input=f"{query}|{json.dumps([c['food_id'] for c in compact])}",
+        cache_input=f"{context}|{sentence}|{query}|{json.dumps([c['food_id'] for c in compact])}",
         response_mime_type="application/json",
         timeout=15,
     )
+    cache_tag = "cached" if status == "CACHED" else "fresh"
     if status == "QUOTA_EXHAUSTED":
         return None, "QUOTA_EXHAUSTED"
     if raw_text is not None:
         try:
             parsed = json.loads(raw_text)
             sel_id = parsed.get("selected_food_id")
-            if sel_id is None:
-                return None, "LLM_NONE_FIT"
+            if sel_id is None or str(sel_id).strip().lower() == "none":
+                return None, f"LLM_NONE_FIT:{cache_tag}"
             for c in candidates[:5]:
                 if c["food_id"] == sel_id:
-                    return c, f"LLM_PICKED:{sel_id}"
+                    return c, f"LLM_PICKED:{sel_id}:{cache_tag}"
         except Exception as exc:
             log_llm_error("candidate_picker", type(exc).__name__, category="parse_error")
     return None, status

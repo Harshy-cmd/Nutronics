@@ -224,29 +224,27 @@ def _has_ckd_htn_micronutrients(row: dict) -> bool:
     return any(row.get(k) is not None for k in ("potassium_mg", "phosphorus_mg", "sodium_mg"))
 
 
+_CLAUSE_INTRO_RE = re.compile(r"\b(?:made\s+with|with|in|and)\b")
+
+
 def _main_food_contains_query(name: str, query: str) -> bool:
-    """Return True if the row's main food (before first comma, or category+item) contains the full query as a food."""
+    """Return True if the full query appears contiguously in name, and not inside a clause introduced by with/made with/in/and."""
     nl = (name or "").lower().strip()
     ql = " ".join(_tokens(query))
-    if not ql or len(_tokens(query)) < 2:
+    if not ql:
         return True
-    if "," in nl:
-        parts = [p.strip() for p in nl.split(",") if p.strip()]
-        if parts and parts[0] in (_COMPOUND_CAT_PREFIXES | _INGREDIENT_CAT_PREFIXES) and len(parts) >= 2:
-            main_str = " ".join(_tokens(parts[0] + " " + parts[1]))
-            rev_str = " ".join(_tokens(parts[1] + " " + parts[0]))
-            # Strip plural 's' for category+item like "Sugars, brown" vs "brown sugar"
-            main_stem = " ".join(t.rstrip("s") for t in _tokens(parts[0] + " " + parts[1]))
-            rev_stem = " ".join(t.rstrip("s") for t in _tokens(parts[1] + " " + parts[0]))
-            q_stem = " ".join(t.rstrip("s") for t in _tokens(query))
-            return (ql in main_str) or (ql in rev_str) or (q_stem in main_stem) or (q_stem in rev_stem)
-        main_food = " ".join(t for t in _tokens(parts[0]) if t not in _COOKING_FILLER_WORDS)
-        return ql in main_food
-    slash_parts = [" ".join(_tokens(p)) for p in nl.split("/") if p.strip()]
-    if any(ql in sp for sp in slash_parts):
-        return True
-    main_food = " ".join(t for t in _tokens(nl) if t not in _COOKING_FILLER_WORDS)
-    return ql in main_food
+    q_pat = re.compile(r"\b" + r"\s+".join(re.escape(t) for t in _tokens(query)) + r"\b")
+    for clause in re.split(r"[,;/()]+", nl):
+        clause_norm = " ".join(_tokens(clause))
+        if not clause_norm:
+            continue
+        m = q_pat.search(clause_norm)
+        if not m:
+            continue
+        prefix = clause_norm[: m.start()].strip()
+        if not _CLAUSE_INTRO_RE.search(prefix):
+            return True
+    return False
 
 
 def search_foods(

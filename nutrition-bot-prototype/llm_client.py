@@ -19,10 +19,12 @@ load_dotenv(ROOT / ".env", override=False)
 
 LOG_PATH = ROOT / "llm_errors.log"
 STATS_PATH = ROOT / "llm_error_stats.json"
+DAILY_COUNTS_PATH = ROOT / "llm_daily_counts.json"
 CACHE_DB_PATH = ROOT / "llm_cache.sqlite"
 
 _LOCK = threading.Lock()
 _LAST_CALL_TS = 0.0
+_STEP_TIMESTAMPS: list[float] = []
 
 
 def _init_cache(conn: sqlite3.Connection) -> None:
@@ -64,18 +66,59 @@ def _cache_set(cache_key: str, purpose: str, model: str, response_text: str) -> 
 
 
 def reset_error_stats() -> None:
+    with _LOCK:
+        _STEP_TIMESTAMPS.clear()
     if STATS_PATH.exists():
         STATS_PATH.unlink()
+
+
+def _compute_peak_rpm(timestamps: list[float]) -> int:
+    if not timestamps:
+        return 0
+    ts = sorted(timestamps)
+    peak = 0
+    left = 0
+    for right, t in enumerate(ts):
+        while t - ts[left] > 60.0:
+            left += 1
+        peak = max(peak, right - left + 1)
+    return peak
+
+
+def _get_daily_requests_today() -> int:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if not DAILY_COUNTS_PATH.exists():
+        return 0
+    try:
+        data = json.loads(DAILY_COUNTS_PATH.read_text(encoding="utf-8"))
+        return int(data.get(today, 0))
+    except Exception:
+        return 0
+
+
+def _inc_daily_requests_today() -> None:
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    data = {}
+    if DAILY_COUNTS_PATH.exists():
+        try:
+            data = json.loads(DAILY_COUNTS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    data[today] = int(data.get(today, 0)) + 1
+    DAILY_COUNTS_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
 def get_error_stats() -> dict:
     default = {
         "requests_made": 0,
+        "requests_made_today": _get_daily_requests_today(),
+        "peak_rpm": 0,
         "retries": 0,
         "cache_hits": 0,
         "cache_misses": 0,
         "repeated_calls": {},
         "quota_exhausted": False,
+        "last_429": None,
         "rate_limit_429": 0,
         "timeout": 0,
         "parse_error": 0,
@@ -88,6 +131,7 @@ def get_error_stats() -> dict:
         data = json.loads(STATS_PATH.read_text(encoding="utf-8"))
         for k, v in default.items():
             data.setdefault(k, v)
+        data["requests_made_today"] = _get_daily_requests_today()
         return data
     except Exception:
         return default
@@ -106,7 +150,11 @@ def _update_stats(fn) -> None:
 
 def _inc_request_counter(cache_key: str, is_retry: bool = False) -> None:
     def _up(s):
+        _STEP_TIMESTAMPS.append(time.time())
         s["requests_made"] = int(s.get("requests_made", 0)) + 1
+        s["peak_rpm"] = max(int(s.get("peak_rpm", 0)), _compute_peak_rpm(_STEP_TIMESTAMPS))
+        _inc_daily_requests_today()
+        s["requests_made_today"] = _get_daily_requests_today()
         if is_retry:
             s["retries"] = int(s.get("retries", 0)) + 1
         else:
@@ -122,12 +170,65 @@ def _inc_cache_stat(hit: bool) -> None:
     _update_stats(_up)
 
 
-def _mark_quota_exhausted() -> None:
-    _update_stats(lambda s: s.__setitem__("quota_exhausted", True))
+def _parse_retry_delay_seconds(retry_delay: str | None) -> float:
+    if not retry_delay:
+        return 60.0
+    s = str(retry_delay).strip().lower().rstrip("s")
+    try:
+        val = float(s)
+        return max(1.0, min(val, 120.0))
+    except ValueError:
+        return 60.0
+
+
+def _parse_429_error(body_text: str) -> dict:
+    """Parse Gemini 429 error JSON without secrets and classify as per-minute, per-day, or other."""
+    info = {
+        "status": None,
+        "message": None,
+        "quotaMetric": None,
+        "quotaId": None,
+        "retryDelay": None,
+        "classification": "other",
+        "raw_error": None,
+    }
+    try:
+        parsed = json.loads(body_text or "{}")
+        err = parsed.get("error") if isinstance(parsed, dict) else None
+        if isinstance(err, dict):
+            info["status"] = err.get("status")
+            info["message"] = err.get("message")
+            for d in err.get("details", []) or []:
+                if not isinstance(d, dict):
+                    continue
+                if "violations" in d and isinstance(d["violations"], list) and d["violations"]:
+                    v = d["violations"][0]
+                    if isinstance(v, dict):
+                        info["quotaMetric"] = v.get("quotaMetric")
+                        info["quotaId"] = v.get("quotaId")
+                if "retryDelay" in d:
+                    info["retryDelay"] = d.get("retryDelay")
+            info["raw_error"] = err
+    except Exception:
+        info["message"] = (body_text or "")[:300]
+
+    combined = " ".join(
+        str(x or "") for x in (info["quotaId"], info["quotaMetric"], info["message"])
+    ).lower()
+    if any(k in combined for k in ("perday", "per_day", "per day", "rpd", "daily")):
+        info["classification"] = "per-day"
+    elif any(k in combined for k in ("perminute", "per_minute", "per minute", "rpm")) or info["retryDelay"]:
+        info["classification"] = "per-minute"
+    return info
+
+
+def _mark_quota_exhausted(classification: str = "per-day") -> None:
+    if classification == "per-day":
+        _update_stats(lambda s: s.__setitem__("quota_exhausted", True))
 
 
 def probe_gemini_quota() -> str:
-    """Send one tiny request to verify if Gemini quota is available. Returns 'OK', 'QUOTA_EXHAUSTED', or 'NOT_RUN_MISSING_KEY'."""
+    """Send one tiny request to verify if Gemini quota is available. Returns 'OK', 'QUOTA_EXHAUSTED', or 'ERROR:...'."""
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     if not api_key:
         return "NOT_RUN_MISSING_KEY"
@@ -142,9 +243,31 @@ def probe_gemini_quota() -> str:
             timeout=10,
         )
         if resp.status_code == 429:
-            log_llm_error("quota_probe", "HTTP_429", http_status=429, category="rate_limit_429")
-            _mark_quota_exhausted()
-            return "QUOTA_EXHAUSTED"
+            info = _parse_429_error(getattr(resp, "text", "") or "")
+            _update_stats(lambda s: s.__setitem__("last_429", info))
+            log_llm_error("quota_probe", f"HTTP_429_{info['classification']}", http_status=429, category="rate_limit_429")
+            if info["classification"] == "per-day":
+                _mark_quota_exhausted("per-day")
+                return "QUOTA_EXHAUSTED"
+            # Per-minute 429 on probe: wait retryDelay (or 60s) and retry once
+            delay = _parse_retry_delay_seconds(info.get("retryDelay"))
+            time.sleep(delay)
+            _inc_request_counter("quota_probe", is_retry=True)
+            resp2 = requests.post(
+                url,
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                json={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 4}},
+                timeout=10,
+            )
+            if resp2.status_code == 429:
+                info2 = _parse_429_error(getattr(resp2, "text", "") or "")
+                _update_stats(lambda s: s.__setitem__("last_429", info2))
+                if info2["classification"] == "per-day":
+                    _mark_quota_exhausted("per-day")
+                    return "QUOTA_EXHAUSTED"
+                return "RATE_LIMITED_PER_MINUTE"
+            resp2.raise_for_status()
+            return "OK"
         resp.raise_for_status()
         return "OK"
     except Exception as exc:
@@ -211,7 +334,7 @@ def call_gemini(
     if is_real_http and is_quota_exhausted():
         return None, "QUOTA_EXHAUSTED"
 
-    rpm = int(os.getenv("GEMINI_RPM", "30"))
+    rpm = int(os.getenv("GEMINI_RPM", "10"))
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
     last_cat = "other_error"
@@ -234,17 +357,23 @@ def call_gemini(
             if status_code == 429 or status_code >= 500:
                 cat = "rate_limit_429" if status_code == 429 else "other_error"
                 last_cat = cat
+                if status_code == 429:
+                    info = _parse_429_error(getattr(resp, "text", "") or "")
+                    _update_stats(lambda s: s.__setitem__("last_429", info))
+                    log_llm_error(caller, f"HTTP_429_{info['classification']}", http_status=429, category=cat)
+                    if info["classification"] == "per-day":
+                        _mark_quota_exhausted("per-day")
+                        return None, "QUOTA_EXHAUSTED"
+                    if attempt < max_retries:
+                        delay = _parse_retry_delay_seconds(info.get("retryDelay"))
+                        log_llm_error(caller, f"HTTP_429_RETRY_WAIT_{delay:.1f}s", http_status=429, category="rate_limit_429")
+                        time.sleep(delay)
+                        continue
+                    return None, "ERROR:rate_limit_429"
                 log_llm_error(caller, f"HTTP_{status_code}", http_status=status_code, category=cat)
-                body_lower = (getattr(resp, "text", "") or "").lower()
-                if status_code == 429 and ("per day" in body_lower or "free_tier_requests" in body_lower or "quota exceeded" in body_lower):
-                    _mark_quota_exhausted()
-                    return None, "QUOTA_EXHAUSTED"
                 if attempt < max_retries:
                     time.sleep(2 ** (attempt + 1))
                     continue
-                if status_code == 429:
-                    _mark_quota_exhausted()
-                    return None, "QUOTA_EXHAUSTED"
                 return None, f"ERROR:{cat}"
             resp.raise_for_status()
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
