@@ -305,6 +305,20 @@ def run_regression_tests(db_path: str) -> None:
         assert "ALLERGEN ALERT" in al_out, f"Expected ALLERGEN ALERT for ({food_q}, {allergy_q}), got: {al_out}"
     print("PASS allergen before disambiguation (peanut butter/peanut, paneer/dairy, naan/gluten, kaju katli/tree nut)")
 
+    # 6i. Number grounding check tests (decimal preservation, 0.1 tolerance, computed totals)
+    from cli_chat import _verify_numbers_grounded
+    mp_payload = {
+        "items": [
+            {"grams": 150.0, "nutrients": {"calories_kcal": 246.0, "protein_g": 13.29, "carbs_g": 41.1, "fat_g": 3.88, "fiber_g": 11.4, "sugar_g": 7.2, "sodium_mg": 10.5, "potassium_mg": 436.5, "phosphorus_mg": 252.0}},
+            {"grams": 100.0, "nutrients": {"calories_kcal": 23.0, "protein_g": 3.0, "carbs_g": 3.7, "fat_g": 0.3, "fiber_g": None, "sugar_g": None, "sodium_mg": None, "potassium_mg": None, "phosphorus_mg": None}},
+        ]
+    }
+    ok_dec, rej_dec = _verify_numbers_grounded("1. Chickpeas 150g + Spinach 100g: Protein 16.3g, Carbs 44.8g, Fat 4.2g, 269.0 kcal.", mp_payload, "Plan 150g chickpeas + 100g spinach")
+    assert ok_dec and not rej_dec, f"Expected decimal + 0.1 tolerance + computed totals to pass, got {rej_dec}"
+    ok_bad, rej_bad = _verify_numbers_grounded("Total calories: 999 kcal.", mp_payload, "Plan 150g chickpeas + 100g spinach")
+    assert not ok_bad and any("999" in r for r in rej_bad), f"Expected 999 to be rejected, got {ok_bad}, {rej_bad}"
+    print("PASS number grounding check (decimal, 0.1 tolerance, computed totals, rejects ungrounded)")
+
     new_held_out_dishes_20 = [
         "Aloo Gobi", "Aloo Paratha", "Biryani", "Butter Chicken", "Chana Masala",
         "Dal Makhani", "Dal Tadka", "Dhokla", "Dosa", "Idli",

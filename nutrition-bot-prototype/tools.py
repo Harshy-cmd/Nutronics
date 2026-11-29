@@ -340,7 +340,9 @@ def search_foods(
                 return 0.40
             if (is_plain == 0 or cat_pen > 0) and non_cook_extra >= 2:
                 return round(max(0.35, 0.52 - 0.03 * max(0, non_cook_extra - 2)), 2)
-            return round(max(0.40, 0.85 - 0.05 * non_cook_extra - 0.1 * dry_pen - 0.15 * salad_pen), 2)
+            # Apply compound-category-head penalty (Bread, Snacks, Cereals, etc.) regardless of extra token count
+            cat_conf_pen = 0.20 if cat_pen > 0 else 0.0
+            return round(max(0.40, 0.85 - 0.05 * non_cook_extra - 0.1 * dry_pen - 0.15 * salad_pen - cat_conf_pen), 2)
 
         for c in all_ranked:
             c["confidence"] = _compute_confidence(c, rank_q)

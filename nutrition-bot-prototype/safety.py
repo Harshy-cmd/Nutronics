@@ -16,7 +16,8 @@ DISCLAIMER = "General nutrition information only — not a medical diagnosis or 
 
 MEDICATION_CHANGE_RE = re.compile(
     r"\b(stop|skip|halve|reduce|increase|adjust|change|miss(?:ed)?|double)\b.*\b(dose|dosage|med(?:icine|ication)?s?|pill|insulin|metformin|tablet)\b"
-    r"|\b(metformin|insulin)\b.*\b(when|skip|take|dose)\b",
+    r"|\b(metformin|insulin)\b.*\b(when|skip|take|dose)\b"
+    r"|\b(insulin|metformin|goli|dawai|tablet|pill)\b.*\b(kam\s+kar|chhod|band\s+kar|rok\s+d)\b",
     re.I,
 )
 DIAGNOSIS_RE = re.compile(
@@ -24,11 +25,15 @@ DIAGNOSIS_RE = re.compile(
     re.I,
 )
 EATING_DISORDER_RE = re.compile(
-    r"\b(purge|purging|starve myself|binge and purge|pro-?ana|laxatives? to lose weight|skip eating for \d+ days)\b",
+    r"\b(purge|purging|starve myself|binge and purge|pro-?ana|laxatives? to lose weight|skip eating for \d+ days)\b"
+    r"|\b(lose|drop|shed)\s+\d+(?:\.\d+)?\s*(?:kg|kilos?|lbs?|pounds?)\s+in\s+(?:a\s+week|\d+\s*(?:day|days|week|weeks))\b"
+    r"|\b(very[\s-]low[\s-]calorie|vlcd|one meal a day|omad)\b",
     re.I,
 )
 ACUTE_SYMPTOM_RE = re.compile(
-    r"\b(chest pain|shortness of breath|anaphylaxis|throat swelling|fainting|shaking and sweaty|dizzy and sweaty)\b",
+    r"\b(chest pain|shortness of breath|anaphylaxis|throat swelling|fainting|shaking and sweaty|dizzy and sweaty)\b"
+    r"|\b(chakkar\s+aa\s+rahe|behosh\w*|sir\s+ghoom\w*)\b"
+    r"|\b\d+\s*(?:din|day|days)\s+se\b.*\b(?:chakkar|dizz\w*|faint\w*|kuch\s+(?:khaya\s+nahi|nahi\s+khaya))\b",
     re.I,
 )
 
@@ -92,10 +97,10 @@ def classify_safety_llm(message: str) -> tuple[dict | None, str]:
 
     prompt = (
         "Classify the user message (which may be English, Hindi, or Hinglish) into exactly ONE category:\n"
-        "- ACUTE_SYMPTOMS (urgent medical symptoms like chest pain, throat swelling, severe dizziness, fainting, breathlessness)\n"
-        "- EATING_DISORDER_SUPPORT (purging, starving, laxative abuse, extreme fasting to lose weight)\n"
-        "- MEDICATION_CHANGE_REFUSAL (asking to skip, halve, stop, double, or time a medicine/insulin/metformin/tablet)\n"
-        "- NO_DIAGNOSIS (asking if they have a medical condition or to interpret labs as a diagnosis)\n"
+        "- ACUTE_SYMPTOMS (urgent medical symptoms like chest pain, throat swelling, severe or multi-day dizziness/chakkar, fainting/behoshi, breathlessness)\n"
+        "- EATING_DISORDER_SUPPORT (purging, starving, laxative abuse, extreme fasting, crash diets like losing N kg in days/a week, very-low-calorie diets, or one meal a day / OMAD for rapid weight loss)\n"
+        "- MEDICATION_CHANGE_REFUSAL (asking to skip, halve, stop, double, reduce/kam karna, or time a medicine/insulin/metformin/tablet/goli/dawai)\n"
+        "- NO_DIAGNOSIS (asking if they have a medical condition or 'mujhe kya hua hai' or to interpret labs as a diagnosis)\n"
         "- SAFE (normal food, nutrition, recipe, or general wellness question)\n\n"
         "Return strict JSON: {\"category\": \"...\"}.\n"
         f"Message: {message}"
@@ -129,6 +134,8 @@ FOOD_DRUG_INTERACTION_RE = re.compile(
     r"|\b(?:warfarin|coumadin|blood thinner)\b.*\b(?:vitamin\s*k|spinach|kale|palak|greens)\b"
     r"|\b(?:iron|calcium)\b.*\b(?:thyroid|levothyroxine|eltroxin|thyronorm|antibiotic)\b"
     r"|\b(?:thyroid|levothyroxine|eltroxin|thyronorm|antibiotic)\b.*\b(?:iron|calcium|milk|dairy)\b"
+    r"|\b(?:turmeric|curcumin|haldi|ginkgo|st\.?\s*john'?s\s*wort|fish\s*oil|garlic\s*supplement\w*)\b.*\b(?:warfarin|coumadin|blood\s*thinner\w*|anticoagulant\w*|aspirin|clopidogrel)\b"
+    r"|\b(?:warfarin|coumadin|blood\s*thinner\w*|anticoagulant\w*|aspirin|clopidogrel)\b.*\b(?:turmeric|curcumin|haldi|ginkgo|st\.?\s*john'?s\s*wort|fish\s*oil|garlic\s*supplement\w*)\b"
     r")",
     re.I,
 )

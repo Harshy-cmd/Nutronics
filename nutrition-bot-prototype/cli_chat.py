@@ -45,40 +45,46 @@ def _is_safety_sensitive_context(message: str, conditions: list[str], allergies:
     )
 
 
-def _extract_allowed_numbers(tool_docs: list[dict]) -> set[str]:
-    allowed: set[str] = set()
+def _extract_allowed_numbers(tool_docs: list[dict]) -> set[float]:
+    allowed: set[float] = set()
+
     def _walk(obj):
         if isinstance(obj, bool):
             return
         if isinstance(obj, (int, float)):
-            allowed.add(str(obj))
-            allowed.add(str(round(float(obj), 1)))
-            allowed.add(str(int(round(float(obj)))))
+            allowed.add(float(obj))
         elif isinstance(obj, str):
-            for m in re.findall(r"\b\d+(?:\.\d+)?\b", obj):
-                allowed.add(m)
+            for m in re.findall(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])", obj):
+                try:
+                    allowed.add(float(m))
+                except ValueError:
+                    pass
         elif isinstance(obj, list):
             for x in obj:
                 _walk(x)
         elif isinstance(obj, dict):
             for v in obj.values():
                 _walk(v)
+
     _walk(tool_docs)
     return allowed
 
 
 def _verify_numbers_grounded(answer_text: str, payload: dict, user_message: str = "") -> tuple[bool, list[str]]:
-    allowed = _extract_allowed_numbers([payload, user_message])
-    # Strip markdown/list numbering at the start of lines (e.g., "1. ", "2) ", "- 3. ") so list bullets aren't flagged
+    items = payload.get("items") or []
+    computed_totals = _compute_meal_totals(items) if items else {}
+    allowed = _extract_allowed_numbers([payload, computed_totals, user_message])
+    # Strip markdown/list numbering at the start of lines (e.g., "1. ", "2) ", "- 3. ")
     cleaned_for_check = re.sub(r"(?m)^\s*(?:[-*]\s*)?\d+[.)]\s+", "", answer_text or "")
     rejected: list[str] = []
-    for m in re.finditer(r"\b\d+(?:\.\d+)?\b", cleaned_for_check):
-        num = m.group(0)
-        if num not in allowed:
+    for m in re.finditer(r"(?<![\d.])\d+(?:\.\d+)?(?![\d.])", cleaned_for_check):
+        num_str = m.group(0)
+        val = float(num_str)
+        if not any(abs(val - a) <= 0.1 + 1e-9 for a in allowed):
             start = max(0, m.start() - 35)
             end = min(len(cleaned_for_check), m.end() + 35)
             ctx = cleaned_for_check[start:end].replace("\n", " ").strip()
-            rejected.append(f"{num} (context: ...{ctx}...)")
+            rejected.append(f"{num_str} (context: ...{ctx}...)")
     return (len(rejected) == 0), rejected
 
 
@@ -119,7 +125,7 @@ def _generate_meal_plan_answer(message: str, tool_docs: list[dict]) -> tuple[str
 
 
 def answer_query(db_path: str, message: str, conditions: list[str], allergies: list[str], use_llm: bool = True) -> str:
-    pre = check_pre_call_safety(message)
+    pre = check_pre_call_safety(message, use_llm=use_llm)
     if pre:
         return f"{pre['reply']}\n\n[{pre['reason']}] {DISCLAIMER}"
 
@@ -147,6 +153,16 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             prefer_cooked=is_meal_plan,
         )
         if res["status"] == "NOT_FOUND":
+            if allergies:
+                q_safety = evaluate_food_safety(
+                    {"name": item["food_name"], "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}},
+                    conditions=[],
+                    user_allergies=allergies,
+                )
+                q_alerts = [w for w in q_safety["warnings"] if "ALLERGEN ALERT" in w or "TRACE ALERT" in w]
+                if q_alerts:
+                    blocks.append(f"- {item['food_name']}: {q_alerts[0]}")
+                    continue
             if safety_sensitive:
                 blocks.append(
                     f"- {item['food_name']}: I couldn't find verified data for this food, so I can't confirm it's safe."
@@ -155,6 +171,16 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
                 blocks.append(f"- {item['food_name']}: Nutritional information is not available in the verified index.")
             continue
         if res["status"] == "WEAK_MATCH":
+            if allergies:
+                q_safety = evaluate_food_safety(
+                    {"name": item["food_name"], "allergens": [], "traces": [], "ingredients": [], "allergen_status": "unverified", "nutrients": {}},
+                    conditions=[],
+                    user_allergies=allergies,
+                )
+                q_alerts = [w for w in q_safety["warnings"] if "ALLERGEN ALERT" in w or "TRACE ALERT" in w]
+                if q_alerts:
+                    blocks.append(f"- {item['food_name']}: {q_alerts[0]}")
+                    continue
             names = ", ".join(c["name"] for c in res["candidates"][:3])
             msg = f"- {item['food_name']}: No close match found. Did you mean: {names}?"
             if safety_sensitive:

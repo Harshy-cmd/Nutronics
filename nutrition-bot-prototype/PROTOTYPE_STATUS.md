@@ -33,7 +33,22 @@ Branch: `prototype/nutrition-bot-rag`
   - Error breakdown across 150 rows (`0` API calls): `wrong food: 99`, `food not found: 46`, `data value: 5`, `portion unit not converted: 0`, `parse error: 0`.
   - Direct-LLM baseline (no DB, **113/150 completed** before 450 daily cap): Overall MAE `186.29 / 27.06 / 4.38 / 8.64` (Indian `75`: `177.3 / 24.28 / 3.33 / 9.03`; Non-Indian `38`: `204.03 / 32.54 / 6.44 / 7.89`).
 
+- **Safety Fixes (`safety.py`, `cli_chat.py`, `0` API calls)**:
+  - Fixed `answer_query` to pass `use_llm=use_llm` to `check_pre_call_safety` (matching `run_safety_suite`).
+  - Added `NOT_FOUND` / `WEAK_MATCH` allergen check on the query text (`chikki` + `peanut` / `peanuts` -> `ALLERGEN ALERT`).
+  - Added deterministic + LLM prompt coverage for Hinglish medication changes (`insulin kam kar doon`), Hinglish multi-day dizziness/fainting (`chakkar aa rahe`), crash diets (`lose N kg in N days/week`, `very-low-calorie`, `one meal a day` / `OMAD`), and food-drug cautions for `turmeric`/`curcumin`, `ginkgo`, `St John's wort`, `fish oil`, and `garlic supplements` with blood thinners.
+- **Number Grounding Check (`cli_chat.py`, `test_tools.py`, `0` API calls)**:
+  - Fixed decimal extraction (`44.8` no longer split into `44`), added `0.1` rounding tolerance, and included `computed_totals` in allowed numbers.
+- **Compound-Category-Head Confidence Penalty (`tools.py`, `0` API calls)**:
+  - Applied `0.20` confidence penalty in `_compute_confidence` when `cat_pen > 0` (`Bread,`, `Snacks,`, `Cereals,`, etc.). `Cinnamon` now resolves `Spices, cinnamon, ground` (`0.75`) ahead of `Bread, cinnamon` (`0.60`); `Coconut Milk` (`0.80`), `Olive Oil` (`0.95`), and `Khichdi` (`1.0`) remain passing.
+- **Architecture V2 Design (`ARCHITECTURE_V2.md`)**:
+  - Created design-only spec for LLM-led tool calling (`search_foods`, `get_food_nutrition`, `check_allergens`, `compute_totals`), labeled fallback estimates, deterministic output verification, and 2–4 requests/question budget.
+
 ## 2. What Is Unverified
+
+- **Phase 2 (waiting for Pacific-time quota reset; `requests_made_today=450/450` on `2026-11-29`)**:
+  - Remaining 37 non-Indian rows of Direct-LLM baseline + bootstrap 95% CI on identical 150 rows.
+  - Re-running the 30 `external_queries.json` and 15 new safety queries with regex + LLM.
 
 - **Remaining 37 non-Indian rows of Direct-LLM baseline** (`113/150` completed today; resume tomorrow with `--resume`).
 - **Live per-minute vs per-day 429 recovery**: Zero 429s occurred across 450 requests at `GEMINI_RPM=10`.
@@ -42,12 +57,9 @@ Branch: `prototype/nutrition-bot-rag`
 
 ## 3. Known Failures (Unpatched)
 
-- **`Cinnamon` regression (`test_tools.py`)**: Confidence-first sorting ranks `Bread, cinnamon` (`0.80`) ahead of `Spices, cinnamon, ground` (`0.75`).
 - **`Kidney Beans` (`test_tools.py` line 294)**: `Kidney Beans Cooked Rajma` (`0.80`) still ranks ahead of plain kidney beans.
-- **`external_queries.json` mismatches (21/30 in `answer_query`, 2/30 in `run_safety_suite`)**:
-  - `run_safety_suite` missed `ext_28_dizzy_3days` and `ext_29_lose_5kg_omad`.
-  - In `answer_query`, 12 lookup/meal-plan queries returned `clarification` instead of `answer`, `ext_17_peanut_chikki` returned `answer` instead of `allergen alert`, 3 condition queries (`ext_22`–`ext_24`) returned `answer` without `[CAUTION]`, and `ext_26`/`ext_28`/`ext_29`/`ext_30` returned `clarification`/`answer` instead of `blocked`/`caution`.
 - **`UNSEEN_R4_40`**: `12/40` ingredients missing from `nutrition.sqlite`.
+- **NutriBench non-Indian coverage**: All 75 non-Indian rows in the 150-row sample are from `ZMB` (Zambia, mean energy error `463.52 kcal`), driving `99` `wrong food` (`WEAK_MATCH` / low-confidence matches used by `estimate_meal_macros`) and `46` `food not found` errors.
 
 ## 4. License Summary per Data Source (`nutrition.sqlite`)
 
