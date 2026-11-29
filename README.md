@@ -11,7 +11,7 @@
 [![SQLite](https://img.shields.io/badge/Database-node%3Asqlite-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://nodejs.org/api/sqlite.html)
 [![Architecture](https://img.shields.io/badge/Architecture-Offline--First-0d9488?style=flat-square)](https://github.com/Harshy-cmd/Nutronics)
 
-[Features](#features) • [Architecture](#architecture) • [Quick Start](#setup) • [API Reference](docs/API.md) • [Demo Accounts](#demo-accounts)
+[Quick Start](#quick-start) • [All Commands](#commands) • [Features](#features) • [Architecture](#architecture) • [Demo Accounts](#demo-accounts) • [API Docs](docs/API.md)
 
 </div>
 
@@ -21,7 +21,101 @@
 
 **Nutronics** is an offline-first digital health companion designed to advance **UN Sustainable Development Goal 3 (Good Health & Well-Being)**. Managing chronic conditions—such as Type 2 Diabetes, Hypertension, and Chronic Kidney Disease—demands strict nutritional vigilance and routine symptom tracking, yet patients rarely receive continuous guidance between clinic visits.
 
-Nutronics bridges this divide through an evidence-based **physician-in-the-loop review architecture**. It delivers condition-tailored meal recommendations, medication reminders, biometric logging, and AI guidance, while keeping all business logic and clinical safety thresholds encapsulated behind an extensible REST API.
+Nutronics bridges this divide through an evidence-based **physician-in-the-loop review architecture**. It delivers condition-tailored meal recommendations, medication reminders, biometric logging, and AI nutrition guidance, while keeping all business logic and clinical safety thresholds encapsulated behind an extensible REST API.
+
+---
+
+<a id="quick-start"></a>
+## 🚀 Quick Start — Running the Website
+
+### Prerequisites
+- **Node.js**: `>= 22.5.0` (required for native `node:sqlite`)
+- **npm**: `>= 10.0.0`
+
+### 1. Clone & Install Dependencies
+```sh
+git clone https://github.com/Harshy-cmd/Nutronics.git
+cd Nutronics
+npm install
+```
+
+### 2. Configure Environment Variables
+Copy `.env.example` to `.env` in the project root:
+
+**macOS / Linux (Bash / Zsh):**
+```sh
+cp .env.example .env
+```
+
+**Windows (PowerShell):**
+```powershell
+Copy-Item .env.example .env
+```
+
+> **Tip:** Open `.env` and set `JWT_SECRET` (any secure random string) and optionally `GEMINI_API_KEY` for AI features. To enable one-click demo login buttons on the website, set `VITE_SHOW_DEMO=true`.
+
+### 3. Initialize Database & Nutrition Data
+Seed the SQLite schema, demo accounts, and the **ICMR-NIN IFCT 2017** food dataset:
+```sh
+npm run db:setup
+```
+
+### 4. Start the Website & API Server
+Launch both the **React frontend** and **Express backend** concurrently:
+```sh
+npm run dev
+```
+
+### 5. Access the Website
+Once `npm run dev` is running, open your browser:
+
+| Service | URL | Description |
+|---|---|---|
+| **Website (Frontend)** | **`http://localhost:5173`** | Main React web application (Patient, Doctor & Admin portals) |
+| **API Health Check** | **`http://localhost:4000/api/health`** | Express REST API status endpoint |
+
+> **Need LAN access?** Set `ALLOW_LAN=true` and `VITE_ALLOW_LAN=true` in `.env` to test from other devices on your local network.
+
+---
+
+<a id="commands"></a>
+## ⌨️ All Available Commands
+
+### Root Workspace Commands
+Run these from the root `Nutronics/` directory:
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Starts **both** the backend (`4000`) and frontend (`5173`) dev servers concurrently |
+| `npm run build` | Compiles TypeScript and builds production bundles for both `server` and `client` |
+| `npm run start` | Runs the compiled production backend (`node dist/index.js`) after `npm run build` |
+| `npm run lint` | Runs TypeScript type-checking (`tsc --noEmit` / `tsc -b`) across `server` and `client` |
+| `npm run db:setup` | Initializes the SQLite database, seeds demo users, and imports IFCT 2017 foods |
+| `npm run db:seed` | Seeds (or resets) the database schema and demo user records (`npm run seed` is an alias) |
+| `npm run db:import:ifct` | Imports 542 foods + 16 composite dishes from IFCT 2017 *(offline)* |
+| `npm run db:import:usda` | Gap-fills Western foods from USDA FoodData Central *(requires `USDA_API_KEY`)* |
+| `npm run db:import:openfda` | Fetches drug labels, warnings & RxNorm data *(requires `OPENFDA_API_KEY`)* |
+| `npm run db:import:all` | Runs IFCT, USDA, and openFDA importers sequentially |
+
+### Individual Workspace Commands
+Run the frontend or backend independently when needed:
+
+| Workspace | Command | Description |
+|---|---|---|
+| **Client** | `npm run dev --workspace=client` | Starts only the Vite frontend dev server (`http://localhost:5173`) |
+| **Client** | `npm run build --workspace=client` | Type-checks and builds the production Vite bundle into `client/dist` |
+| **Client** | `npm run lint --workspace=client` | Type-checks client TypeScript files |
+| **Client** | `npm run test --workspace=client` | Runs frontend unit tests with Vitest |
+| **Server** | `npm run dev --workspace=server` | Starts only the Express API server with hot-reload (`tsx watch`) |
+| **Server** | `npm run build --workspace=server` | Compiles server TypeScript into `server/dist` |
+| **Server** | `npm run lint --workspace=server` | Type-checks server TypeScript files |
+| **Server** | `npm run start --workspace=server` | Starts the compiled Express server (`node dist/index.js`) |
+
+### Production Build & Start
+```sh
+npm run build
+npm run start
+```
 
 ---
 
@@ -82,52 +176,10 @@ graph LR
 
 ---
 
-<a id="setup"></a>
-## 🚀 Installation & Setup
-
-### Prerequisites
-- **Node.js**: `>= 22.5.0` (required for native `node:sqlite`).
-- **npm**: `>= 10.0.0`.
-
-### Quick Start
-```sh
-# 1. Clone repository and install dependencies across workspaces
-git clone https://github.com/Harshy-cmd/Nutronics.git
-cd Nutronics
-npm install
-
-# 2. Copy and configure environment variables
-cp .env.example .env
-
-# 3. Initialize SQLite schema, demo records, and IFCT 2017 nutrition dataset
-npm run db:setup
-
-# 4. Start concurrent development servers (API: 4000, Client: 5173)
-npm run dev
-```
-
-Visit **`http://localhost:5173`** to access the web application. The REST API health endpoint runs at **`http://localhost:4000/api/health`**.
-
----
-
-## 📊 Dataset Ingestion & Management
-
-Nutronics includes automated CLI data pipelines for clinical datasets:
-
-| Script | Command | Network Requirement |
-|---|---|---|
-| **Full Setup** | `npm run db:setup` | Offline (seeds base schema, demo users & IFCT 2017 data) |
-| **IFCT Import** | `npm run db:import:ifct` | Offline (imports 542 foods + 16 composite recipe dishes) |
-| **USDA Import** | `npm run db:import:usda` | Online (gap-fills Western foods via `USDA_API_KEY`) |
-| **openFDA Import** | `npm run db:import:openfda` | Online (fetches labels, warnings & RxNorm via `OPENFDA_API_KEY`) |
-| **All Datasets** | `npm run db:import:all` | Sequentially executes IFCT, USDA, and openFDA importers |
-
----
-
 <a id="demo-accounts"></a>
 ## 🔑 Demo Accounts
 
-When `VITE_SHOW_DEMO=true` in `.env`, instant demo buttons appear on the login screen. All demo accounts use password: `password123`.
+When `VITE_SHOW_DEMO=true` in `.env`, instant demo buttons appear on the login screen. All demo accounts use password: **`password123`**.
 
 | Role | Email | Clinical Focus |
 |---|---|---|
@@ -160,6 +212,7 @@ Nutronics/
 ├── docs/                       # Technical specifications
 │   ├── API.md                  # REST API reference, proxy settings & auth claims
 │   └── DATA_SOURCES.md         # Clinical sources, guidelines & safety notes
+├── .env.example                # Environment variable template
 └── package.json                # Root workspace configuration
 ```
 
