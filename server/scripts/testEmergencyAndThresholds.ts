@@ -635,8 +635,43 @@ try {
   assert.equal(dayEval.checks[0].scope, "per_day");
   console.log("✓ Per-meal (500mg) vs per-day (1500mg) limits evaluated with strict distinction");
 
+  // =========================================================================
+  // SECTION 11: NULL MINERALS GIVE CANNOT_EVALUATE (NEVER PASSES) FOR CKD
+  // =========================================================================
+  console.log("\n[TEST 12] NULL Minerals -> CANNOT_EVALUATE (never PASSES) for CKD");
+  const ckdPatientWithLimits: ParsedUser = {
+    ...ckdPatientNoLimits,
+    clinicalLimits: {
+      maxPotassiumMgPerDay: 2000,
+      maxPhosphorusMgPerDay: 800,
+      maxSodiumMgPerDay: 1500,
+    },
+  };
+  const nullMineralFood: FoodItem = {
+    ...baseDummyFood,
+    name: "Unmeasured Mineral Food",
+    sodiumMg: null,
+    potassiumMg: null,
+    phosphorusMg: null,
+  };
+  const nullEval = evaluateFoodSafety(nullMineralFood, ckdPatientWithLimits, "per_day");
+  assert.equal(nullEval.overallStatus, "CANNOT_EVALUATE");
+  assert.notEqual(nullEval.overallStatus, "PASSES");
+  assert.equal(nullEval.requiresReview, true);
+
+  const measuredFood: FoodItem = {
+    ...baseDummyFood,
+    name: "Measured Mineral Food",
+    sodiumMg: 20,
+    potassiumMg: 150,
+    phosphorusMg: 40,
+  };
+  const measuredEval = evaluateFoodSafety(measuredFood, ckdPatientWithLimits, "per_day");
+  assert.equal(measuredEval.overallStatus, "PASSES");
+  console.log("✓ NULL minerals give CANNOT_EVALUATE (never PASSES) for CKD; measured food still evaluates");
+
   console.log("\n=======================================================");
-  console.log("✓ ALL 11 STRICT CHECKPOINT 1B.1 ASSERTIONS PASSED (100%)");
+  console.log("✓ ALL 12 STRICT CHECKPOINT 1B.1 ASSERTIONS PASSED (100%)");
   console.log("=======================================================");
 } finally {
   testDb.close();

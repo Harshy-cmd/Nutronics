@@ -104,7 +104,7 @@ export function importIfct() {
       const carbs = parseFloat(r[colIdx.choavldf]) || 0;
       const fat = parseFloat(r[colIdx.fatce]) || 0;
       const fib = parseFloat(r[colIdx.fibtg]) || 0;
-      const naG = parseFloat(r[colIdx.na]) || 0;
+      const naG = parseFloat(r[colIdx.na]);
       const sugar = parseFloat(r[colIdx.fsugar]);
       const kG = parseFloat(r[colIdx.k]);
       const pG = parseFloat(r[colIdx.p]);
@@ -114,7 +114,7 @@ export function importIfct() {
         // Group T oils had enerc=0 in IFCT CSV; calculate standard Atwater energy (9 kcal/g fat)
         calories = Math.round((4 * prot + 4 * carbs + 9 * fat) * 10) / 10;
       }
-      const sodiumMg = Math.round(naG * 1000 * 10) / 10;
+      const sodiumMg = !isNaN(naG) ? Math.round(naG * 1000 * 10) / 10 : null;
       const potassiumMg = !isNaN(kG) ? Math.round(kG * 1000 * 10) / 10 : null;
       const phosphorusMg = !isNaN(pG) ? Math.round(pG * 1000 * 10) / 10 : null;
       const sugarG = !isNaN(sugar) ? Math.round(sugar * 10) / 10 : 0;
@@ -168,7 +168,8 @@ export function importIfct() {
 
     // Helper to calculate composite dish nutrient values from IFCT ingredient amounts (in grams)
     function computeRecipe(ingredients: { code: string; grams: number }[]): NutrientProfile {
-      let cal = 0, p = 0, c = 0, f = 0, fib = 0, na = 0, sug = 0;
+      let cal = 0, p = 0, c = 0, f = 0, fib = 0, sug = 0;
+      let na: number | null = 0;
       let k: number | null = 0;
       let phos: number | null = 0;
 
@@ -181,8 +182,9 @@ export function importIfct() {
         c += nut.carbsG * ratio;
         f += nut.fatG * ratio;
         fib += nut.fiberG * ratio;
-        na += nut.sodiumMg * ratio;
         sug += nut.sugarG * ratio;
+        if (nut.sodiumMg !== null && na !== null) na += nut.sodiumMg * ratio;
+        else na = null;
         if (nut.potassiumMg !== null && k !== null) k += nut.potassiumMg * ratio;
         else k = null;
         if (nut.phosphorusMg !== null && phos !== null) phos += nut.phosphorusMg * ratio;
@@ -195,7 +197,7 @@ export function importIfct() {
         carbsG: Math.round(c * 10) / 10,
         fatG: Math.round(f * 10) / 10,
         fiberG: Math.round(fib * 10) / 10,
-        sodiumMg: Math.round(na * 10) / 10,
+        sodiumMg: na !== null ? Math.round(na * 10) / 10 : null,
         sugarG: Math.round(sug * 10) / 10,
         potassiumMg: k !== null ? Math.round(k * 10) / 10 : null,
         phosphorusMg: phos !== null ? Math.round(phos * 10) / 10 : null,
