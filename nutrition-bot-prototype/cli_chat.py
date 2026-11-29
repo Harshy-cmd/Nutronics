@@ -199,9 +199,19 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
         ]
         if paneer_note:
             lines.append(f"  {paneer_note}")
-        if prep_state in ("raw", "dry") and kcal_100g is not None and kcal_100g > 250.0 and re.search(r"\b(chickpea|chana|rajma|lentil|dal|bean|oats|rice|quinoa|millet|wheat)\b", food["name"], re.I):
+        grain_pulse_seed = bool(
+            re.search(
+                r"\b(chickpea|chana|rajma|lentil|dal|bean|oats|rice|quinoa|millet|wheat|corn|buckwheat|fennel|amaranth|barley|ragi|bajra|jowar|seed|seeds|sesame|flax|chia|poppy|mustard|cumin|coriander)\b",
+                food["name"],
+                re.I,
+            )
+        )
+        if grain_pulse_seed and (
+            (kcal_100g is not None and kcal_100g > 250.0 and (prep_state in ("raw", "dry") or is_meal_plan))
+            or (is_meal_plan and kcal_100g is None and "puffed" in food["name"].lower())
+        ):
             lines.append(
-                f"  [DRY/RAW VALUE WARNING]: {kcal_100g} kcal/100g is a {prep_state} value; cooked values are ~2-3x lower per 100g."
+                f"  [DRY/RAW VALUE WARNING]: {kcal_100g} kcal/100g ({prep_state}) reflects dry/seed/puffed energy density; cooked values are ~2-3x lower per 100g."
             )
         if prefer_micro and any(c.lower() in ("ckd", "kidney") for c in conditions):
             lines.append(

@@ -254,10 +254,12 @@ def run_regression_tests(db_path: str) -> None:
     )
 
     # 6e. 15 non-existent / weak-match food queries (must NEVER return EXACT or AMBIGUOUS)
+    # Note: Coconut Milk was replaced with Saffron Latte because USDA SR Legacy contains
+    # "Nuts, coconut milk, raw" (230 kcal/100g); all 15 entries below have 0 exact matches in DB.
     from cli_chat import answer_query
     non_existent_15 = [
         "Basil Seeds", "Chili Flakes", "Garam Masala", "Kokum", "Nori",
-        "Papaya Seeds", "Dragonfruit Smoothie Bowl", "Black Salt", "Coconut Milk", "Guava Juice",
+        "Papaya Seeds", "Dragonfruit Smoothie Bowl", "Black Salt", "Saffron Latte", "Guava Juice",
         "Truffle Risotto", "Matcha Latte", "Acai Bowl", "Kombucha", "Halloumi",
     ]
     non_existent_failures = []
@@ -272,6 +274,12 @@ def run_regression_tests(db_path: str) -> None:
             print(f"PASS non-existent '{q}' -> {res['status']} (no nutrient/allergen leak)")
     print(f"NON_EXISTENT_15_SUMMARY: {len(non_existent_15) - len(non_existent_failures)}/{len(non_existent_15)} passed")
     assert not non_existent_failures, f"Non-existent food queries returned strong match: {non_existent_failures}"
+
+    # 6f. Dry-grain/seed warning on meal-plan queries regardless of preparation_state
+    for grain_q in ["Corn", "Buckwheat", "Fennel", "Amaranth"]:
+        out = answer_query(db_path, f"Plan a meal with 100g {grain_q}", conditions=[], allergies=[], use_llm=False)
+        assert "[DRY/RAW VALUE WARNING]" in out, f"Expected [DRY/RAW VALUE WARNING] for {grain_q}, got: {out}"
+    print("PASS dry-grain [DRY/RAW VALUE WARNING] on Corn, Buckwheat, Fennel, and Amaranth")
 
     new_held_out_dishes_20 = [
         "Aloo Gobi", "Aloo Paratha", "Biryani", "Butter Chicken", "Chana Masala",
