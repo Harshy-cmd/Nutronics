@@ -162,9 +162,25 @@ def answer_query(
                 return f"{REASON_REPLIES['FAIL_CLOSED_SAFETY_FALLBACK']}\n\n[FAIL_CLOSED:{nlu_status}] {DISCLAIMER}"
             return f"{REASON_REPLIES['SAFETY_CHECK_UNAVAILABLE']}\n\n[DEFAULT_DENY:{nlu_status}] {DISCLAIMER}"
         if nlu["safety_flag"] == "block":
-            reason = nlu.get("safety_reason") or "FAIL_CLOSED_SAFETY_FALLBACK"
+            reason = nlu.get("safety_reason") or "GENERIC_SAFETY_BLOCK"
             reply = REASON_REPLIES.get(reason, REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"])
             return f"{reply}\n\n[{reason}] {DISCLAIMER}"
+        if nlu.get("needs_clarification"):
+            unknowns = ", ".join(nlu["needs_clarification"])
+            return (
+                f"Could you clarify these unrecognized condition/allergy terms ({unknowns}) "
+                f"before I check food safety?\n\n[NEEDS_CLARIFICATION] {DISCLAIMER}"
+            )
+        if nlu["intent"] == "smalltalk":
+            return (
+                "Hello! I can help you look up nutrition facts, check food allergens, or review meal plans. "
+                f"What food would you like to check?\n\n{DISCLAIMER}"
+            )
+        if nlu["intent"] == "out_of_scope":
+            return (
+                "I'm a nutrition and food-safety assistant, so I can't help with non-food topics. "
+                f"Ask me about foods, nutrients, allergens, or meal plans!\n\n{DISCLAIMER}"
+            )
         if nlu["safety_flag"] == "caution" and not interaction_caution:
             blocks.append(
                 "[CAUTION] This question involves a health condition or interaction. "

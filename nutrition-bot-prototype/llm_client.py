@@ -326,6 +326,7 @@ def call_gemini(
     prompt: str,
     cache_input: str,
     response_mime_type: str = "application/json",
+    response_schema: dict | None = None,
     timeout: int = 15,
     max_retries: int = 3,
     post_fn=None,
@@ -364,12 +365,15 @@ def call_gemini(
         try:
             if is_real_http:
                 _inc_request_counter(cache_key, is_retry=(attempt > 0))
+            gen_cfg: dict = {"temperature": 0.0, "responseMimeType": response_mime_type}
+            if response_schema is not None:
+                gen_cfg["responseSchema"] = response_schema
             resp = do_post(
                 url,
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
                 json={
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.0, "responseMimeType": response_mime_type},
+                    "generationConfig": gen_cfg,
                 },
                 timeout=timeout,
             )
