@@ -5,9 +5,8 @@
 
 import { db } from "../src/db/schema.js";
 
-// All 14 zero-mineral rows (IFCT-T001..IFCT-T014) are pure Edible Oils and Fats ("plausibly genuine zero").
-// Leave APPROVED_LIKELY_MISSING_IDS empty unless the reviewer marks any specific IDs as "likely missing".
-export const APPROVED_LIKELY_MISSING_IDS: string[] = [];
+// Approved IDs to convert from 0 to NULL (Ghee and Vanaspati)
+export const APPROVED_LIKELY_MISSING_IDS: string[] = ["IFCT-T013", "IFCT-T014"];
 
 export function runNullLikelyMissingMineralsMigration(ids: string[] = APPROVED_LIKELY_MISSING_IDS): number {
   if (ids.length === 0) {
