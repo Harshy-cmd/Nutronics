@@ -17,13 +17,19 @@ import {
   MAX_RETRY_AFTER_MS,
   MIN_SERVER_DEADLINE_MS,
 } from "./rateLimiter.js";
-import { getAiRequestTimeout, getAiMinDeadlineMs } from "../../envConfig.js";
+import {
+  getAiRequestTimeout,
+  getAiMinDeadlineMs,
+  getGeminiFallbackModels,
+  getGeminiAttemptTimeoutMs,
+} from "../../envConfig.js";
 
 export { MIN_SERVER_DEADLINE_MS };
 
 export interface GeminiProviderOptions {
   apiKey?: string;
   model?: string;
+  fallbackModels?: string[];
   timeoutMs?: number;
   minDeadlineMs?: number;
   maxRetries?: number;
@@ -112,6 +118,7 @@ export class GeminiProvider implements LLMProvider {
   public readonly providerName = "GeminiProvider";
   private apiKey: string;
   private model: string;
+  private fallbackModels: string[];
   private timeoutMs: number;
   private minDeadlineMs: number;
   private maxRetries: number;
@@ -124,13 +131,20 @@ export class GeminiProvider implements LLMProvider {
   constructor(options?: GeminiProviderOptions) {
     this.apiKey = options?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
     this.model = options?.model ?? process.env.GEMINI_MODEL ?? "";
-    this.timeoutMs = options?.timeoutMs ?? parseTimeout(process.env.AI_REQUEST_TIMEOUT);
+    this.fallbackModels = options?.fallbackModels ?? getGeminiFallbackModels();
+    this.timeoutMs =
+      options?.timeoutMs ??
+      (process.env.GEMINI_ATTEMPT_TIMEOUT_MS
+        ? getGeminiAttemptTimeoutMs()
+        : process.env.AI_REQUEST_TIMEOUT
+          ? parseTimeout(process.env.AI_REQUEST_TIMEOUT)
+          : getGeminiAttemptTimeoutMs());
     this.minDeadlineMs =
       options?.minDeadlineMs !== undefined
         ? getAiMinDeadlineMs(options.minDeadlineMs)
         : getAiMinDeadlineMs();
     this.maxRetries = options?.maxRetries ?? 2;
-    this.retryBaseDelayMs = options?.retryBaseDelayMs ?? 500;
+    this.retryBaseDelayMs = options?.retryBaseDelayMs ?? 1000;
     this.sleepFn = options?.sleepFn;
     this.rateLimiter = options?.rateLimiter ?? globalProviderRateLimiter;
     this.onAttempt = options?.onAttempt;
@@ -205,243 +219,261 @@ export class GeminiProvider implements LLMProvider {
       }
     }
 
+    const primaryModel = options?.model || this.model;
+    const candidateModels = options?.model
+      ? [primaryModel]
+      : [primaryModel, ...this.fallbackModels.filter((m) => m && m !== primaryModel)];
+
     let lastError: any;
-    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
-      // Check message-level deadline before each attempt (must be >= this.minDeadlineMs)
-      if (options?.deadline !== undefined) {
-        const remaining = options.deadline - Date.now();
-        if (remaining < this.minDeadlineMs) {
-          const timeoutErr = new Error(
-            `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${this.minDeadlineMs}ms)`
-          );
-          timeoutErr.name = "TimeoutError";
-          (timeoutErr as any).code = "PROVIDER_TIMEOUT";
-          (timeoutErr as any).status = 408;
-          throw sanitizeGeminiError(timeoutErr);
-        }
-      }
 
-      if (budget.totalAttempts >= budget.maxAttempts) {
-        const budgetErr = new Error(
-          `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
-        );
-        (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
-        (budgetErr as any).status = budget.lastUpstreamError?.status ?? 429;
-        (budgetErr as any).lastUpstreamError = budget.lastUpstreamError;
-        (budgetErr as any).attemptsMade = budget.totalAttempts;
-        throw budgetErr;
-      }
+    for (let modelIndex = 0; modelIndex < candidateModels.length; modelIndex++) {
+      const activeModel = candidateModels[modelIndex];
+      const hasMoreFallbackModels = modelIndex < candidateModels.length - 1;
 
-      if (!this.rateLimiter.tryAcquire()) {
-        const rpmErr = new GlobalRateLimitExceededError();
-        if (budget.lastUpstreamError) {
-          (rpmErr as any).lastUpstreamError = budget.lastUpstreamError;
-          (rpmErr as any).attemptsMade = budget.totalAttempts;
-          (rpmErr as any).status = budget.lastUpstreamError.status ?? 429;
-        }
-        throw rpmErr;
-      }
-
-      budget.totalAttempts++;
-      budget.attemptsMade = budget.totalAttempts;
-
-      // Each attempt uses min(baseTimeout, remaining)
-      const baseTimeout = options?.timeoutMs !== undefined ? options.timeoutMs : this.timeoutMs;
-      let attemptTimeout = baseTimeout;
-      if (options?.deadline !== undefined) {
-        const remaining = options.deadline - Date.now();
-        if (remaining < this.minDeadlineMs) {
-          const timeoutErr = new Error(
-            `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${this.minDeadlineMs}ms)`
-          );
-          timeoutErr.name = "TimeoutError";
-          (timeoutErr as any).code = "PROVIDER_TIMEOUT";
-          (timeoutErr as any).status = 408;
-          throw sanitizeGeminiError(timeoutErr);
-        }
-        attemptTimeout = Math.min(baseTimeout, remaining);
-      }
-
-      const attemptStartTime = Date.now();
-      try {
-        const result = await this.executeCall(messages, {
-          ...options,
-          timeoutMs: attemptTimeout,
-        });
-        const elapsedMs = Date.now() - attemptStartTime;
-        if (onAttempt) {
-          onAttempt({
-            attempt,
-            httpStatus: 200,
-            elapsedMs,
-          });
-        }
-        return result;
-      } catch (err: any) {
-        const elapsedMs = Date.now() - attemptStartTime;
-        lastError = err;
-
-        const sanitized = sanitizeGeminiError(err);
-        const errStatus =
-          typeof err?.status === "number"
-            ? err.status
-            : typeof err?.code === "number"
-              ? err.code
-              : (sanitized as any).status || 500;
-
-        const upstreamInfo = {
-          status: errStatus,
-          message: sanitized.message.slice(0, 300),
-        };
-        budget.lastUpstreamError = upstreamInfo;
-
-        const oneLineError = sanitized.message.replace(/\r?\n/g, " ").slice(0, 200);
-
-        // Terminal errors must not be retried: PROVIDER_TIMEOUT, budget-exceeded, RPM-exceeded
-        const isTimeout =
-          err?.code === "PROVIDER_TIMEOUT" ||
-          err?.name === "TimeoutError" ||
-          err?.name === "AbortError";
-
-        const isBudgetExceeded =
-          err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
-          String(err?.message || "").includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED");
-
-        const isRpmExceeded =
-          err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
-          err?.name === "GlobalRateLimitExceededError";
-
-        if (isTimeout || isBudgetExceeded || isRpmExceeded) {
-          if (onAttempt) {
-            onAttempt({
-              attempt,
-              httpStatus: errStatus,
-              elapsedMs,
-              errorDetail: oneLineError,
-            });
-          }
-          (err as any).lastUpstreamError = upstreamInfo;
-          (err as any).attemptsMade = budget.totalAttempts;
-          throw sanitizeGeminiError(err);
-        }
-
-        // Never retry 400 INVALID_ARGUMENT (or other 4xx client errors except non-terminal 429)
-        const is400 = errStatus === 400 || (errStatus >= 400 && errStatus < 500 && errStatus !== 429);
-        if (is400) {
-          if (onAttempt) {
-            onAttempt({
-              attempt,
-              httpStatus: errStatus,
-              elapsedMs,
-              errorDetail: oneLineError,
-            });
-          }
-          (err as any).lastUpstreamError = upstreamInfo;
-          (err as any).attemptsMade = budget.totalAttempts;
-          throw sanitizeGeminiError(err);
-        }
-
-        // Quota exhaustion check: body or message indicates quota exhaustion
-        const fullErrStr = `${err?.message || ""} ${JSON.stringify(err?.response || "")} ${JSON.stringify(err?.errorDetails || "")}`;
-        const isQuotaExhausted =
-          /\bRESOURCE_EXHAUSTED\b/i.test(fullErrStr) ||
-          /QuotaFailure/i.test(fullErrStr) ||
-          /limit:\s*0|"limit":\s*0/i.test(fullErrStr) ||
-          /daily quota/i.test(fullErrStr);
-
-        // Parse Retry-After / retryDelay
-        let retryAfterMs: number | undefined;
-        const retryAfterHeader =
-          err?.response?.headers?.["retry-after"] ??
-          err?.headers?.["retry-after"] ??
-          err?.headers?.get?.("retry-after") ??
-          err?.retryAfter;
-
-        if (retryAfterHeader !== undefined && retryAfterHeader !== null) {
-          const seconds = Number(retryAfterHeader);
-          if (Number.isFinite(seconds) && seconds > 0) {
-            retryAfterMs = seconds * 1000;
-          }
-        }
-        if (retryAfterMs === undefined && err?.retryDelay) {
-          const rd = Number(err.retryDelay);
-          if (Number.isFinite(rd) && rd > 0) {
-            retryAfterMs = rd * 1000;
-          }
-        }
-
-        // Calculate available budget before next attempt
-        let availableForBackoff = Infinity;
+      for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+        // Check message-level deadline before each attempt (must be >= this.minDeadlineMs)
         if (options?.deadline !== undefined) {
           const remaining = options.deadline - Date.now();
-          availableForBackoff = remaining - this.minDeadlineMs;
+          if (remaining < this.minDeadlineMs) {
+            const timeoutErr = new Error(
+              `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${this.minDeadlineMs}ms)`
+            );
+            timeoutErr.name = "TimeoutError";
+            (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+            (timeoutErr as any).status = 408;
+            throw sanitizeGeminiError(timeoutErr);
+          }
         }
 
-        // Terminal 429 conditions:
-        // 1. Quota exhaustion (RESOURCE_EXHAUSTED, QuotaFailure, limit: 0, daily quota)
-        // 2. Retry-After exceeds (remaining budget - 10s)
-        const isTerminal429 =
-          errStatus === 429 &&
-          (isQuotaExhausted || (retryAfterMs !== undefined && retryAfterMs > availableForBackoff));
+        if (budget.totalAttempts >= budget.maxAttempts) {
+          const budgetErr = new Error(
+            `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
+          );
+          (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+          (budgetErr as any).status = budget.lastUpstreamError?.status ?? 429;
+          (budgetErr as any).lastUpstreamError = budget.lastUpstreamError;
+          (budgetErr as any).attemptsMade = budget.totalAttempts;
+          throw budgetErr;
+        }
 
-        if (isTerminal429) {
+        if (!this.rateLimiter.tryAcquire()) {
+          const rpmErr = new GlobalRateLimitExceededError();
+          if (budget.lastUpstreamError) {
+            (rpmErr as any).lastUpstreamError = budget.lastUpstreamError;
+            (rpmErr as any).attemptsMade = budget.totalAttempts;
+            (rpmErr as any).status = budget.lastUpstreamError.status ?? 429;
+          }
+          throw rpmErr;
+        }
+
+        budget.totalAttempts++;
+        budget.attemptsMade = budget.totalAttempts;
+
+        // Each attempt uses min(baseTimeout, remaining)
+        const baseTimeout = options?.timeoutMs !== undefined ? options.timeoutMs : this.timeoutMs;
+        let attemptTimeout = baseTimeout;
+        if (options?.deadline !== undefined) {
+          const remaining = options.deadline - Date.now();
+          if (remaining < this.minDeadlineMs) {
+            const timeoutErr = new Error(
+              `Message deadline remaining (${remaining}ms) is less than minimum server deadline (${this.minDeadlineMs}ms)`
+            );
+            timeoutErr.name = "TimeoutError";
+            (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+            (timeoutErr as any).status = 408;
+            throw sanitizeGeminiError(timeoutErr);
+          }
+          attemptTimeout = Math.min(baseTimeout, remaining);
+        }
+
+        const attemptStartTime = Date.now();
+        try {
+          const result = await this.executeCall(messages, {
+            ...options,
+            model: activeModel,
+            timeoutMs: attemptTimeout,
+          });
+          const elapsedMs = Date.now() - attemptStartTime;
           if (onAttempt) {
             onAttempt({
               attempt,
-              httpStatus: errStatus,
+              httpStatus: 200,
               elapsedMs,
-              errorDetail: `${oneLineError} [TERMINAL_429: ${isQuotaExhausted ? "QUOTA_EXHAUSTED" : "RETRY_AFTER_EXCEEDS_BUDGET"}]`,
-              retryAfterMs,
             });
           }
-          (err as any).lastUpstreamError = upstreamInfo;
-          (err as any).attemptsMade = budget.totalAttempts;
-          (err as any).isTerminal429 = true;
-          throw sanitizeGeminiError(err);
-        }
+          console.info("[GeminiProvider] SUCCESS", {
+            model: activeModel,
+            attempts: budget.totalAttempts,
+            modelAttempt: attempt + 1,
+            usedFallback: modelIndex > 0,
+          });
+          return result;
+        } catch (err: any) {
+          const elapsedMs = Date.now() - attemptStartTime;
+          lastError = err;
 
-        // Retry policy: retry ONLY on non-terminal 429 and 5xx
-        const isRetryable =
-          (errStatus === 429 || (errStatus >= 500 && errStatus < 600)) &&
-          attempt < this.maxRetries;
+          const sanitized = sanitizeGeminiError(err);
+          const errStatus =
+            typeof err?.status === "number"
+              ? err.status
+              : typeof err?.code === "number"
+                ? err.code
+                : (sanitized as any).status || 500;
 
-        if (isRetryable) {
-          if (budget.totalAttempts >= budget.maxAttempts) {
-            const budgetErr = new Error(
-              `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
-            );
-            (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
-            (budgetErr as any).status = errStatus;
-            (budgetErr as any).lastUpstreamError = upstreamInfo;
-            (budgetErr as any).attemptsMade = budget.totalAttempts;
+          const upstreamInfo = {
+            status: errStatus,
+            message: sanitized.message.slice(0, 300),
+          };
+          budget.lastUpstreamError = upstreamInfo;
+
+          const oneLineError = sanitized.message.replace(/\r?\n/g, " ").slice(0, 200);
+
+          const isTimeout =
+            err?.code === "PROVIDER_TIMEOUT" ||
+            err?.name === "TimeoutError" ||
+            err?.name === "AbortError";
+
+          const isBudgetExceeded =
+            err?.code === "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED" ||
+            String(err?.message || "").includes("TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED");
+
+          const isRpmExceeded =
+            err?.code === "GLOBAL_RPM_LIMIT_EXCEEDED" ||
+            err?.name === "GlobalRateLimitExceededError";
+
+          if (isBudgetExceeded || isRpmExceeded) {
             if (onAttempt) {
               onAttempt({
                 attempt,
                 httpStatus: errStatus,
                 elapsedMs,
                 errorDetail: oneLineError,
+              });
+            }
+            (err as any).lastUpstreamError = upstreamInfo;
+            (err as any).attemptsMade = budget.totalAttempts;
+            throw sanitizeGeminiError(err);
+          }
+
+          // Never retry 400, 401, 403, or 404. Log as config errors with BAD_KEY / BAD_MODEL.
+          const isNonRetryable4xx =
+            errStatus === 400 || errStatus === 401 || errStatus === 403 || errStatus === 404;
+          if (isNonRetryable4xx) {
+            const reasonCode =
+              errStatus === 401 || errStatus === 403
+                ? "BAD_KEY"
+                : errStatus === 404
+                  ? "BAD_MODEL"
+                  : "BAD_REQUEST";
+            console.error("[GeminiProvider] CONFIG_ERROR", {
+              reasonCode,
+              status: errStatus,
+              model: activeModel,
+              error: oneLineError,
+            });
+            if (onAttempt) {
+              onAttempt({
+                attempt,
+                httpStatus: errStatus,
+                elapsedMs,
+                errorDetail: `${reasonCode}: ${oneLineError}`,
+              });
+            }
+            (err as any).lastUpstreamError = upstreamInfo;
+            (err as any).attemptsMade = budget.totalAttempts;
+            if (reasonCode === "BAD_MODEL" && hasMoreFallbackModels) {
+              console.warn("[GeminiProvider] FALLBACK_MODEL", {
+                fromModel: activeModel,
+                toModel: candidateModels[modelIndex + 1],
+                reasonCode,
+              });
+              break;
+            }
+            throw sanitizeGeminiError(err);
+          }
+
+          // Quota exhaustion check: body or message indicates quota exhaustion
+          const fullErrStr = `${err?.message || ""} ${JSON.stringify(err?.response || "")} ${JSON.stringify(err?.errorDetails || "")}`;
+          const isQuotaExhausted =
+            /\bRESOURCE_EXHAUSTED\b/i.test(fullErrStr) ||
+            /QuotaFailure/i.test(fullErrStr) ||
+            /limit:\s*0|"limit":\s*0/i.test(fullErrStr) ||
+            /daily quota/i.test(fullErrStr);
+
+          // Parse Retry-After / retryDelay
+          let retryAfterMs: number | undefined;
+          const retryAfterHeader =
+            err?.response?.headers?.["retry-after"] ??
+            err?.headers?.["retry-after"] ??
+            err?.headers?.get?.("retry-after") ??
+            err?.retryAfter;
+
+          if (retryAfterHeader !== undefined && retryAfterHeader !== null) {
+            const seconds = Number(retryAfterHeader);
+            if (Number.isFinite(seconds) && seconds > 0) {
+              retryAfterMs = seconds * 1000;
+            }
+          }
+          if (retryAfterMs === undefined && err?.retryDelay) {
+            const rd = Number(err.retryDelay);
+            if (Number.isFinite(rd) && rd > 0) {
+              retryAfterMs = rd * 1000;
+            }
+          }
+
+          // Calculate available budget before next attempt
+          let availableForBackoff = Infinity;
+          if (options?.deadline !== undefined) {
+            const remaining = options.deadline - Date.now();
+            availableForBackoff = remaining - this.minDeadlineMs;
+          }
+
+          const isTerminal429 =
+            errStatus === 429 &&
+            (isQuotaExhausted || (retryAfterMs !== undefined && retryAfterMs > availableForBackoff));
+
+          if (isTerminal429) {
+            if (onAttempt) {
+              onAttempt({
+                attempt,
+                httpStatus: errStatus,
+                elapsedMs,
+                errorDetail: `${oneLineError} [TERMINAL_429: ${isQuotaExhausted ? "QUOTA_EXHAUSTED" : "RETRY_AFTER_EXCEEDS_BUDGET"}]`,
                 retryAfterMs,
               });
             }
-            throw budgetErr;
+            (err as any).lastUpstreamError = upstreamInfo;
+            (err as any).attemptsMade = budget.totalAttempts;
+            (err as any).isTerminal429 = true;
+            if (hasMoreFallbackModels) {
+              console.warn("[GeminiProvider] FALLBACK_MODEL", {
+                fromModel: activeModel,
+                toModel: candidateModels[modelIndex + 1],
+                reasonCode: "TERMINAL_429",
+              });
+              break;
+            }
+            throw sanitizeGeminiError(err);
           }
 
-          let delay = this.retryBaseDelayMs * Math.pow(2, attempt);
-          if (retryAfterMs !== undefined) {
-            delay = Math.min(retryAfterMs, MAX_RETRY_AFTER_MS);
-          }
+          // Retry policy:
+          // - 429: up to maxRetries (2) with exponential backoff (~1s, ~3s) + jitter
+          // - 503 / 504 / timeout (and other 5xx): at most 1 retry on the model with ~500ms backoff, then fail over fast
+          const isFastFailoverError = isTimeout || errStatus === 503 || errStatus === 504 || (errStatus >= 500 && errStatus < 600);
+          const allowedRetriesForError = errStatus === 429 ? this.maxRetries : Math.min(this.maxRetries, 1);
+          const isRetryable =
+            (isFastFailoverError || errStatus === 429) &&
+            attempt < allowedRetriesForError;
 
-          // Backoff sleeps must never leave under this.minDeadlineMs
-          if (options?.deadline !== undefined) {
-            const remaining = options.deadline - Date.now();
-            const maxSleepAllowed = remaining - this.minDeadlineMs;
-            if (maxSleepAllowed <= 0) {
-              const timeoutErr = new Error(
-                "Message deadline exhausted: insufficient budget for retry backoff and minimum server deadline"
+          if (isRetryable) {
+            if (budget.totalAttempts >= budget.maxAttempts) {
+              const budgetErr = new Error(
+                `TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED: Exceeded ceiling of ${budget.maxAttempts} HTTP attempts per user message.`
               );
-              timeoutErr.name = "TimeoutError";
-              (timeoutErr as any).code = "PROVIDER_TIMEOUT";
-              (timeoutErr as any).status = 408;
+              (budgetErr as any).code = "TOTAL_HTTP_ATTEMPTS_BUDGET_EXCEEDED";
+              (budgetErr as any).status = errStatus;
+              (budgetErr as any).lastUpstreamError = upstreamInfo;
+              (budgetErr as any).attemptsMade = budget.totalAttempts;
               if (onAttempt) {
                 onAttempt({
                   attempt,
@@ -451,9 +483,74 @@ export class GeminiProvider implements LLMProvider {
                   retryAfterMs,
                 });
               }
-              throw sanitizeGeminiError(timeoutErr);
+              throw budgetErr;
             }
-            delay = Math.min(delay, maxSleepAllowed);
+
+            // Backoff:
+            // - 503/504/5xx/timeout: short ~500ms + jitter
+            // - 429: exponential (~1s, then ~3s) + jitter
+            let delay: number;
+            if (errStatus === 429) {
+              const baseStep = attempt === 0 ? this.retryBaseDelayMs : this.retryBaseDelayMs * 3;
+              const jitter = this.retryBaseDelayMs >= 500 ? Math.floor(Math.random() * 250) : 0;
+              delay = baseStep + jitter;
+            } else {
+              const fastBase = this.retryBaseDelayMs >= 500 ? 500 : this.retryBaseDelayMs;
+              const jitter = this.retryBaseDelayMs >= 500 ? Math.floor(Math.random() * 150) : 0;
+              delay = fastBase + jitter;
+            }
+            if (retryAfterMs !== undefined) {
+              delay = Math.min(retryAfterMs, MAX_RETRY_AFTER_MS);
+            }
+
+            if (options?.deadline !== undefined) {
+              const remaining = options.deadline - Date.now();
+              const maxSleepAllowed = remaining - this.minDeadlineMs;
+              if (maxSleepAllowed <= 0) {
+                if (hasMoreFallbackModels) {
+                  break;
+                }
+                const timeoutErr = new Error(
+                  "Message deadline exhausted: insufficient budget for retry backoff and minimum server deadline"
+                );
+                timeoutErr.name = "TimeoutError";
+                (timeoutErr as any).code = "PROVIDER_TIMEOUT";
+                (timeoutErr as any).status = 408;
+                if (onAttempt) {
+                  onAttempt({
+                    attempt,
+                    httpStatus: errStatus,
+                    elapsedMs,
+                    errorDetail: oneLineError,
+                    retryAfterMs,
+                  });
+                }
+                throw sanitizeGeminiError(timeoutErr);
+              }
+              delay = Math.min(delay, maxSleepAllowed);
+            }
+
+            if (onAttempt) {
+              onAttempt({
+                attempt,
+                httpStatus: errStatus,
+                elapsedMs,
+                errorDetail: oneLineError,
+                retryAfterMs,
+                backoffSleepMs: delay,
+              });
+            }
+
+            console.warn("[GeminiProvider] RETRY", {
+              model: activeModel,
+              attempt: attempt + 1,
+              maxRetries: this.maxRetries,
+              status: errStatus,
+              isTimeout,
+              backoffMs: delay,
+            });
+            await sleep(delay);
+            continue;
           }
 
           if (onAttempt) {
@@ -463,26 +560,28 @@ export class GeminiProvider implements LLMProvider {
               elapsedMs,
               errorDetail: oneLineError,
               retryAfterMs,
-              backoffSleepMs: delay,
             });
           }
+          (err as any).lastUpstreamError = upstreamInfo;
+          (err as any).attemptsMade = budget.totalAttempts;
 
-          await sleep(delay);
-          continue;
-        }
+          if (hasMoreFallbackModels) {
+            console.warn("[GeminiProvider] FALLBACK_MODEL", {
+              fromModel: activeModel,
+              toModel: candidateModels[modelIndex + 1],
+              status: errStatus,
+              isTimeout,
+            });
+            break;
+          }
 
-        if (onAttempt) {
-          onAttempt({
-            attempt,
-            httpStatus: errStatus,
-            elapsedMs,
-            errorDetail: oneLineError,
-            retryAfterMs,
+          console.error("[GeminiProvider] ALL_MODELS_FAILED", {
+            modelsTried: candidateModels,
+            totalAttempts: budget.totalAttempts,
+            lastStatus: errStatus,
           });
+          break;
         }
-        (err as any).lastUpstreamError = upstreamInfo;
-        (err as any).attemptsMade = budget.totalAttempts;
-        break;
       }
     }
 
@@ -631,6 +730,15 @@ export class GeminiProvider implements LLMProvider {
     }
 
     const modelToUse = options?.model || this.model;
+    if (/flash/i.test(modelToUse)) {
+      (config as any).thinkingConfig = { thinkingBudget: 0 };
+    }
+    const systemChars = systemInstruction ? systemInstruction.length : 0;
+    const contentsChars = JSON.stringify(contents).length;
+    const toolsChars = config.tools ? JSON.stringify(config.tools).length : 0;
+    const totalChars = systemChars + contentsChars + toolsChars;
+    const callPhase = config.tools ? "PASS1_OR_TOOLS" : "PASS2_OR_SYNTHESIS";
+    const callStart = Date.now();
 
     // Execute call via @google/genai client with wall-clock deadline
     let timer: NodeJS.Timeout | undefined;
@@ -659,6 +767,31 @@ export class GeminiProvider implements LLMProvider {
       sdkPromise.catch(() => { });
 
       response = await Promise.race([sdkPromise, timeoutPromise]);
+      console.info("[GeminiProvider] CALL_METRICS", {
+        phase: callPhase,
+        model: modelToUse,
+        status: 200,
+        elapsedMs: Date.now() - callStart,
+        systemChars,
+        contentsChars,
+        toolsChars,
+        totalChars,
+        promptTokens: response?.usageMetadata?.promptTokenCount ?? null,
+        candidatesTokens: response?.usageMetadata?.candidatesTokenCount ?? null,
+      });
+    } catch (callErr: any) {
+      console.warn("[GeminiProvider] CALL_METRICS", {
+        phase: callPhase,
+        model: modelToUse,
+        status: callErr?.status ?? callErr?.code ?? "ERR",
+        elapsedMs: Date.now() - callStart,
+        systemChars,
+        contentsChars,
+        toolsChars,
+        totalChars,
+        error: String(callErr?.message || "").slice(0, 140),
+      });
+      throw callErr;
     } finally {
       if (timer) {
         clearTimeout(timer);

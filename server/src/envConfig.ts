@@ -85,3 +85,39 @@ export function getAiMinDeadlineMs(val?: string | number): number {
   return n;
 }
 
+/**
+ * Parses comma-separated GEMINI_FALLBACK_MODELS into a deduplicated list of model names.
+ */
+export function getGeminiFallbackModels(val?: string): string[] {
+  const input = val !== undefined ? val : process.env.GEMINI_FALLBACK_MODELS;
+  if (!input) return [];
+  const seen = new Set<string>();
+  const models: string[] = [];
+  for (const part of input.split(",")) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      models.push(trimmed);
+    }
+  }
+  return models;
+}
+
+export const DEFAULT_GEMINI_ATTEMPT_TIMEOUT_MS = 12000;
+
+/**
+ * Safely parses GEMINI_ATTEMPT_TIMEOUT_MS (default 12000ms).
+ * Ensures one slow upstream call cannot consume the entire message budget.
+ */
+export function getGeminiAttemptTimeoutMs(val?: string | number): number {
+  const input = val !== undefined ? val : process.env.GEMINI_ATTEMPT_TIMEOUT_MS;
+  if (input === undefined || input === null || input === "") {
+    return DEFAULT_GEMINI_ATTEMPT_TIMEOUT_MS;
+  }
+  const n = typeof input === "number" ? input : Number(input);
+  if (!Number.isFinite(n) || isNaN(n) || n <= 0) {
+    return DEFAULT_GEMINI_ATTEMPT_TIMEOUT_MS;
+  }
+  return n;
+}
+
