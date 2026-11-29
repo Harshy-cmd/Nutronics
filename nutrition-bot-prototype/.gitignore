@@ -1,0 +1,10 @@
+nutrition.sqlite
+.env
+raw_downloads/
+.venv/
+__pycache__/
+*.pyc
+llm_errors.log
+llm_error_stats.json
+llm_cache.sqlite
+nutribench_progress.json
