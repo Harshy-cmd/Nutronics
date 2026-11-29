@@ -74,6 +74,43 @@ SYNONYM_ALIASES: dict[str, str] = {
 }
 
 
+_COOKING_FILLER_WORDS = {
+    "boiled", "cooked", "steamed", "drained", "without", "with", "salt", "unsalted",
+    "mature", "seeds", "plain", "fresh", "skin", "no", "added", "raw", "all",
+}
+_DISH_MODIFIER_WORDS = {
+    "tikka", "sundal", "curry", "masala", "fry", "fried", "biryani", "pulao",
+    "paratha", "roti", "salad", "pasta", "soup", "bhurji", "makhani", "kadai",
+    "butter", "palak", "matar", "pakora", "samosa", "chutney", "kootu", "thoran",
+    "halwa", "kheer", "gravy", "sandwich", "burger", "grilled", "chole",
+    "roasted", "salted", "stew",
+}
+
+
+def _select_plain_cooked_candidate(all_ranked: list[dict], rank_q: str) -> tuple[int | None, str | None]:
+    q_toks = {t.rstrip("s") for t in _tokens(rank_q)}
+    plain_cooked: list[tuple[tuple, int, dict]] = []
+    for idx, cand in enumerate(all_ranked[1:], start=1):
+        if cand.get("preparation_state") != "cooked":
+            continue
+        if _rank_candidate(cand, rank_q)[1] != 0:
+            continue
+        nl = (cand.get("name") or "").lower()
+        n_toks = _tokens(nl)
+        n_stems = {t.rstrip("s") for t in n_toks}
+        has_dish_word = 1 if any(w in n_stems or w in nl for w in _DISH_MODIFIER_WORDS) else 0
+        if has_dish_word:
+            continue
+        extra_non_cook = sum(1 for t in n_stems if t not in q_toks and t not in _COOKING_FILLER_WORDS)
+        with_salt_pen = 1 if ("with salt" in nl and "without salt" not in nl) else 0
+        plain_cooked.append(((extra_non_cook, with_salt_pen, _source_rank(cand.get("source", "")), len(nl)), idx, cand))
+    if plain_cooked:
+        plain_cooked.sort(key=lambda x: x[0])
+        _, best_idx, best_cand = plain_cooked[0]
+        return best_idx, f"Assuming plain cooked variant for meal query: {best_cand['name']} (instead of {all_ranked[0].get('preparation_state')} {all_ranked[0]['name']})."
+    return None, None
+
+
 _COMPOUND_CAT_PREFIXES = {
     "bread", "bagels", "snacks", "cereals", "fast foods", "restaurant",
     "candies", "babyfood", "soups", "sauces", "beverages", "baked products",
@@ -257,12 +294,9 @@ def search_foods(
         if prefer_cooked and not re.search(r"\b(raw|dry|uncooked)\b", q, re.I) and all_ranked:
             top_p = all_ranked[0].get("preparation_state")
             if top_p in ("raw", "dry"):
-                for idx, cand in enumerate(all_ranked[1:], start=1):
-                    if cand.get("preparation_state") == "cooked" and _rank_candidate(cand, rank_q)[1] == 0:
-                        orig_name = all_ranked[0]["name"]
-                        all_ranked.insert(0, all_ranked.pop(idx))
-                        cooked_assumption_note = f"Assuming cooked variant for meal query: {cand['name']} (instead of {top_p} {orig_name})."
-                        break
+                best_idx, cooked_assumption_note = _select_plain_cooked_candidate(all_ranked, rank_q)
+                if best_idx is not None:
+                    all_ranked.insert(0, all_ranked.pop(best_idx))
 
         def _compute_confidence(cand: dict, query_str: str) -> float:
             q_toks = _tokens(query_str)
