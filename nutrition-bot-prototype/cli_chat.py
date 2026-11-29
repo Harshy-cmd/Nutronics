@@ -153,7 +153,7 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             blocks.append(msg)
             continue
         assumption_note = None
-        if res["status"] == "AMBIGUOUS" and not res.get("micronutrient_fallback_note"):
+        if res["status"] == "AMBIGUOUS" and not res.get("micronutrient_fallback_note") and not res.get("cooked_assumption_note"):
             default_cand, assumption_note = _resolve_default_candidate(item["food_name"], res["candidates"])
             if default_cand is None:
                 names = ", ".join(c["name"] for c in res["candidates"])

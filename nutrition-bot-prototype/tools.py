@@ -258,7 +258,7 @@ def search_foods(
             top_p = all_ranked[0].get("preparation_state")
             if top_p in ("raw", "dry"):
                 for idx, cand in enumerate(all_ranked[1:], start=1):
-                    if cand.get("preparation_state") in ("cooked", "prepared_dish") and _rank_candidate(cand, rank_q)[1] == 0:
+                    if cand.get("preparation_state") == "cooked" and _rank_candidate(cand, rank_q)[1] == 0:
                         orig_name = all_ranked[0]["name"]
                         all_ranked.insert(0, all_ranked.pop(idx))
                         cooked_assumption_note = f"Assuming cooked variant for meal query: {cand['name']} (instead of {top_p} {orig_name})."
