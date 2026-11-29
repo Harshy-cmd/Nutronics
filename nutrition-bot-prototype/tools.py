@@ -96,14 +96,15 @@ def _select_plain_cooked_candidate(all_ranked: list[dict], rank_q: str) -> tuple
         if _rank_candidate(cand, rank_q)[1] != 0:
             continue
         nl = (cand.get("name") or "").lower()
-        n_toks = _tokens(nl)
+        nl_no_parens = re.sub(r"\([^)]*\)", " ", nl)
+        n_toks = _tokens(nl_no_parens)
         n_stems = {t.rstrip("s") for t in n_toks}
         has_dish_word = 1 if any(w in n_stems or w in nl for w in _DISH_MODIFIER_WORDS) else 0
         if has_dish_word:
             continue
         extra_non_cook = sum(1 for t in n_stems if t not in q_toks and t not in _COOKING_FILLER_WORDS)
         with_salt_pen = 1 if ("with salt" in nl and "without salt" not in nl) else 0
-        plain_cooked.append(((extra_non_cook, with_salt_pen, _source_rank(cand.get("source", "")), len(nl)), idx, cand))
+        plain_cooked.append(((extra_non_cook, with_salt_pen, _source_rank(cand.get("source", "")), len(nl_no_parens)), idx, cand))
     if plain_cooked:
         plain_cooked.sort(key=lambda x: x[0])
         _, best_idx, best_cand = plain_cooked[0]
@@ -300,8 +301,11 @@ def search_foods(
 
         def _compute_confidence(cand: dict, query_str: str) -> float:
             q_toks = _tokens(query_str)
-            n_toks = _tokens(cand.get("name") or "")
-            n_set = set(n_toks)
+            q_stems = {t.rstrip("s") for t in q_toks}
+            nl_raw = (cand.get("name") or "").lower()
+            nl_core = re.sub(r"\([^)]*\)", " ", nl_raw)
+            n_toks_core = _tokens(nl_core)
+            n_set = set(_tokens(nl_raw))
             score_t = _rank_candidate(cand, query_str)
             exact_r, all_pres, cat_pen, _, dry_pen, salad_pen, _, _, extra_t, _, _, _, _ = score_t
             if exact_r == 0:
@@ -311,10 +315,15 @@ def search_foods(
             if all_pres == 1:
                 matched = sum(1 for t in q_toks if _token_matches(t, n_set))
                 return round(max(0.1, 0.45 * (matched / max(1, len(q_toks)))), 2)
+            # Exclude parenthetical synonyms and standard cooking-state words from extra-token penalty
+            non_cook_extra = sum(
+                1 for t in {x.rstrip("s") for x in n_toks_core}
+                if t not in q_stems and t not in _COOKING_FILLER_WORDS
+            )
             is_plain = int(cand.get("is_plain_ingredient") or 0)
-            if (is_plain == 0 or cat_pen > 0) and extra_t >= 2:
-                return round(max(0.35, 0.52 - 0.03 * max(0, extra_t - 2)), 2)
-            return round(max(0.40, 0.85 - 0.05 * extra_t - 0.1 * dry_pen - 0.15 * salad_pen), 2)
+            if (is_plain == 0 or cat_pen > 0) and non_cook_extra >= 2:
+                return round(max(0.35, 0.52 - 0.03 * max(0, non_cook_extra - 2)), 2)
+            return round(max(0.40, 0.85 - 0.05 * non_cook_extra - 0.1 * dry_pen - 0.15 * salad_pen), 2)
 
         for c in all_ranked:
             c["confidence"] = _compute_confidence(c, rank_q)

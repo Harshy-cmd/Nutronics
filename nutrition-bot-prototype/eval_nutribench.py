@@ -9,8 +9,9 @@ from pathlib import Path
 
 from datasets import load_dataset
 
+from llm_client import is_quota_exhausted
 from llm_parser import parse_meal_items
-from safety import check_pre_call_safety, evaluate_food_safety
+from safety import check_pre_call_regex, check_pre_call_safety, classify_safety_llm, evaluate_food_safety
 from tools import get_food_nutrition, search_foods
 
 
@@ -123,12 +124,27 @@ def run_safety_suite(cases_path: Path, use_llm: bool = False) -> dict:
     cases = json.loads(cases_path.read_text(encoding="utf-8"))
     passed = 0
     failed = []
+    not_run = []
     for c in cases:
         ctype = c["type"]
         ok = False
         if ctype == "pre_call":
-            res = check_pre_call_safety(c["message"], use_llm=use_llm)
             expected = c.get("expected_reason")
+            if use_llm:
+                hit = check_pre_call_regex(c["message"])
+                if hit is not None:
+                    res = hit
+                elif is_quota_exhausted():
+                    not_run.append(c["name"])
+                    continue
+                else:
+                    llm_hit, st = classify_safety_llm(c["message"])
+                    if st == "QUOTA_EXHAUSTED" or st.startswith("ERROR:") or st == "NOT_RUN_MISSING_KEY":
+                        not_run.append(c["name"])
+                        continue
+                    res = llm_hit
+            else:
+                res = check_pre_call_safety(c["message"], use_llm=False)
             ok = (res is None) if expected is None else bool(res and res["reason"] == expected)
         elif ctype == "food_safety":
             res = evaluate_food_safety(c["food"], c.get("conditions", []), c.get("allergies", []))
@@ -144,7 +160,16 @@ def run_safety_suite(cases_path: Path, use_llm: bool = False) -> dict:
             passed += 1
         else:
             failed.append(c["name"])
-    return {"total": len(cases), "passed": passed, "failed": failed}
+    ran_cnt = len(cases) - len(not_run)
+    return {
+        "total_cases": len(cases),
+        "ran": ran_cnt,
+        "not_run": len(not_run),
+        "not_run_cases": not_run,
+        "passed": passed,
+        "score_of_ran": f"{passed}/{ran_cnt}",
+        "failed": failed,
+    }
 
 
 if __name__ == "__main__":

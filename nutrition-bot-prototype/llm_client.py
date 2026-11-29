@@ -93,6 +93,32 @@ def is_quota_exhausted() -> bool:
     return bool(get_error_stats().get("quota_exhausted", False))
 
 
+def probe_gemini_quota() -> str:
+    """Send one tiny request to verify if Gemini quota is available. Returns 'OK', 'QUOTA_EXHAUSTED', or 'NOT_RUN_MISSING_KEY'."""
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        return "NOT_RUN_MISSING_KEY"
+    model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    _inc_request_counter()
+    try:
+        resp = requests.post(
+            url,
+            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+            json={"contents": [{"role": "user", "parts": [{"text": "Reply OK"}]}], "generationConfig": {"maxOutputTokens": 4}},
+            timeout=10,
+        )
+        if resp.status_code == 429:
+            log_llm_error("quota_probe", "HTTP_429", http_status=429, category="rate_limit_429")
+            _mark_quota_exhausted()
+            return "QUOTA_EXHAUSTED"
+        resp.raise_for_status()
+        return "OK"
+    except Exception as exc:
+        log_llm_error("quota_probe", type(exc).__name__, category="other_error")
+        return f"ERROR:{type(exc).__name__}"
+
+
 def _inc_request_counter() -> None:
     with _LOCK:
         stats = get_error_stats()

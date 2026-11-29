@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env", override=False)
 
-from llm_client import get_error_stats, reset_error_stats
+from llm_client import get_error_stats, probe_gemini_quota, reset_error_stats
 
 
 def _run_py(script: str, args: list[str]) -> tuple[int, str]:
@@ -80,8 +80,12 @@ def main() -> None:
                 "summary_tail": lines[-8:] if len(lines) > 8 else lines,
             }
 
+    probe_status = probe_gemini_quota() if has_key else "NOT_RUN_MISSING_KEY"
+    report["quota_probe"] = probe_status
+    live_llm_ok = has_key and (probe_status == "OK")
+
     eval_args = ["--db", args.db, "--safety-only", "--external-cases", "external_queries.json"]
-    if not has_key:
+    if not live_llm_ok:
         eval_args.append("--no-llm")
     rc, out = _run_py("eval_nutribench.py", eval_args)
     if rc != 0:
@@ -92,8 +96,8 @@ def main() -> None:
         eval_json = {"raw_output": out}
     report["suites"]["eval_safety_and_external"] = {"exit_code": rc, "result": eval_json}
 
-    if not has_key:
-        report["suites"]["eval_nutribench_llm"] = {"status": "NOT RUN", "reason": "GEMINI_API_KEY missing"}
+    if not live_llm_ok:
+        report["suites"]["eval_nutribench_llm"] = {"status": "NOT RUN", "reason": probe_status}
     else:
         rc_nb, out_nb = _run_py("eval_nutribench.py", ["--db", args.db, "--sample-size", str(args.sample_size), "--resume", "--external-cases", "external_queries.json"])
         if rc_nb != 0:
