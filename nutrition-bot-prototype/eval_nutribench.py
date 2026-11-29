@@ -179,9 +179,13 @@ if __name__ == "__main__":
     parser.add_argument("--cases", default=str(Path(__file__).resolve().parent / "safety_cases.json"))
     parser.add_argument("--external-cases", default=str(Path(__file__).resolve().parent / "external_queries.json"))
     parser.add_argument("--no-llm", action="store_true")
+    parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--safety-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
+    if args.no_cache:
+        from llm_client import set_cache_enabled
+        set_cache_enabled(False)
 
     regex_only = run_safety_suite(Path(args.cases), use_llm=False)
     api_key_present = bool((os.getenv("GEMINI_API_KEY") or "").strip())

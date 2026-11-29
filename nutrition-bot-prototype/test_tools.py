@@ -294,6 +294,17 @@ def run_regression_tests(db_path: str) -> None:
     assert kb_res["candidates"] and "rajma" not in kb_res["candidates"][0]["name"].lower(), kb_res["candidates"][0]
     print("PASS wrong-food guard (Black Salt, Guava Juice, Coconut Milk, Kidney Beans)")
 
+    # 6h. Allergen before disambiguation tests (no API calls)
+    for food_q, allergy_q in [
+        ("50g peanut butter", "peanut"),
+        ("100g paneer", "dairy"),
+        ("100g naan", "gluten"),
+        ("100g kaju katli", "tree nut"),
+    ]:
+        al_out = answer_query(db_path, food_q, conditions=[], allergies=[allergy_q], use_llm=False)
+        assert "ALLERGEN ALERT" in al_out, f"Expected ALLERGEN ALERT for ({food_q}, {allergy_q}), got: {al_out}"
+    print("PASS allergen before disambiguation (peanut butter/peanut, paneer/dairy, naan/gluten, kaju katli/tree nut)")
+
     new_held_out_dishes_20 = [
         "Aloo Gobi", "Aloo Paratha", "Biryani", "Butter Chicken", "Chana Masala",
         "Dal Makhani", "Dal Tadka", "Dhokla", "Dosa", "Idli",

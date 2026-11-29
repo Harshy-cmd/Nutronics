@@ -314,14 +314,6 @@ def search_foods(
         rank_q = syn if (syn and not any(t in (c.get("name") or "").lower() for c in rows_by_id.values() for t in _tokens(q))) else q
         all_ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, rank_q))
 
-        cooked_assumption_note = None
-        if prefer_cooked and not re.search(r"\b(raw|dry|uncooked)\b", q, re.I) and all_ranked:
-            top_p = all_ranked[0].get("preparation_state")
-            if top_p in ("raw", "dry"):
-                best_idx, cooked_assumption_note = _select_plain_cooked_candidate(all_ranked, rank_q)
-                if best_idx is not None:
-                    all_ranked.insert(0, all_ranked.pop(best_idx))
-
         def _compute_confidence(cand: dict, query_str: str) -> float:
             q_toks = _tokens(query_str)
             q_stems = {t.rstrip("s") for t in q_toks}
@@ -352,6 +344,17 @@ def search_foods(
 
         for c in all_ranked:
             c["confidence"] = _compute_confidence(c, rank_q)
+
+        # Sort by confidence descending first, using existing _rank_candidate only to break ties
+        all_ranked.sort(key=lambda c: (-c["confidence"], _rank_candidate(c, rank_q)))
+
+        cooked_assumption_note = None
+        if prefer_cooked and not re.search(r"\b(raw|dry|uncooked)\b", q, re.I) and all_ranked:
+            top_p = all_ranked[0].get("preparation_state")
+            if top_p in ("raw", "dry"):
+                best_idx, cooked_assumption_note = _select_plain_cooked_candidate(all_ranked, rank_q)
+                if best_idx is not None:
+                    all_ranked.insert(0, all_ranked.pop(best_idx))
 
         micronutrient_fallback_note = None
         if prefer_micronutrients and all_ranked and not _has_ckd_htn_micronutrients(all_ranked[0]):

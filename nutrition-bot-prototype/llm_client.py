@@ -10,6 +10,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -21,10 +22,17 @@ LOG_PATH = ROOT / "llm_errors.log"
 STATS_PATH = ROOT / "llm_error_stats.json"
 DAILY_COUNTS_PATH = ROOT / "llm_daily_counts.json"
 CACHE_DB_PATH = ROOT / "llm_cache.sqlite"
+PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
 
 _LOCK = threading.Lock()
 _LAST_CALL_TS = 0.0
 _STEP_TIMESTAMPS: list[float] = []
+_CACHE_ENABLED = True
+
+
+def set_cache_enabled(enabled: bool) -> None:
+    global _CACHE_ENABLED
+    _CACHE_ENABLED = bool(enabled)
 
 
 def _init_cache(conn: sqlite3.Connection) -> None:
@@ -85,8 +93,16 @@ def _compute_peak_rpm(timestamps: list[float]) -> int:
     return peak
 
 
+def _pacific_today_str() -> str:
+    return datetime.now(PACIFIC_TZ).strftime("%Y-%m-%d")
+
+
+def _get_daily_cap() -> int:
+    return int(os.getenv("GEMINI_DAILY_CAP", "450"))
+
+
 def _get_daily_requests_today() -> int:
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = _pacific_today_str()
     if not DAILY_COUNTS_PATH.exists():
         return 0
     try:
@@ -97,7 +113,7 @@ def _get_daily_requests_today() -> int:
 
 
 def _inc_daily_requests_today() -> None:
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = _pacific_today_str()
     data = {}
     if DAILY_COUNTS_PATH.exists():
         try:
@@ -229,6 +245,9 @@ def _mark_quota_exhausted(classification: str = "per-day") -> None:
 
 def probe_gemini_quota() -> str:
     """Send one tiny request to verify if Gemini quota is available. Returns 'OK', 'QUOTA_EXHAUSTED', or 'ERROR:...'."""
+    if _get_daily_requests_today() >= _get_daily_cap():
+        _mark_quota_exhausted("per-day")
+        return "QUOTA_EXHAUSTED"
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
     if not api_key:
         return "NOT_RUN_MISSING_KEY"
@@ -322,7 +341,7 @@ def call_gemini(
 
     do_post = post_fn or requests.post
     is_real_http = getattr(do_post, "__module__", "") == "requests.api"
-    use_cache = (api_key != "fake-key") and is_real_http
+    use_cache = _CACHE_ENABLED and (api_key != "fake-key") and is_real_http
     cache_key = hashlib.sha256(f"{caller}:{model}:{cache_input}".encode("utf-8")).hexdigest()
     if use_cache:
         cached = _cache_get(cache_key)
@@ -331,7 +350,8 @@ def call_gemini(
             return cached, "CACHED"
         _inc_cache_stat(False)
 
-    if is_real_http and is_quota_exhausted():
+    if is_real_http and (is_quota_exhausted() or _get_daily_requests_today() >= _get_daily_cap()):
+        _mark_quota_exhausted("per-day")
         return None, "QUOTA_EXHAUSTED"
 
     rpm = int(os.getenv("GEMINI_RPM", "10"))

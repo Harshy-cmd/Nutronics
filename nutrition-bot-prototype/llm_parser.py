@@ -125,8 +125,11 @@ def pick_best_candidate_llm(
     *,
     user_sentence: str = "",
     context: str = "nutrition lookup",
+    enabled: bool = False,
 ) -> tuple[dict | None, str]:
-    """Ask Gemini to pick the closest plain ingredient from top-5 candidates (or 'none' if none fits)."""
+    """Ask Gemini to pick the closest plain ingredient from top-5 candidates (disabled by default)."""
+    if not enabled and os.getenv("USE_LLM_CANDIDATE_PICKER", "0") != "1":
+        return (candidates[0] if candidates else None), "DISABLED_DEFAULT"
     if not candidates:
         return None, "NO_CANDIDATES"
     compact = [

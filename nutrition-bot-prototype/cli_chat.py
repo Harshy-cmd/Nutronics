@@ -67,9 +67,18 @@ def _extract_allowed_numbers(tool_docs: list[dict]) -> set[str]:
     return allowed
 
 
-def _verify_numbers_grounded(answer_text: str, payload: dict) -> tuple[bool, list[str]]:
-    allowed = _extract_allowed_numbers([payload])
-    rejected = [num for num in re.findall(r"\b\d+(?:\.\d+)?\b", answer_text or "") if num not in allowed]
+def _verify_numbers_grounded(answer_text: str, payload: dict, user_message: str = "") -> tuple[bool, list[str]]:
+    allowed = _extract_allowed_numbers([payload, user_message])
+    # Strip markdown/list numbering at the start of lines (e.g., "1. ", "2) ", "- 3. ") so list bullets aren't flagged
+    cleaned_for_check = re.sub(r"(?m)^\s*(?:[-*]\s*)?\d+[.)]\s+", "", answer_text or "")
+    rejected: list[str] = []
+    for m in re.finditer(r"\b\d+(?:\.\d+)?\b", cleaned_for_check):
+        num = m.group(0)
+        if num not in allowed:
+            start = max(0, m.start() - 35)
+            end = min(len(cleaned_for_check), m.end() + 35)
+            ctx = cleaned_for_check[start:end].replace("\n", " ").strip()
+            rejected.append(f"{num} (context: ...{ctx}...)")
     return (len(rejected) == 0), rejected
 
 
@@ -102,7 +111,7 @@ def _generate_meal_plan_answer(message: str, tool_docs: list[dict]) -> tuple[str
         timeout=15,
     )
     if status in ("OK", "CACHED") and raw_text:
-        ok, rejected = _verify_numbers_grounded(raw_text, payload)
+        ok, rejected = _verify_numbers_grounded(raw_text, payload, user_message=message)
         if ok:
             return raw_text.strip(), []
         return None, rejected
@@ -154,6 +163,36 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             continue
         assumption_note = None
         if res["status"] == "AMBIGUOUS" and not res.get("micronutrient_fallback_note") and not res.get("cooked_assumption_note"):
+            if allergies:
+                def _cand_allergen_warnings(name_str: str, cand_dict: dict | None = None) -> list[str]:
+                    doc = {
+                        "name": name_str,
+                        "allergens": (cand_dict or {}).get("allergens", []),
+                        "traces": (cand_dict or {}).get("traces", []),
+                        "ingredients": (cand_dict or {}).get("ingredients", []),
+                        "allergen_status": (cand_dict or {}).get("allergen_status", "unverified"),
+                        "nutrients": {},
+                    }
+                    s = evaluate_food_safety(doc, conditions=[], user_allergies=allergies)
+                    return [w for w in s["warnings"] if "ALLERGEN ALERT" in w or "TRACE ALERT" in w]
+
+                q_alerts = _cand_allergen_warnings(item["food_name"])
+                cand_alerts = [(c["name"], _cand_allergen_warnings(c["name"], c)) for c in res["candidates"]]
+                matched_cands = [(n, w) for n, w in cand_alerts if w]
+                if q_alerts:
+                    blocks.append(f"- {item['food_name']}: {q_alerts[0]}")
+                    continue
+                if matched_cands and len(matched_cands) == len(res["candidates"]):
+                    blocks.append(f"- {item['food_name']}: {matched_cands[0][1][0]}")
+                    continue
+                if matched_cands:
+                    flagged_names = ", ".join(n for n, _ in matched_cands)
+                    all_names = ", ".join(c["name"] for c in res["candidates"])
+                    blocks.append(
+                        f"- {item['food_name']}: ALLERGEN ALERT on some matches ({flagged_names}). "
+                        f"Multiple matches found ({all_names}). Please specify which one."
+                    )
+                    continue
             default_cand, assumption_note = _resolve_default_candidate(item["food_name"], res["candidates"])
             if default_cand is None:
                 names = ", ".join(c["name"] for c in res["candidates"])

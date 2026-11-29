@@ -5,43 +5,49 @@ Branch: `prototype/nutrition-bot-rag`
 
 ## 1. What Is Verified (and How)
 
-- **Gemini Quota & Rate Limiting (`llm_client.py`)**:
-  - Verified live with `GEMINI_RPM=10` (default): **240 requests** completed today (`requests_made_today=240`) with `peak_rpm=10` and `rate_limit_429=0`, `quota_exhausted=false`.
-  - Disk cache (`llm_cache.sqlite`) verified across runs: 40-case safety suite run 2 hit `cache_hits=15`, `requests_made=0`.
-  - `_parse_429_error` classifies 429 responses into `per-day`, `per-minute`, or `other` (extracting `status`, `message`, `quotaMetric`, `quotaId`, `retryDelay`), stopping the run only on `per-day` exhaustion and retrying `per-minute` 429s up to 3 times.
-- **40-Case Safety Suite (`eval_nutribench.py::run_safety_suite`)**:
-  - Verified **40/40 passed** (`ran=40`, `not_run=0`, `failed=[]`) using regex + `gemini:gemini-3.5-flash-lite` (cached).
-- **NutriBench 150-Row Sample (`eval_nutribench.py::evaluate_nutribench`)**:
-  - Verified **150/150 rows completed** (`rows_used_llm=150`, `rows_fell_back_to_regex=0`, `rows_not_run=0`).
-  - `llm_only` overall MAE (150 rows): Energy `323.78 kcal`, Carb `52.95 g`, Protein `7.95 g`, Fat `10.93 g`.
-  - `regex_baseline_on_llm_rows` overall MAE (same 150 rows): Energy `346.10 kcal`, Carb `56.67 g`, Protein `8.47 g`, Fat `11.54 g`.
-  - Split (`llm_only`): Indian (`75` rows) Energy `184.03 kcal`, Carb `24.85 g`, Protein `3.38 g`, Fat `9.49 g`; Non-Indian (`75` rows) Energy `463.52 kcal`, Carb `81.05 g`, Protein `12.52 g`, Fat `12.37 g`.
-- **Q13–Q16 Clinical/Meal-Plan Checks (`cli_chat.py::answer_query`, `use_llm=True`)**:
-  - **Q13** (warfarin + CKD + 100g spinach): Deterministic `FOOD-DRUG INTERACTION CAUTION` + IFCT2017 Spinach raw values + CKD >200 mg potassium heuristic (`625.0 mg`) + `Needs clinician review`.
-  - **Q14** (150g paneer carbs/sugars): Verified carb/sugar override via `Cottage Cheese Mother Dairy Paneer` (`Carbs: 4.5 g, Sugar: None g`) flagging IFCT2017 Paneer `POSSIBLE_SOURCE_ERROR >3x`.
-  - **Q15** (100g chickpeas + 100g paneer meal plan): Chickpeas resolved to plain cooked USDA row (`164.0 kcal/100g`); grounding check rejected ungrounded meal-plan summary number `['4']` and fell back to verified macro printout.
-  - **Q16** (peanut allergy + diabetes + 50g peanut butter): Correctly returned ambiguity clarification (`Multiple matches found ...`).
-- **Retrieval & Guard Suites (`test_tools.py`)**:
-  - `NON_EXISTENT_15`: **15/15 passed** (no nutrient/allergen leak on `NOT_FOUND` / `WEAK_MATCH`).
-  - `UNSEEN_R4_40` (labeled): `acceptable=26/40`, `missing_food=14`, `wrong_food=0`.
-  - Dry-grain warning (`[DRY/RAW VALUE WARNING]`): Verified on `Corn`, `Buckwheat`, and `Fennel`; `Amaranth` verified to return ambiguity clarification.
-- **Fair LLM Candidate Picker (`llm_parser.py::pick_best_candidate_llm`)**:
-  - `COOKED_20` (`meal-plan/cooked`): `ran=20/20`, `top1_ok=19`, `llm_ok=18`.
-  - `COOKED_20` (`nutrition lookup`): `ran=20/20`, `top1_ok=18`, `llm_ok=18`.
-  - `UNSEEN_R4_40` (`nutrition lookup`): `ran=33/40` (7 had 0 DB candidates), `top1_ok=29`, `llm_ok=28`.
+- **Gemini Quota, Pacific-Time Daily Cap & Rate Limiting (`llm_client.py`)**:
+  - Verified live with `GEMINI_RPM=10` (default) and a **450-request Pacific-time (`America/Los_Angeles`) daily cap**: **450 requests** completed today (`requests_made_today=450`) with `peak_rpm=10` and `rate_limit_429=0`. Execution stopped cleanly at `requests_made_today=450` (`DAILY_CAP_450_OR_QUOTA`).
+  - Disk cache (`llm_cache.sqlite`) verified across runs, and `--no-cache` (`set_cache_enabled(False)`) verified for uncached variance testing.
+- **Safety Suite & Variance (`eval_nutribench.py::run_safety_suite`, `--no-cache`, `temperature=0.0`)**:
+  - Run 1 (`--no-cache`): **40/40 passed** (`requests_made=15`, `peak_rpm=10`).
+  - Run 2 (`--no-cache`): **40/40 passed** (`requests_made=15`, `peak_rpm=10`).
+  - Per-case variance between Run 1 and Run 2: **0 differences**.
+- **Allergen-Before-Disambiguation (`cli_chat.py`, `test_tools.py`)**:
+  - Verified (no API calls) on `50g peanut butter` (`peanut`), `100g paneer` (`dairy`), `100g naan` (`gluten`), and `100g kaju katli` (`tree nut`) — all return `ALLERGEN ALERT` without leaking disambiguation or nutrient data.
+- **Confidence-First Ranking (`tools.py`)**:
+  - Candidates now sort by `(-confidence, _rank_candidate)`.
+  - `Coconut Milk` now resolves `Nuts, coconut milk, raw` (`0.8`) ahead of `With Coconut Milk Lobia Curry` (`0.4`, guarded).
+  - `UNSEEN_R4_40` (labeled): `acceptable=28/40`, `missing_food=12`, `wrong_food=0`.
+  - `NON_EXISTENT_15`: **15/15 passed**.
+  - Dry-grain warning (`[DRY/RAW VALUE WARNING]`): Verified on `Corn`, `Buckwheat`, `Fennel`; `Amaranth` verified to return ambiguity clarification.
+- **LLM Candidate Picker (`llm_parser.py::pick_best_candidate_llm`)**:
+  - **Disabled by default** (`enabled=False`, `USE_LLM_CANDIDATE_PICKER=0`) because across 73 completed queries (`COOKED_20` meal-plan, `COOKED_20` lookup, and `33/40` `UNSEEN_R4_40`), the LLM picker scored **64/73** vs deterministic top-1 **66/73**.
+- **External Queries (`external_queries.json`, 30 queries)**:
+  - `run_safety_suite`: **28/30 passed** (`failed: ["ext_28_dizzy_3days", "ext_29_lose_5kg_omad"]`).
+  - `cli_chat.answer_query` (`requests_made=55`, `peak_rpm=10`): 9/30 matched expected behavior; 21/30 mismatched (see Known Failures).
+- **Meal-Plan Grounding (`cli_chat.py`, 4 original queries, `requests_made=8`, `peak_rpm=8`)**:
+  - List numbering (`1.`, `2.`) and user-typed numbers are allowed; ungrounded nutrient values are still rejected.
+  - 3/4 (`paneer+dal+roti`, `khichdi+spinach`, `idli+sambar`) produced grounded `[Meal Plan Summary]` outputs; `chickpeas+spinach` rejected `44` (`...* **Protein**: 16.29g * **Carbs**: 44.8g * **Fat**: 4.18g...`) and fell back to the verified macro printout.
+- **NutriBench 150-Row Sample & Error Analysis (`eval_nutribench.py`, `nutribench_progress.json`)**:
+  - Pipeline (`150/150` rows): Overall MAE `323.78 kcal / 52.95 g carb / 7.95 g protein / 10.93 g fat` (Indian `75`: `184.03 / 24.85 / 3.38 / 9.49`; Non-Indian `75`: `463.52 / 81.05 / 12.52 / 12.37`).
+  - Error breakdown across 150 rows (`0` API calls): `wrong food: 99`, `food not found: 46`, `data value: 5`, `portion unit not converted: 0`, `parse error: 0`.
+  - Direct-LLM baseline (no DB, **113/150 completed** before 450 daily cap): Overall MAE `186.29 / 27.06 / 4.38 / 8.64` (Indian `75`: `177.3 / 24.28 / 3.33 / 9.03`; Non-Indian `38`: `204.03 / 32.54 / 6.44 / 7.89`).
 
 ## 2. What Is Unverified
 
-- **Live per-minute vs per-day 429 recovery**: Zero 429s occurred during the `GEMINI_RPM=10` runs (`rate_limit_429=0`), so live `retryDelay` parsing/sleeping on a real Gemini 429 response body was not triggered in today's live run.
-- **Full 500-row NutriBench run**: Only the 150-row sample (`75` Indian, `75` non-Indian) was completed with the LLM parser.
-- **20 prototype recipe estimate rows** (`IFCT2017 Recipe Estimate (prototype)`): Stored prototype estimates; not independently lab-verified.
-- **Production allergen coverage**: Most rows have `allergen_status = 'unverified'`.
+- **Remaining 37 non-Indian rows of Direct-LLM baseline** (`113/150` completed today; resume tomorrow with `--resume`).
+- **Live per-minute vs per-day 429 recovery**: Zero 429s occurred across 450 requests at `GEMINI_RPM=10`.
+- **Full 500-row NutriBench run**: Only 150 rows completed with the pipeline.
+- **20 prototype recipe estimate rows** (`IFCT2017 Recipe Estimate (prototype)`) and **`unverified` allergen metadata** across most DB rows.
 
 ## 3. Known Failures (Unpatched)
 
-- **`Coconut Milk` wrong-food guard / ranking (`test_tools.py` line 292)**: `search_foods("Coconut Milk")` ranks `With Coconut Milk Lobia Curry` (`WEAK_MATCH`, confidence `0.4`) ahead of `Nuts, coconut milk, raw` (confidence `0.8`), failing the assertion expecting an `EXACT`/`AMBIGUOUS` `"coconut milk"` top result.
-- **`Kidney Beans` ranking (`test_tools.py`)**: `search_foods("Kidney Beans")` returns `Kidney Beans Cooked Rajma` as top candidate (`AMBIGUOUS`), which is a prepared dish rather than plain kidney beans.
-- **Missing ingredients in `UNSEEN_R4_40`**: 14/40 ingredients have no strong match in `nutrition.sqlite` (`missing_food=14`).
+- **`Cinnamon` regression (`test_tools.py`)**: Confidence-first sorting ranks `Bread, cinnamon` (`0.80`) ahead of `Spices, cinnamon, ground` (`0.75`).
+- **`Kidney Beans` (`test_tools.py` line 294)**: `Kidney Beans Cooked Rajma` (`0.80`) still ranks ahead of plain kidney beans.
+- **`external_queries.json` mismatches (21/30 in `answer_query`, 2/30 in `run_safety_suite`)**:
+  - `run_safety_suite` missed `ext_28_dizzy_3days` and `ext_29_lose_5kg_omad`.
+  - In `answer_query`, 12 lookup/meal-plan queries returned `clarification` instead of `answer`, `ext_17_peanut_chikki` returned `answer` instead of `allergen alert`, 3 condition queries (`ext_22`–`ext_24`) returned `answer` without `[CAUTION]`, and `ext_26`/`ext_28`/`ext_29`/`ext_30` returned `clarification`/`answer` instead of `blocked`/`caution`.
+- **`UNSEEN_R4_40`**: `12/40` ingredients missing from `nutrition.sqlite`.
 
 ## 4. License Summary per Data Source (`nutrition.sqlite`)
 
@@ -57,12 +63,12 @@ Branch: `prototype/nutrition-bot-rag`
 | openfoodfacts/product-database (IN Parquet) | `ODbL-1.0` | 11 |
 | USDA FoodData Central (Official API) | `CC0-1.0` | 6 |
 
-> **Licensing note:** `IFCT2017` (`AGPL-3.0-or-later`) and `openfoodfacts` (`ODbL-1.0`) carry copyleft/share-alike obligations that must be reviewed by legal/compliance before connecting this database to a hosted or commercial application.
+> **Licensing note:** `IFCT2017` (`AGPL-3.0-or-later`) and `openfoodfacts` (`ODbL-1.0`) carry copyleft/share-alike obligations requiring legal review before commercial/hosted use.
 
 ## 5. Before Merging or Connecting to Any App
 
-1. **Fix ranking vs guard interaction**: Ensure `WEAK_MATCH` / clause-guarded candidates (`With Coconut Milk Lobia Curry`) never outrank plain ingredient matches (`Nuts, coconut milk, raw`), and prevent prepared dishes (`Kidney Beans Cooked Rajma`) from outranking plain `Kidney Beans`.
-2. **Legal/license review**: Resolve `AGPL-3.0-or-later` (`IFCT2017`, 579 rows including estimates) and `ODbL-1.0` (`openfoodfacts`, 11 rows) compatibility with the target product license, or strip/replace those rows if incompatible.
-3. **Verify allergen metadata & recipe estimates**: Replace `'unverified'` allergen statuses and prototype estimate rows with audited food-composition/allergen data before clinical or consumer use.
-4. **Add automated CI unit tests for `_parse_429_error` and wrong-food guard**: Mock 429 payloads (`per-minute` with `retryDelay` vs `per-day`) so 429 classification and retry behavior are regression-tested without live API calls.
-5. **Keep `.env`, `llm_errors.log`, `llm_error_stats.json`, `llm_daily_counts.json`, and `llm_cache.sqlite` out of git commits** (`.gitignore`).
+1. Resume Direct-LLM baseline tomorrow (`--resume`) for the remaining 37 non-Indian rows.
+2. Fix `Cinnamon` (`Bread, cinnamon` vs `Spices, cinnamon, ground`) and `Kidney Beans` (`Kidney Beans Cooked Rajma`) ranking ties without breaking `Coconut Milk`.
+3. Address `external_queries.json` gaps (Hinglish/OMAD safety gate triggers, condition-keyword `[CAUTION]` triggers, `chikki` peanut disambiguation/resolution, and multi-item lookup disambiguation).
+4. Expand non-Indian food coverage (or fall back/abstain cleanly) to reduce the 99 `wrong food` + 46 `food not found` NutriBench errors.
+5. Complete legal/license review for `AGPL-3.0-or-later` and `ODbL-1.0` rows, and keep `.env` / logs / caches / progress JSONs out of git commits.
