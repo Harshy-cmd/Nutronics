@@ -13,3 +13,8 @@ server/dist/
 uploads/
 server/uploads/
 *.tsbuildinfo
+
+direct_llm_progress.json
+llm_daily_counts.json
+nutrition-bot-prototype/direct_llm_progress.json
+nutrition-bot-prototype/llm_daily_counts.json
