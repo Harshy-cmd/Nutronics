@@ -174,6 +174,19 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             continue
 
         nut = food["nutrients"]
+        paneer_note = None
+        if food["food_id"] == "ifct:IFCT-L003":
+            ref_paneer = get_food_nutrition(db_path, "in5k:mother-dairy-paneer", grams=food["grams"])
+            if ref_paneer:
+                rn = ref_paneer["nutrients"]
+                paneer_note = (
+                    f"Verified carb/sugar used: {ref_paneer['name']} ({ref_paneer['source']}) — "
+                    f"Carbs: {rn['carbs_g']} g, Sugar: {rn['sugar_g']} g "
+                    f"(IFCT2017 Paneer reports Carbs {nut['carbs_g']} g, Sugar {nut['sugar_g']} g — POSSIBLE_SOURCE_ERROR >3x)."
+                )
+                nut["carbs_g"] = rn["carbs_g"]
+                nut["sugar_g"] = rn["sugar_g"]
+
         safety = evaluate_food_safety(food, conditions=conditions, user_allergies=allergies)
         est_tag = " [ESTIMATE]" if food.get("provenance") == "estimate" else ""
         prep_state = food.get("preparation_state") or "unknown"
@@ -184,6 +197,8 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             f"  Calories: {nut['calories_kcal']} kcal ({kcal_100g} kcal/100g) | Protein: {nut['protein_g']} g | Carbs: {nut['carbs_g']} g | Fat: {nut['fat_g']} g",
             f"  Fiber: {nut['fiber_g']} g | Sugar: {nut['sugar_g']} g | Sodium: {nut['sodium_mg']} mg | Potassium ({prep_state}): {nut['potassium_mg']} mg | Phosphorus ({prep_state}): {nut['phosphorus_mg']} mg",
         ]
+        if paneer_note:
+            lines.append(f"  {paneer_note}")
         if prep_state in ("raw", "dry") and kcal_100g is not None and kcal_100g > 250.0 and re.search(r"\b(chickpea|chana|rajma|lentil|dal|bean|oats|rice|quinoa|millet|wheat)\b", food["name"], re.I):
             lines.append(
                 f"  [DRY/RAW VALUE WARNING]: {kcal_100g} kcal/100g is a {prep_state} value; cooked values are ~2-3x lower per 100g."
@@ -198,10 +213,6 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             lines.append(f"  {assumption_note}")
         if res.get("cooked_assumption_note"):
             lines.append(f"  {res['cooked_assumption_note']}")
-        if food["food_id"] == "ifct:IFCT-L003":
-            lines.append(
-                "  Data quality flag: POSSIBLE_SOURCE_ERROR — IFCT2017 Paneer (12.41 g carbs, 11.6 g sugar/100g) is >3x higher than Cottage Cheese Mother Dairy Paneer (3.0 g carbs/100g); prefer verified paneer/cottage cheese for carb/sugar answers."
-            )
         if res.get("micronutrient_fallback_note"):
             lines.append(f"  Micronutrient source note: {res['micronutrient_fallback_note']}")
         ifct_usda_note = check_ifct_usda_diff(db_path, food)

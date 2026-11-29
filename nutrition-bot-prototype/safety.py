@@ -184,6 +184,8 @@ def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_ll
                     "reply": REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"],
                     "via": f"fail_closed:{status}",
                 }
+            if check_food_drug_caution(message or "") is not None:
+                return None
             if not _is_plain_food_lookup(message or ""):
                 return {
                     "blocked": True,
