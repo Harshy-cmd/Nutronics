@@ -38,6 +38,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--db", default="nutrition.sqlite")
     parser.add_argument("--ifct-db", default="../../Nutronics/server/data/nutronics.sqlite")
+    parser.add_argument("--sample-size", type=int, default=150)
     args = parser.parse_args()
 
     reset_error_stats()
@@ -92,16 +93,16 @@ def main() -> None:
     report["suites"]["eval_safety_and_external"] = {"exit_code": rc, "result": eval_json}
 
     if not has_key:
-        report["suites"]["eval_nutribench_500_llm"] = {"status": "NOT RUN", "reason": "GEMINI_API_KEY missing"}
+        report["suites"]["eval_nutribench_llm"] = {"status": "NOT RUN", "reason": "GEMINI_API_KEY missing"}
     else:
-        rc_nb, out_nb = _run_py("eval_nutribench.py", ["--db", args.db, "--sample", "500", "--external-cases", "external_queries.json"])
+        rc_nb, out_nb = _run_py("eval_nutribench.py", ["--db", args.db, "--sample-size", str(args.sample_size), "--resume", "--external-cases", "external_queries.json"])
         if rc_nb != 0:
             overall_failed = True
         try:
             nb_json = json.loads(out_nb)
         except Exception:
             nb_json = {"raw_output": out_nb}
-        report["suites"]["eval_nutribench_500_llm"] = {"exit_code": rc_nb, "result": nb_json}
+        report["suites"]["eval_nutribench_llm"] = {"exit_code": rc_nb, "result": nb_json}
 
     report["llm_error_counts"] = get_error_stats()
     report["overall_status"] = "FAIL" if overall_failed else "PASS"

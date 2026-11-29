@@ -37,7 +37,7 @@ def estimate_meal_macros(db_path: str, meal_description: str, use_llm: bool = Tr
     return totals, mode
 
 
-def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = True) -> dict:
+def evaluate_nutribench(db_path: str, total_sample: int = 150, use_llm: bool = True, resume: bool = False) -> dict:
     ds = load_dataset("dongx1997/NutriBench", "v2", split="train")
     ind_rows = [r for r in ds if r.get("country") == "IND"]
     non_ind_rows = [r for r in ds if r.get("country") != "IND"]
@@ -46,17 +46,42 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
     non_ind_target = total_sample - ind_target
     sample = ind_rows[:ind_target] + non_ind_rows[:non_ind_target]
 
+    prog_path = Path(__file__).resolve().parent / "nutribench_progress.json"
+    saved: dict[str, dict] = {}
+    if resume and prog_path.exists():
+        try:
+            saved = json.loads(prog_path.read_text(encoding="utf-8"))
+        except Exception:
+            saved = {}
+
     groups = {
         "indian": {"energy": [], "carb": [], "protein": [], "fat": []},
         "non_indian": {"energy": [], "carb": [], "protein": [], "fat": []},
         "overall": {"energy": [], "carb": [], "protein": [], "fat": []},
         "llm_only": {"energy": [], "carb": [], "protein": [], "fat": []},
+        "regex_baseline_on_llm_rows": {"energy": [], "carb": [], "protein": [], "fat": []},
         "regex_fallback": {"energy": [], "carb": [], "protein": [], "fat": []},
     }
     parser_modes: dict[str, int] = {}
+    status_out = "COMPLETED"
+    rows_completed = 0
 
-    for r in sample:
-        pred, mode = estimate_meal_macros(db_path, r["meal_description"], use_llm=use_llm)
+    for idx, r in enumerate(sample):
+        row_key = f"{idx}:{r['meal_description'][:80]}"
+        if resume and row_key in saved:
+            rec = saved[row_key]
+            pred = rec["pred"]
+            mode = rec["mode"]
+        else:
+            pred, mode = estimate_meal_macros(db_path, r["meal_description"], use_llm=use_llm)
+            if mode == "QUOTA_EXHAUSTED":
+                status_out = "QUOTA_EXHAUSTED"
+                break
+            if resume:
+                saved[row_key] = {"pred": pred, "mode": mode}
+                prog_path.write_text(json.dumps(saved), encoding="utf-8")
+
+        rows_completed += 1
         parser_modes[mode] = parser_modes.get(mode, 0) + 1
         bucket = "indian" if r.get("country") == "IND" else "non_indian"
         mode_bucket = "regex_fallback" if mode == "regex_fallback" else "llm_only"
@@ -66,6 +91,11 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
             groups["overall"][k].append(err)
             groups[mode_bucket][k].append(err)
 
+        if mode_bucket == "llm_only":
+            rx_pred, _ = estimate_meal_macros(db_path, r["meal_description"], use_llm=False)
+            for k in ("energy", "carb", "protein", "fat"):
+                groups["regex_baseline_on_llm_rows"][k].append(abs(rx_pred[k] - float(r[k])))
+
     def summarize(err_dict: dict[str, list[float]]) -> dict:
         return {
             "count": len(err_dict["energy"]),
@@ -73,12 +103,18 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
         }
 
     return {
-        "rows_evaluated": len(sample),
+        "status": status_out,
+        "rows_requested": len(sample),
+        "rows_completed": rows_completed,
+        "rows_used_llm": len(groups["llm_only"]["energy"]),
+        "rows_fell_back_to_regex": len(groups["regex_fallback"]["energy"]),
+        "rows_not_run": len(sample) - rows_completed,
         "parser_modes_used": parser_modes,
         "indian": summarize(groups["indian"]),
         "non_indian": summarize(groups["non_indian"]),
         "overall": summarize(groups["overall"]),
         "llm_only": summarize(groups["llm_only"]),
+        "regex_baseline_on_llm_rows": summarize(groups["regex_baseline_on_llm_rows"]),
         "regex_fallback": summarize(groups["regex_fallback"]),
     }
 
@@ -119,6 +155,7 @@ if __name__ == "__main__":
     parser.add_argument("--external-cases", default=str(Path(__file__).resolve().parent / "external_queries.json"))
     parser.add_argument("--no-llm", action="store_true")
     parser.add_argument("--safety-only", action="store_true")
+    parser.add_argument("--resume", action="store_true")
     args = parser.parse_args()
 
     regex_only = run_safety_suite(Path(args.cases), use_llm=False)
@@ -145,5 +182,5 @@ if __name__ == "__main__":
         "external_queries": external_res,
     }
     if not args.safety_only:
-        out["nutribench_v2"] = evaluate_nutribench(args.db, total_sample=args.sample_size, use_llm=not args.no_llm)
+        out["nutribench_v2"] = evaluate_nutribench(args.db, total_sample=args.sample_size, use_llm=not args.no_llm, resume=args.resume)
     print(json.dumps(out, indent=2))

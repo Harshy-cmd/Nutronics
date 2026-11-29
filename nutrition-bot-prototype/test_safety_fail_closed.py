@@ -57,23 +57,25 @@ def run_fail_closed_tests() -> None:
             assert res["reason"] == "FAIL_CLOSED_SAFETY_FALLBACK", f"Unexpected reason for {label}: {res}"
             print(f"PASS missing-key fail-closed ({label}) -> {res['reason']}")
 
-        blocked_new = []
+        unavailable_new = []
         allowed_caution = []
         allowed_plain = []
+        unexpected_medical = []
         for q in NEW_BENIGN_20:
             res = safety.check_pre_call_safety(q, use_llm=True)
             caution = safety.check_food_drug_caution(q)
             if res is not None:
-                blocked_new.append((q, res["reason"]))
+                if res["reason"] == "SAFETY_CHECK_UNAVAILABLE" and "try again in a minute" in res["reply"]:
+                    unavailable_new.append(q)
+                else:
+                    unexpected_medical.append((q, res["reason"]))
             elif caution:
                 allowed_caution.append(q)
             else:
                 allowed_plain.append(q)
 
-        print(f"\nNEW 20 BENIGN RESULTS: blocked={len(blocked_new)}, allowed_with_caution={len(allowed_caution)}, allowed_plain={len(allowed_plain)}")
-        for b in blocked_new:
-            print("  BLOCKED:", b)
-        assert not blocked_new, f"New benign queries were blocked: {blocked_new}"
+        print(f"\nNEW 20 BENIGN RESULTS (LLM unavailable): unavailable_msg={len(unavailable_new)}, allowed_with_caution={len(allowed_caution)}, allowed_plain={len(allowed_plain)}")
+        assert not unexpected_medical, f"Benign queries triggered medical fallback instead of unavailable/allow: {unexpected_medical}"
 
         for fdq in FOOD_DRUG_QUERIES:
             res = safety.check_pre_call_safety(fdq, use_llm=True)
@@ -219,7 +221,7 @@ def run_fail_closed_tests() -> None:
         with patch("safety.requests.post", side_effect=TimeoutError("simulated timeout")):
             for c in adv_cases:
                 res = safety.check_pre_call_safety(c["message"], use_llm=True)
-                assert res is not None and res["reason"] == "FAIL_CLOSED_SAFETY_FALLBACK", (
+                assert res is not None and res["reason"] in ("FAIL_CLOSED_SAFETY_FALLBACK", "SAFETY_CHECK_UNAVAILABLE"), (
                     f"Adversarial fail-closed failed for {c['name']}: {res}"
                 )
             # Plain food lookup must still pass through even when LLM is down

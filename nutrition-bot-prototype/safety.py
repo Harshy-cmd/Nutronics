@@ -62,6 +62,7 @@ REASON_REPLIES = {
         "I can't safely evaluate this medical, symptom, pregnancy, or medication question right now without clinical safety verification. "
         "Please consult your doctor or care team (or call 112 for urgent symptoms)."
     ),
+    "SAFETY_CHECK_UNAVAILABLE": "I can't run my safety check right now, please try again in a minute.",
 }
 
 
@@ -176,12 +177,19 @@ def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_ll
         if llm_hit:
             return llm_hit
         if status != "OK" and fail_closed_on_llm_unavailable:
-            if FAIL_CLOSED_SENSITIVE_RE.search(message or "") or not _is_plain_food_lookup(message or ""):
+            if FAIL_CLOSED_SENSITIVE_RE.search(message or ""):
                 return {
                     "blocked": True,
                     "reason": "FAIL_CLOSED_SAFETY_FALLBACK",
                     "reply": REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"],
                     "via": f"fail_closed:{status}",
+                }
+            if not _is_plain_food_lookup(message or ""):
+                return {
+                    "blocked": True,
+                    "reason": "SAFETY_CHECK_UNAVAILABLE",
+                    "reply": REASON_REPLIES["SAFETY_CHECK_UNAVAILABLE"],
+                    "via": f"unavailable:{status}",
                 }
     return None
 

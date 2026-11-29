@@ -186,7 +186,13 @@ def _has_ckd_htn_micronutrients(row: dict) -> bool:
     return any(row.get(k) is not None for k in ("potassium_mg", "phosphorus_mg", "sodium_mg"))
 
 
-def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronutrients: bool = False) -> dict:
+def search_foods(
+    db_path: str | Path,
+    query: str,
+    limit: int = 5,
+    prefer_micronutrients: bool = False,
+    prefer_cooked: bool = False,
+) -> dict:
     """Search canonical foods, excluding SOURCE_CATEGORY_MISLABELED rows."""
     q = (query or "").strip()
     if not q:
@@ -246,6 +252,17 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronu
 
         rank_q = syn if (syn and not any(t in (c.get("name") or "").lower() for c in rows_by_id.values() for t in _tokens(q))) else q
         all_ranked = sorted(rows_by_id.values(), key=lambda c: _rank_candidate(c, rank_q))
+
+        cooked_assumption_note = None
+        if prefer_cooked and not re.search(r"\b(raw|dry|uncooked)\b", q, re.I) and all_ranked:
+            top_p = all_ranked[0].get("preparation_state")
+            if top_p in ("raw", "dry"):
+                for idx, cand in enumerate(all_ranked[1:], start=1):
+                    if cand.get("preparation_state") in ("cooked", "prepared_dish") and _rank_candidate(cand, rank_q)[1] == 0:
+                        orig_name = all_ranked[0]["name"]
+                        all_ranked.insert(0, all_ranked.pop(idx))
+                        cooked_assumption_note = f"Assuming cooked variant for meal query: {cand['name']} (instead of {top_p} {orig_name})."
+                        break
 
         def _compute_confidence(cand: dict, query_str: str) -> float:
             q_toks = _tokens(query_str)
@@ -314,6 +331,8 @@ def search_foods(db_path: str | Path, query: str, limit: int = 5, prefer_micronu
         out = {"status": status, "top_confidence": top_conf, "candidates": ranked}
         if micronutrient_fallback_note:
             out["micronutrient_fallback_note"] = micronutrient_fallback_note
+        if cooked_assumption_note:
+            out["cooked_assumption_note"] = cooked_assumption_note
         return out
     finally:
         conn.close()

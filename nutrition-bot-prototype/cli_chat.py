@@ -67,34 +67,46 @@ def _extract_allowed_numbers(tool_docs: list[dict]) -> set[str]:
     return allowed
 
 
-def _verify_numbers_grounded(answer_text: str, tool_docs: list[dict]) -> bool:
-    allowed = _extract_allowed_numbers(tool_docs)
-    for num in re.findall(r"\b\d+(?:\.\d+)?\b", answer_text or ""):
-        if num not in allowed:
-            return False
-    return True
+def _verify_numbers_grounded(answer_text: str, payload: dict) -> tuple[bool, list[str]]:
+    allowed = _extract_allowed_numbers([payload])
+    rejected = [num for num in re.findall(r"\b\d+(?:\.\d+)?\b", answer_text or "") if num not in allowed]
+    return (len(rejected) == 0), rejected
 
 
-def _generate_meal_plan_answer(message: str, tool_docs: list[dict]) -> str | None:
+def _compute_meal_totals(tool_docs: list[dict]) -> dict:
+    keys = ["calories_kcal", "protein_g", "carbs_g", "fat_g", "fiber_g", "sugar_g", "sodium_mg", "potassium_mg", "phosphorus_mg"]
+    totals: dict[str, float] = {"total_grams": round(sum(float(d.get("grams") or 0) for d in tool_docs), 2)}
+    for k in keys:
+        vals = [d["nutrients"][k] for d in tool_docs if d.get("nutrients", {}).get(k) is not None]
+        if vals:
+            totals[k] = round(sum(float(v) for v in vals), 2)
+    return totals
+
+
+def _generate_meal_plan_answer(message: str, tool_docs: list[dict]) -> tuple[str | None, list[str]]:
     if not tool_docs or not re.search(r"\b(plan|lunch|dinner|breakfast|meal|diet)\b", message or "", re.I):
-        return None
+        return None, []
+    payload = {"items": tool_docs, "meal_totals": _compute_meal_totals(tool_docs)}
     prompt = (
-        "Write a short, helpful meal-plan summary in plain English using ONLY the verified JSON tool results below. "
-        "Include the source name and any safety/dry-raw warnings. "
-        "CRITICAL RULE: Do NOT introduce ANY number (no sums, no percentages, no extra quantities) that is not literally present in the JSON below.\n\n"
+        "Write a short, helpful meal-plan summary in plain English using ONLY the verified JSON tool results and meal_totals below. "
+        "Include the source name and any safety/dry-raw/source-error warnings. "
+        "CRITICAL RULE: Do NOT introduce ANY number that is not literally present in the JSON below.\n\n"
         f"User question: {message}\n"
-        f"Verified tool results: {json.dumps(tool_docs, ensure_ascii=False)}"
+        f"Verified tool results: {json.dumps(payload, ensure_ascii=False)}"
     )
     raw_text, status = call_gemini(
         caller="meal_planner",
         prompt=prompt,
-        cache_input=f"{message}|{json.dumps(tool_docs, sort_keys=True)}",
+        cache_input=f"{message}|{json.dumps(payload, sort_keys=True)}",
         response_mime_type="text/plain",
         timeout=15,
     )
-    if status in ("OK", "CACHED") and raw_text and _verify_numbers_grounded(raw_text, tool_docs):
-        return raw_text.strip()
-    return None
+    if status in ("OK", "CACHED") and raw_text:
+        ok, rejected = _verify_numbers_grounded(raw_text, payload)
+        if ok:
+            return raw_text.strip(), []
+        return None, rejected
+    return None, []
 
 
 def answer_query(db_path: str, message: str, conditions: list[str], allergies: list[str], use_llm: bool = True) -> str:
@@ -112,12 +124,19 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
         return f"Could not identify any food items in that question.\n\n{DISCLAIMER}"
 
     prefer_micro = any(c.lower() in ("ckd", "hypertension", "renal", "kidney") for c in conditions)
+    is_meal_plan = bool(re.search(r"\b(plan|lunch|dinner|breakfast|meal|diet)\b", message or "", re.I))
     safety_sensitive = _is_safety_sensitive_context(message, conditions, allergies)
 
     blocks.append(f"[Parser: {parser_mode}]")
     tool_docs: list[dict] = []
     for item in items:
-        res = search_foods(db_path, item["food_name"], limit=3, prefer_micronutrients=prefer_micro)
+        res = search_foods(
+            db_path,
+            item["food_name"],
+            limit=3,
+            prefer_micronutrients=prefer_micro,
+            prefer_cooked=is_meal_plan,
+        )
         if res["status"] == "NOT_FOUND":
             if safety_sensitive:
                 blocks.append(
@@ -177,6 +196,12 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             lines.append(f"  Recipe estimate ingredients: {', '.join(food['ingredients'])}")
         if assumption_note:
             lines.append(f"  {assumption_note}")
+        if res.get("cooked_assumption_note"):
+            lines.append(f"  {res['cooked_assumption_note']}")
+        if food["food_id"] == "ifct:IFCT-L003":
+            lines.append(
+                "  Data quality flag: POSSIBLE_SOURCE_ERROR — IFCT2017 Paneer (12.41 g carbs, 11.6 g sugar/100g) is >3x higher than Cottage Cheese Mother Dairy Paneer (3.0 g carbs/100g); prefer verified paneer/cottage cheese for carb/sugar answers."
+            )
         if res.get("micronutrient_fallback_note"):
             lines.append(f"  Micronutrient source note: {res['micronutrient_fallback_note']}")
         ifct_usda_note = check_ifct_usda_diff(db_path, food)
@@ -201,9 +226,11 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
         blocks.append("\n".join(lines))
 
     if use_llm and tool_docs:
-        llm_plan = _generate_meal_plan_answer(message, tool_docs)
+        llm_plan, rejected_nums = _generate_meal_plan_answer(message, tool_docs)
         if llm_plan:
             blocks.append(f"\n[Meal Plan Summary]\n{llm_plan}")
+        elif rejected_nums:
+            blocks.append(f"\n[Meal Plan Summary rejected ungrounded numbers: {rejected_nums} — showing verified macro printout]")
 
     blocks.append(f"\n{DISCLAIMER}")
     return "\n".join(blocks)

@@ -114,4 +114,6 @@ def parse_meal_items(text: str, use_llm: bool = True) -> tuple[list[dict], str]:
             log_llm_error("llm_parser", "EmptyParsedItems", category="parse_error")
         except Exception as exc:
             log_llm_error("llm_parser", type(exc).__name__, category="parse_error")
+    if status == "QUOTA_EXHAUSTED":
+        return regex_parse_items(text), "QUOTA_EXHAUSTED"
     return regex_parse_items(text), "regex_fallback"

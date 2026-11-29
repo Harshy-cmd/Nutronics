@@ -69,12 +69,42 @@ def reset_error_stats() -> None:
 
 
 def get_error_stats() -> dict:
+    default = {
+        "requests_made": 0,
+        "quota_exhausted": False,
+        "rate_limit_429": 0,
+        "timeout": 0,
+        "parse_error": 0,
+        "other_error": 0,
+        "total_errors": 0,
+    }
     if not STATS_PATH.exists():
-        return {"rate_limit_429": 0, "timeout": 0, "parse_error": 0, "other_error": 0, "total_errors": 0}
+        return default
     try:
-        return json.loads(STATS_PATH.read_text(encoding="utf-8"))
+        data = json.loads(STATS_PATH.read_text(encoding="utf-8"))
+        for k, v in default.items():
+            data.setdefault(k, v)
+        return data
     except Exception:
-        return {"rate_limit_429": 0, "timeout": 0, "parse_error": 0, "other_error": 0, "total_errors": 0}
+        return default
+
+
+def is_quota_exhausted() -> bool:
+    return bool(get_error_stats().get("quota_exhausted", False))
+
+
+def _inc_request_counter() -> None:
+    with _LOCK:
+        stats = get_error_stats()
+        stats["requests_made"] = int(stats.get("requests_made", 0)) + 1
+        STATS_PATH.write_text(json.dumps(stats, indent=2), encoding="utf-8")
+
+
+def _mark_quota_exhausted() -> None:
+    with _LOCK:
+        stats = get_error_stats()
+        stats["quota_exhausted"] = True
+        STATS_PATH.write_text(json.dumps(stats, indent=2), encoding="utf-8")
 
 
 def log_llm_error(caller: str, exc_type: str, http_status: int | None = None, category: str = "other_error") -> None:
@@ -131,6 +161,9 @@ def call_gemini(
         if cached is not None:
             return cached, "CACHED"
 
+    if is_real_http and is_quota_exhausted():
+        return None, "QUOTA_EXHAUSTED"
+
     rpm = int(os.getenv("GEMINI_RPM", "30"))
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
@@ -139,6 +172,8 @@ def call_gemini(
         if is_real_http:
             _throttle(rpm)
         try:
+            if is_real_http:
+                _inc_request_counter()
             resp = do_post(
                 url,
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
@@ -153,9 +188,16 @@ def call_gemini(
                 cat = "rate_limit_429" if status_code == 429 else "other_error"
                 last_cat = cat
                 log_llm_error(caller, f"HTTP_{status_code}", http_status=status_code, category=cat)
+                body_lower = (getattr(resp, "text", "") or "").lower()
+                if status_code == 429 and ("per day" in body_lower or "free_tier_requests" in body_lower or "quota exceeded" in body_lower):
+                    _mark_quota_exhausted()
+                    return None, "QUOTA_EXHAUSTED"
                 if attempt < max_retries:
                     time.sleep(2 ** (attempt + 1))
                     continue
+                if status_code == 429:
+                    _mark_quota_exhausted()
+                    return None, "QUOTA_EXHAUSTED"
                 return None, f"ERROR:{cat}"
             resp.raise_for_status()
             text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
