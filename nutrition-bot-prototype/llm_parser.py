@@ -117,3 +117,46 @@ def parse_meal_items(text: str, use_llm: bool = True) -> tuple[list[dict], str]:
     if status == "QUOTA_EXHAUSTED":
         return regex_parse_items(text), "QUOTA_EXHAUSTED"
     return regex_parse_items(text), "regex_fallback"
+
+
+def pick_best_candidate_llm(query: str, candidates: list[dict]) -> tuple[dict | None, str]:
+    """Ask Gemini to pick the best matching food from top-5 candidates (or None if none fits)."""
+    if not candidates:
+        return None, "NO_CANDIDATES"
+    compact = [
+        {
+            "food_id": c["food_id"],
+            "name": c["name"],
+            "source": c["source"],
+            "preparation_state": c.get("preparation_state"),
+            "calories_kcal": c.get("calories_kcal"),
+        }
+        for c in candidates[:5]
+    ]
+    prompt = (
+        "Given the user's food query and up to 5 database candidates, pick the SINGLE best matching food_id, "
+        "or null if none of the candidates is a good match for the food.\n"
+        "Return strict JSON: {\"selected_food_id\": string|null, \"reason\": string}.\n\n"
+        f"Query: {query}\nCandidates: {json.dumps(compact, ensure_ascii=False)}"
+    )
+    raw_text, status = call_gemini(
+        caller="candidate_picker",
+        prompt=prompt,
+        cache_input=f"{query}|{json.dumps([c['food_id'] for c in compact])}",
+        response_mime_type="application/json",
+        timeout=15,
+    )
+    if status == "QUOTA_EXHAUSTED":
+        return None, "QUOTA_EXHAUSTED"
+    if raw_text is not None:
+        try:
+            parsed = json.loads(raw_text)
+            sel_id = parsed.get("selected_food_id")
+            if sel_id is None:
+                return None, "LLM_NONE_FIT"
+            for c in candidates[:5]:
+                if c["food_id"] == sel_id:
+                    return c, f"LLM_PICKED:{sel_id}"
+        except Exception as exc:
+            log_llm_error("candidate_picker", type(exc).__name__, category="parse_error")
+    return None, status

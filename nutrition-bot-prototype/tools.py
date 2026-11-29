@@ -224,6 +224,31 @@ def _has_ckd_htn_micronutrients(row: dict) -> bool:
     return any(row.get(k) is not None for k in ("potassium_mg", "phosphorus_mg", "sodium_mg"))
 
 
+def _main_food_contains_query(name: str, query: str) -> bool:
+    """Return True if the row's main food (before first comma, or category+item) contains the full query as a food."""
+    nl = (name or "").lower().strip()
+    ql = " ".join(_tokens(query))
+    if not ql or len(_tokens(query)) < 2:
+        return True
+    if "," in nl:
+        parts = [p.strip() for p in nl.split(",") if p.strip()]
+        if parts and parts[0] in (_COMPOUND_CAT_PREFIXES | _INGREDIENT_CAT_PREFIXES) and len(parts) >= 2:
+            main_str = " ".join(_tokens(parts[0] + " " + parts[1]))
+            rev_str = " ".join(_tokens(parts[1] + " " + parts[0]))
+            # Strip plural 's' for category+item like "Sugars, brown" vs "brown sugar"
+            main_stem = " ".join(t.rstrip("s") for t in _tokens(parts[0] + " " + parts[1]))
+            rev_stem = " ".join(t.rstrip("s") for t in _tokens(parts[1] + " " + parts[0]))
+            q_stem = " ".join(t.rstrip("s") for t in _tokens(query))
+            return (ql in main_str) or (ql in rev_str) or (q_stem in main_stem) or (q_stem in rev_stem)
+        main_food = " ".join(t for t in _tokens(parts[0]) if t not in _COOKING_FILLER_WORDS)
+        return ql in main_food
+    slash_parts = [" ".join(_tokens(p)) for p in nl.split("/") if p.strip()]
+    if any(ql in sp for sp in slash_parts):
+        return True
+    main_food = " ".join(t for t in _tokens(nl) if t not in _COOKING_FILLER_WORDS)
+    return ql in main_food
+
+
 def search_foods(
     db_path: str | Path,
     query: str,
@@ -321,6 +346,8 @@ def search_foods(
                 if t not in q_stems and t not in _COOKING_FILLER_WORDS
             )
             is_plain = int(cand.get("is_plain_ingredient") or 0)
+            if not _main_food_contains_query(cand.get("name") or "", query_str):
+                return 0.40
             if (is_plain == 0 or cat_pen > 0) and non_cook_extra >= 2:
                 return round(max(0.35, 0.52 - 0.03 * max(0, non_cook_extra - 2)), 2)
             return round(max(0.40, 0.85 - 0.05 * non_cook_extra - 0.1 * dry_pen - 0.15 * salad_pen), 2)

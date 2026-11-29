@@ -211,7 +211,7 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             or (is_meal_plan and kcal_100g is None and "puffed" in food["name"].lower())
         ):
             lines.append(
-                f"  [DRY/RAW VALUE WARNING]: {kcal_100g} kcal/100g ({prep_state}) reflects dry/seed/puffed energy density; cooked values are ~2-3x lower per 100g."
+                f"  [DRY/RAW VALUE WARNING]: {kcal_100g} kcal/100g ({prep_state}). This value looks like a dry or raw energy density and may overstate cooked portions."
             )
         if prefer_micro and any(c.lower() in ("ckd", "kidney") for c in conditions):
             lines.append(

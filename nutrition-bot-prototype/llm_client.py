@@ -71,6 +71,10 @@ def reset_error_stats() -> None:
 def get_error_stats() -> dict:
     default = {
         "requests_made": 0,
+        "retries": 0,
+        "cache_hits": 0,
+        "cache_misses": 0,
+        "repeated_calls": {},
         "quota_exhausted": False,
         "rate_limit_429": 0,
         "timeout": 0,
@@ -93,6 +97,35 @@ def is_quota_exhausted() -> bool:
     return bool(get_error_stats().get("quota_exhausted", False))
 
 
+def _update_stats(fn) -> None:
+    with _LOCK:
+        stats = get_error_stats()
+        fn(stats)
+        STATS_PATH.write_text(json.dumps(stats, indent=2), encoding="utf-8")
+
+
+def _inc_request_counter(cache_key: str, is_retry: bool = False) -> None:
+    def _up(s):
+        s["requests_made"] = int(s.get("requests_made", 0)) + 1
+        if is_retry:
+            s["retries"] = int(s.get("retries", 0)) + 1
+        else:
+            rc = s.setdefault("repeated_calls", {})
+            rc[cache_key[:12]] = int(rc.get(cache_key[:12], 0)) + 1
+    _update_stats(_up)
+
+
+def _inc_cache_stat(hit: bool) -> None:
+    def _up(s):
+        k = "cache_hits" if hit else "cache_misses"
+        s[k] = int(s.get(k, 0)) + 1
+    _update_stats(_up)
+
+
+def _mark_quota_exhausted() -> None:
+    _update_stats(lambda s: s.__setitem__("quota_exhausted", True))
+
+
 def probe_gemini_quota() -> str:
     """Send one tiny request to verify if Gemini quota is available. Returns 'OK', 'QUOTA_EXHAUSTED', or 'NOT_RUN_MISSING_KEY'."""
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
@@ -100,7 +133,7 @@ def probe_gemini_quota() -> str:
         return "NOT_RUN_MISSING_KEY"
     model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    _inc_request_counter()
+    _inc_request_counter("quota_probe", is_retry=False)
     try:
         resp = requests.post(
             url,
@@ -117,20 +150,6 @@ def probe_gemini_quota() -> str:
     except Exception as exc:
         log_llm_error("quota_probe", type(exc).__name__, category="other_error")
         return f"ERROR:{type(exc).__name__}"
-
-
-def _inc_request_counter() -> None:
-    with _LOCK:
-        stats = get_error_stats()
-        stats["requests_made"] = int(stats.get("requests_made", 0)) + 1
-        STATS_PATH.write_text(json.dumps(stats, indent=2), encoding="utf-8")
-
-
-def _mark_quota_exhausted() -> None:
-    with _LOCK:
-        stats = get_error_stats()
-        stats["quota_exhausted"] = True
-        STATS_PATH.write_text(json.dumps(stats, indent=2), encoding="utf-8")
 
 
 def log_llm_error(caller: str, exc_type: str, http_status: int | None = None, category: str = "other_error") -> None:
@@ -185,7 +204,9 @@ def call_gemini(
     if use_cache:
         cached = _cache_get(cache_key)
         if cached is not None:
+            _inc_cache_stat(True)
             return cached, "CACHED"
+        _inc_cache_stat(False)
 
     if is_real_http and is_quota_exhausted():
         return None, "QUOTA_EXHAUSTED"
@@ -199,7 +220,7 @@ def call_gemini(
             _throttle(rpm)
         try:
             if is_real_http:
-                _inc_request_counter()
+                _inc_request_counter(cache_key, is_retry=(attempt > 0))
             resp = do_post(
                 url,
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},

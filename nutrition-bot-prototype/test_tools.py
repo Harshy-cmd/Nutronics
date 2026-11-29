@@ -281,6 +281,15 @@ def run_regression_tests(db_path: str) -> None:
         assert "[DRY/RAW VALUE WARNING]" in out, f"Expected [DRY/RAW VALUE WARNING] for {grain_q}, got: {out}"
     print("PASS dry-grain [DRY/RAW VALUE WARNING] on Corn, Buckwheat, Fennel, and Amaranth")
 
+    # 6g. Wrong-food guard tests: Black Salt, Coconut Milk, Guava Juice, Kidney Beans
+    assert search_foods(db_path, "Black Salt", limit=3)["status"] in ("NOT_FOUND", "WEAK_MATCH")
+    assert search_foods(db_path, "Guava Juice", limit=3)["status"] in ("NOT_FOUND", "WEAK_MATCH")
+    cm_res = search_foods(db_path, "Coconut Milk", limit=3)
+    assert cm_res["status"] in ("EXACT", "AMBIGUOUS") and "coconut milk" in cm_res["candidates"][0]["name"].lower(), cm_res
+    kb_res = search_foods(db_path, "Kidney Beans", limit=3)
+    assert kb_res["candidates"] and "rajma" not in kb_res["candidates"][0]["name"].lower(), kb_res["candidates"][0]
+    print("PASS wrong-food guard (Black Salt, Guava Juice, Coconut Milk, Kidney Beans)")
+
     new_held_out_dishes_20 = [
         "Aloo Gobi", "Aloo Paratha", "Biryani", "Butter Chicken", "Chana Masala",
         "Dal Makhani", "Dal Tadka", "Dhokla", "Dosa", "Idli",
