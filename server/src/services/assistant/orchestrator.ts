@@ -12,6 +12,7 @@ import {
   getStandardNutrientUnit,
   type NutrientGroundTruth,
   type DerivedMetricGroundTruth,
+  type ValidationIssue,
 } from "../nutrition/numberValidator.js";
 import { classifyIntent } from "./intentClassifier.js";
 import { getScopeRefusalResponse } from "./scopeGate.js";
@@ -319,6 +320,10 @@ export class AssistantOrchestrator {
     // If external call is not permitted:
     // Execute OFFLINE DETERMINISTIC GUIDANCE
     if (!canCall || !provider) {
+      console.warn("[AssistantOrchestrator] OFFLINE_FALLBACK", {
+        reasonCode: !provider ? "NO_PROVIDER" : "EXTERNAL_PROVIDER_DISABLED",
+        intent,
+      });
       return this.handleOfflineGuidance(userId, message, intent, language, isHighRiskCondition, allowContext);
     }
 
@@ -661,6 +666,10 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       // If still failing after repair retry, never expose raw synthesisResp.text;
       // return a fixed offline fallback with trustLabel null and "Offline guidance" tag.
       if (!parsedSynthesis) {
+        console.warn("[AssistantOrchestrator] OFFLINE_FALLBACK", {
+          reasonCode: "SYNTHESIS_JSON_INVALID",
+          intent,
+        });
         const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
           userId,
           message,
@@ -693,7 +702,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       }
 
       // STEP 9: Number Validation against Pass 1 Ground Truths (scoped to specific referenced food IDs)
-      const validationResult = validateAssistantResponse(
+      let validationResult = validateAssistantResponse(
         {
           replyText: parsedSynthesis.replyText,
           suggestedFollowUps: parsedSynthesis.suggestedFollowUps,
@@ -705,38 +714,84 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         }
       );
 
-      // UNGROUNDED NUMBER RULE: The reply must be REJECTED and replaced by an Offline guidance
-      // fallback that does NOT contain the model's ungrounded number!
-      // Tags carry ["Offline guidance"]; trustLabel is "Needs review" if a review rule fires, or null.
-      if (!validationResult.valid) {
-        const { requiresReview, reviewReasons } = this.evaluateOfflineReviewRouting(
-          userId,
-          message,
-          isHighRiskCondition
-        );
+      // Graceful degradation on validator rejection:
+      // 1. Log reason code and retry Pass 2 once with validator feedback.
+      // 2. If still failing, strip offending numeric claims and keep qualitative remainder
+      //    with "Some values omitted: not verified against IFCT".
+      let strippedUnverifiedValues = false;
+      let strippedValidationIssues: ValidationIssue[] | undefined;
 
-        return {
-          replyText:
-            "We could not verify the exact nutrient quantities for this item against our clinical database. For safe portion and nutrient tracking, please consult your healthcare provider or dietitian.",
-          replyKind: "OFFLINE",
-          trustLabel: requiresReview ? "Needs review" : null,
-          tags: computeAssistantTags({ offlineGuidance: true, replyKind: "OFFLINE", intent }),
-          offlineGuidance: true,
-          language,
+      if (!validationResult.valid) {
+        console.warn("[AssistantOrchestrator] VALIDATOR_REJECTED", {
+          reasonCode: "UNGROUNDED_NUMBERS",
           intent,
-          referencedFoodIds: Array.from(referencedFoodIds),
-          requiresDoctorReview: requiresReview,
-          reviewReasons: requiresReview ? reviewReasons : undefined,
-          executionStatus: "UNGROUNDED_REJECTED",
-          toolEvidence: toolGroundTruths.map((gt) => ({
-            foodId: gt.foodId,
-            nutrient: gt.nutrient,
-            value: gt.value,
-            portionGrams: gt.portionGrams,
-            unit: gt.unit,
-          })),
-          validationIssues: validationResult.issues,
-        };
+          issues: validationResult.issues.map((i) => ({ claim: i.claim, reason: i.reason })),
+        });
+
+        const remainingBeforeRetry = messageDeadline - Date.now();
+        if (providerCallCount < this.maxProviderCalls && remainingBeforeRetry >= minDeadlineMs) {
+          const issuesSummary = validationResult.issues
+            .map((i) => `"${i.claim}" (${i.reason})`)
+            .join("; ");
+          pass2Messages.push({ role: "assistant", content: synthesisResp.text });
+          pass2Messages.push({
+            role: "user",
+            content: `Your previous response was rejected by the clinical number validator: these numbers are not in tool evidence, remove them or rephrase qualitatively. Issues: ${issuesSummary}. Return strictly valid JSON matching the schema.`,
+          });
+          synthesisResp = await callProvider(pass2Messages, {
+            temperature: 0.0,
+          });
+          const retriedSynthesis = this.parseSynthesisJson(synthesisResp.text);
+          if (retriedSynthesis) {
+            parsedSynthesis = retriedSynthesis;
+            validationResult = validateAssistantResponse(
+              {
+                replyText: parsedSynthesis.replyText,
+                suggestedFollowUps: parsedSynthesis.suggestedFollowUps,
+              },
+              {
+                toolGroundTruths,
+                derivedGroundTruths,
+                referencedFoodIds: parsedSynthesis.referencedFoodIds,
+              }
+            );
+          }
+        }
+
+        if (!validationResult.valid) {
+          console.warn("[AssistantOrchestrator] VALIDATOR_STRIPPED_FALLBACK", {
+            reasonCode: "UNGROUNDED_NUMBERS_STRIPPED",
+            intent,
+            issues: validationResult.issues.map((i) => ({ claim: i.claim, reason: i.reason })),
+          });
+          strippedUnverifiedValues = true;
+          strippedValidationIssues = validationResult.issues;
+
+          const cleanedReply = this.stripOffendingNumericClaims(
+            parsedSynthesis.replyText,
+            validationResult.issues
+          );
+          const qualitativeBody =
+            cleanedReply.length >= 12
+              ? cleanedReply
+              : "I couldn't verify exact nutrient numbers for this in IFCT, so I've omitted unverified figures. Share the specific food or portion if you'd like qualitative Indian meal guidance.";
+
+          parsedSynthesis = {
+            ...parsedSynthesis,
+            replyText: `${qualitativeBody}\n\nSome values omitted: not verified against IFCT.`,
+            suggestedFollowUps: parsedSynthesis.suggestedFollowUps.filter((q) => {
+              const qIssues = validateAssistantResponse(
+                { replyText: q, suggestedFollowUps: [] },
+                {
+                  toolGroundTruths,
+                  derivedGroundTruths,
+                  referencedFoodIds: parsedSynthesis!.referencedFoodIds,
+                }
+              );
+              return qIssues.valid;
+            }),
+          };
+        }
       }
 
       let finalTrustLabel: "AI-generated" | "Needs review" | null = "AI-generated";
@@ -871,7 +926,8 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         referencedFoodIds: allReferencedIds,
         requiresDoctorReview,
         reviewReasons: requiresDoctorReview ? Array.from(new Set(reviewReasons)) : undefined,
-        executionStatus: "SUCCESS",
+        executionStatus: strippedUnverifiedValues ? "UNGROUNDED_REJECTED" : "SUCCESS",
+        validationIssues: strippedValidationIssues,
         safetyRuleId,
         toolEvidence: toolGroundTruths.map((gt) => ({
           foodId: gt.foodId,
@@ -903,6 +959,12 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         : isTimeout
         ? "PROVIDER_TIMEOUT"
         : "PROVIDER_ERROR";
+
+      console.warn("[AssistantOrchestrator] OFFLINE_FALLBACK", {
+        reasonCode: executionStatus,
+        intent,
+        error: err?.message,
+      });
 
       // If budget or RPM limit ended the message after earlier upstream failures:
       // errorStatus and errorDetail must carry LAST upstream error (status + sanitized message, up to 300 chars) + attemptsMade
@@ -1075,6 +1137,33 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       reviewReasons: finalRequiresReview ? Array.from(new Set(finalReviewReasons)) : undefined,
       executionStatus: "FALLBACK_OFFLINE",
     };
+  }
+
+  /**
+   * Strips ungrounded numeric claims reported by the validator while preserving qualitative guidance.
+   */
+  private stripOffendingNumericClaims(text: string, issues: ValidationIssue[]): string {
+    let result = text;
+    for (const issue of issues) {
+      if (issue.claim) {
+        const escapedClaim = issue.claim.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        result = result.replace(new RegExp(escapedClaim, "gi"), "");
+      }
+      if (Number.isFinite(issue.claimedNumber)) {
+        const escapedNum = String(issue.claimedNumber).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        result = result.replace(
+          new RegExp(`\\b${escapedNum}\\s*(?:kcal|cal|calories|mg|mcg|ug|g|grams|%|percent)?\\b`, "gi"),
+          ""
+        );
+      }
+    }
+    return result
+      .replace(/\(\s*\)/g, "")
+      .replace(/\s+([,.;:!?])/g, "$1")
+      .replace(/([,:;])\s*([,.;!?])/g, "$2")
+      .replace(/[ \t]{2,}/g, " ")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
   }
 
   private parseSynthesisJson(raw: string): SynthesisOutput | null {
