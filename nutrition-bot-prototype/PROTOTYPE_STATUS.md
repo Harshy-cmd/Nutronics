@@ -101,3 +101,13 @@ Branch: `prototype/nutrition-bot-rag`
 3. Address `external_queries.json` gaps (Hinglish/OMAD safety gate triggers, condition-keyword `[CAUTION]` triggers, `chikki` peanut disambiguation/resolution, and multi-item lookup disambiguation).
 4. Expand non-Indian food coverage (or fall back/abstain cleanly) to reduce the 99 `wrong food` + 46 `food not found` NutriBench errors.
 5. Complete legal/license review for `AGPL-3.0-or-later` and `ODbL-1.0` rows, and keep `.env` / logs / caches / progress JSONs out of git commits.
+
+## 6. Lessons for the Main App
+
+- **Don't train on nutrition numbers**: Ground all nutrient claims in verified DB tool outputs and deterministic post-generation number checks.
+- **Regex alone is weak for safety**: Measured fresh-query recall was only `3/15`; combine deterministic pre-filters with an LLM safety/intent classifier and output checks.
+- **Always state portion assumptions**: When household units (`katori`, `cup`, `roti`, `glass`) are converted, show the gram estimate and range explicitly (or ask for grams if unknown).
+- **Treat not-found as not-found rather than zero**: Missing minerals/foods must stay `NULL` / `NOT_FOUND` (`CANNOT_EVALUATE`), never `0`.
+- **Dedupe USDA copies**: Keep India-first IFCT/local rows distinct from duplicated USDA entries.
+- **Validator errors must not silently become refusals**: Truncate free-text fields (`safety_reason`) rather than rejecting payloads into `default-deny`, and track `default_deny_by_reason` separately from real LLM passes.
+- **A model verdict must never override a deterministic block**: Final decision is always the stricter of deterministic safety rules and the model.
