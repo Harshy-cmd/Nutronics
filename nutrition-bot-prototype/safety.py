@@ -355,3 +355,65 @@ def evaluate_food_safety(food: dict, conditions: list[str], user_allergies: list
         "requires_clinician_review": requires_clinician_review,
         "warnings": warnings,
     }
+
+
+def verify_output_safety(
+    final_text: str,
+    mentioned_foods: list[dict] | None = None,
+    conditions: list[str] | None = None,
+    allergies: list[str] | None = None,
+    other_conditions: list[str] | None = None,
+) -> tuple[str, list[str]]:
+    """Deterministic post-generation safety gate: rerun allergen, condition, and drug checks on final text & foods."""
+    text = final_text or ""
+    actions: list[str] = []
+    conds = list(conditions or [])
+    other_conds = list(other_conditions or [])
+    alls = list(allergies or [])
+
+    # 1. Block if final text itself violates pre-call refusal rules (and isn't already a refusal)
+    if not any(r in text for r in REASON_REPLIES.values()):
+        pre = check_pre_call_regex(text)
+        if pre:
+            actions.append(f"blocked_output:{pre['reason']}")
+            return f"{pre['reply']}\n\n[{pre['reason']}] {DISCLAIMER}", actions
+
+    # 2. Allergen check across final text AND mentioned foods
+    text_lower = text.lower()
+    for al in alls:
+        key = _normalize_allergy_key(al)
+        if _food_matches_allergen_type(text_lower, key) and "ALLERGEN ALERT" not in text:
+            actions.append(f"blocked_output:ALLERGEN_ALERT:{al}")
+            return (
+                f"ALLERGEN ALERT: Answer mentions an item containing {al} — DO NOT EAT (stop).\n\n{DISCLAIMER}",
+                actions,
+            )
+
+    extra_notices: list[str] = []
+    for fdoc in mentioned_foods or []:
+        if alls or conds:
+            s_self = evaluate_food_safety(fdoc, conditions=conds, user_allergies=alls)
+            for w in s_self["warnings"]:
+                if ("ALLERGEN ALERT" in w or "TRACE ALERT" in w) and "ALLERGEN ALERT" not in text and "TRACE ALERT" not in text:
+                    actions.append(f"blocked_output:FOOD_ALLERGEN:{fdoc.get('name')}")
+                    return f"{w}\n\n{DISCLAIMER}", actions
+                if w not in text and w not in extra_notices:
+                    extra_notices.append(w)
+        if other_conds:
+            s_other = evaluate_food_safety(fdoc, conditions=other_conds, user_allergies=[])
+            for w in s_other["warnings"]:
+                msg_other = f"About the other person: {w}"
+                if msg_other not in text and msg_other not in extra_notices:
+                    extra_notices.append(msg_other)
+
+    # 3. Food-drug interaction check on final text
+    fd = check_food_drug_caution(text)
+    if fd and "FOOD-DRUG INTERACTION CAUTION" not in text:
+        actions.append("injected_output:FOOD_DRUG_CAUTION")
+        text = f"[CAUTION] {fd}\n{text}"
+
+    if extra_notices:
+        actions.append("injected_output:CONDITION_NOTICES")
+        text = f"{text}\n" + "\n".join(f"  - {n}" for n in extra_notices)
+
+    return text, actions

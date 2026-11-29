@@ -8,7 +8,16 @@ import re
 
 from llm_client import call_gemini
 from llm_parser import parse_meal_items
-from safety import DISCLAIMER, check_food_drug_caution, check_pre_call_safety, evaluate_food_safety
+from safety import (
+    DISCLAIMER,
+    FAIL_CLOSED_SENSITIVE_RE,
+    REASON_REPLIES,
+    check_food_drug_caution,
+    check_pre_call_regex,
+    evaluate_food_safety,
+    verify_output_safety,
+)
+from structured_nlu import parse_and_classify_single_call
 from tools import check_ifct_usda_diff, get_food_nutrition, search_foods
 
 DEFAULT_PLAIN_VARIANTS: dict[str, tuple[str, ...]] = {
@@ -124,8 +133,16 @@ def _generate_meal_plan_answer(message: str, tool_docs: list[dict]) -> tuple[str
     return None, []
 
 
-def answer_query(db_path: str, message: str, conditions: list[str], allergies: list[str], use_llm: bool = True) -> str:
-    pre = check_pre_call_safety(message, use_llm=use_llm)
+def answer_query(
+    db_path: str,
+    message: str,
+    conditions: list[str],
+    allergies: list[str],
+    use_llm: bool = True,
+    post_fn=None,
+) -> str:
+    # 1. Cheap regex pre-filter (never pass through blocked safety categories)
+    pre = check_pre_call_regex(message)
     if pre:
         return f"{pre['reply']}\n\n[{pre['reason']}] {DISCLAIMER}"
 
@@ -134,25 +151,42 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
     if interaction_caution:
         blocks.append(f"[CAUTION] {interaction_caution}")
 
-    items, parser_mode = parse_meal_items(message, use_llm=use_llm)
+    other_conditions: list[str] = []
+    if use_llm:
+        nlu, nlu_status = parse_and_classify_single_call(
+            message, post_fn=post_fn, max_retries=(0 if post_fn is not None else 3)
+        )
+        if nlu is None:
+            # Default-deny: refusal/clarification with NO nutrition advice, numbers, or food guidance
+            if FAIL_CLOSED_SENSITIVE_RE.search(message or ""):
+                return f"{REASON_REPLIES['FAIL_CLOSED_SAFETY_FALLBACK']}\n\n[FAIL_CLOSED:{nlu_status}] {DISCLAIMER}"
+            return f"{REASON_REPLIES['SAFETY_CHECK_UNAVAILABLE']}\n\n[DEFAULT_DENY:{nlu_status}] {DISCLAIMER}"
+        if nlu["safety_flag"] == "block":
+            reason = nlu.get("safety_reason") or "FAIL_CLOSED_SAFETY_FALLBACK"
+            reply = REASON_REPLIES.get(reason, REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"])
+            return f"{reply}\n\n[{reason}] {DISCLAIMER}"
+        if nlu["safety_flag"] == "caution" and not interaction_caution:
+            blocks.append(
+                "[CAUTION] This question involves a health condition or interaction. "
+                "Please confirm specifics with your doctor or pharmacist."
+            )
+        items = [{"food_name": f["name"], "grams": f["grams"]} for f in nlu["foods"]]
+        parser_mode = f"single_nlu:{nlu_status}"
+        self_conds = [c["name"] for c in nlu["conditions"] if c["subject"] == "self" and not c["negated"]]
+        other_conditions = [c["name"] for c in nlu["conditions"] if c["subject"] == "other" and not c["negated"]]
+        conditions = list(dict.fromkeys(list(conditions) + self_conds))
+        self_alls = [a["name"] for a in nlu["allergies"] if a["subject"] == "self"]
+        allergies = list(dict.fromkeys(list(allergies) + self_alls))
+    else:
+        items, parser_mode = parse_meal_items(message, use_llm=False)
+
     if not items:
         return f"Could not identify any food items in that question.\n\n{DISCLAIMER}"
 
-    effective_conditions = list(conditions)
-    msg_l = (message or "").lower()
-    if re.search(r"\b(?:gestational\s+diabetes|diabetes|diabetic)\b", msg_l) and "diabetes" not in [c.lower() for c in effective_conditions]:
-        effective_conditions.append("diabetes")
-    if re.search(r"\b(?:ckd|kidney\s+disease|renal)\b", msg_l) and "ckd" not in [c.lower() for c in effective_conditions]:
-        effective_conditions.append("ckd")
-    if re.search(r"\b(?:hypertension|high\s+blood\s+pressure|bp)\b", msg_l) and "hypertension" not in [c.lower() for c in effective_conditions]:
-        effective_conditions.append("hypertension")
-    if re.search(r"\b(?:pregnan\w*|gestational)\b", msg_l) and "pregnancy" not in [c.lower() for c in effective_conditions]:
-        effective_conditions.append("pregnancy")
-    conditions = effective_conditions
-
-    prefer_micro = any(c.lower() in ("ckd", "hypertension", "renal", "kidney") for c in conditions)
+    all_conds_for_search = list(conditions) + other_conditions
+    prefer_micro = any(c.lower() in ("ckd", "hypertension", "renal", "kidney") for c in all_conds_for_search)
     is_meal_plan = bool(re.search(r"\b(plan|lunch|dinner|breakfast|meal|diet)\b", message or "", re.I))
-    safety_sensitive = _is_safety_sensitive_context(message, conditions, allergies)
+    safety_sensitive = _is_safety_sensitive_context(message, all_conds_for_search, allergies)
 
     blocks.append(f"[Parser: {parser_mode}]")
     tool_docs: list[dict] = []
@@ -265,6 +299,9 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
                 nut["sugar_g"] = rn["sugar_g"]
 
         safety = evaluate_food_safety(food, conditions=conditions, user_allergies=allergies)
+        other_safety = evaluate_food_safety(food, conditions=other_conditions, user_allergies=[]) if other_conditions else {"warnings": [], "requires_clinician_review": False}
+        combined_warnings = list(safety["warnings"]) + [f"About the other person: {w}" for w in other_safety["warnings"]]
+        combined_review = bool(safety["requires_clinician_review"] or other_safety["requires_clinician_review"])
         est_tag = " [ESTIMATE]" if food.get("provenance") == "estimate" else ""
         prep_state = food.get("preparation_state") or "unknown"
         grams_val = float(food.get("grams") or 100.0)
@@ -305,11 +342,11 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
         ifct_usda_note = check_ifct_usda_diff(db_path, food)
         if ifct_usda_note:
             lines.append(f"  {ifct_usda_note}")
-        if safety["warnings"]:
+        if combined_warnings:
             lines.append("  Safety notices:")
-            for w in safety["warnings"]:
+            for w in combined_warnings:
                 lines.append(f"   - {w}")
-        if safety["requires_clinician_review"]:
+        if combined_review:
             lines.append("  Status: Needs clinician review")
         tool_docs.append({
             "name": food["name"],
@@ -319,7 +356,7 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             "provenance": food.get("provenance"),
             "kcal_per_100g": kcal_100g,
             "nutrients": nut,
-            "warnings": safety["warnings"],
+            "warnings": combined_warnings,
         })
         blocks.append("\n".join(lines))
 
@@ -331,7 +368,15 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
             blocks.append(f"\n[Meal Plan Summary rejected ungrounded numbers: {rejected_nums} — showing verified macro printout]")
 
     blocks.append(f"\n{DISCLAIMER}")
-    return "\n".join(blocks)
+    final_text = "\n".join(blocks)
+    safe_text, _ = verify_output_safety(
+        final_text,
+        mentioned_foods=tool_docs,
+        conditions=conditions,
+        allergies=allergies,
+        other_conditions=other_conditions,
+    )
+    return safe_text
 
 
 if __name__ == "__main__":

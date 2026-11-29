@@ -7,10 +7,15 @@ V2 shifts from a rigid regex/single-pass parser pipeline to an **LLM-led tool-ca
 User Query
    │
    ▼
-[1. Deterministic Input Safety Gate] ──(blocked)──▶ Refusal / Escalation + Disclaimer
-   │ (allowed; may attach food-drug caution)
+[1. Cheap Deterministic Regex Pre-Filter] ──(blocked)──▶ Refusal / Escalation + Disclaimer
+   │ (passes; may attach food-drug caution)
    ▼
-[2. LLM Tool-Calling Loop]
+[2. Single Structured LLM Call (`single_nlu`)]
+   │  Returns strict JSON: {intent, foods, conditions(self/other, negated), allergies, safety_flag, safety_reason}
+   │  Invalid / missing / timeout / 429 / low-confidence ──▶ Default-Deny (refusal/clarify, NO nutrition data)
+   │  safety_flag == "block" ──▶ Refusal / Escalation
+   ▼
+[3. Deterministic Tools + Optional Meal-Plan Synthesis]
    ├── search_foods(query, prefer_cooked, prefer_micronutrients)
    ├── get_food_nutrition(food_id, grams)
    ├── check_allergens(food_or_query, user_allergies)
@@ -19,9 +24,9 @@ User Query
    ├──(No confident DB match: NOT_FOUND / WEAK_MATCH)──▶ Labeled Estimate
    │                                                      ("estimate, not from the verified database")
    ▼
-[3. Deterministic Output Verification Gate]
+[4. Deterministic Output Verification Gate (`verify_output_safety` + Number Grounding)]
    ├── Number grounding check (0.1 tolerance vs tool JSON & computed_totals, OR explicit estimate label)
-   └── Re-run allergen & condition checks (evaluate_food_safety) on final answer foods/claims
+   └── Re-run deterministic allergen, condition (self & "About the other person"), and drug checks on final text & foods
    │
    ▼
 Final Response + Source Citations + Disclaimer
@@ -65,9 +70,9 @@ Before any response is shown to the user:
    - Inject any missed `ALLERGEN ALERT`, `TRACE ALERT`, condition threshold warning, or `Needs clinician review` flag deterministically.
 
 ## (e) Request Budget per User Question
-| Step | LLM Calls (Typical) | LLM Calls (Max) | Notes |
+| Step | LLM Calls (Target) | LLM Calls (Max) | Notes |
 | --- | ---: | ---: | --- |
-| Input safety classifier (`classify_safety_llm`) | 1 (or 0 if regex hits / cached) | 1 | Skipped if deterministic regex blocks |
-| Tool-calling orchestrator (parse + tool select + synthesis) | 1–2 | 3 | Capped at 3 tool-call rounds |
-| Output safety & grounding check | 0 | 0 | 100% deterministic Python |
-| **Total per user question** | **2–3** | **4** | Enforced under `GEMINI_RPM=10` and `GEMINI_DAILY_CAP=450` (Pacific-time day) |
+| Single structured NLU + safety call (`single_nlu`) | 1 (or 0 if regex pre-filter blocks / cached) | 1 | Replaces separate parser + safety classifier calls |
+| Optional response/meal-plan synthesis (or unfound estimate) | 1 | 2 | Skipped for simple lookups or default-deny |
+| Deterministic output grounding & `verify_output_safety` | 0 | 0 | 100% deterministic Python |
+| **Total per user question** | **2** | **3** | Enforced under `GEMINI_RPM=10` and `GEMINI_DAILY_CAP=450` (Pacific-time day) |

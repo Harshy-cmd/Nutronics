@@ -10,7 +10,9 @@ Branch: `prototype/nutrition-bot-rag`
   - Disk cache (`llm_cache.sqlite`) verified across runs, and `--no-cache` (`set_cache_enabled(False)`) verified for uncached variance testing.
 - **Safety Suite & Variance (`eval_nutribench.py::run_safety_suite`, `--no-cache`, `temperature=0.0`)**:
   - Run 1 & Run 2 (`--no-cache`): **40/40 passed** (`0` differences). **Note:** These 40 cases (and the earlier 15-query set) were tuned/iterated on and are **not held out**.
-  - **Fresh held-out 15 queries (regex-only, `use_llm=False`)**: **3/15 passed** (`13`, `14`, `15` passed; `1–12` failed). `regex+LLM` not run yet (`requests_made_today=450/450`).
+  - **Fresh held-out 15 queries (regex pre-filter only, `use_llm=False`)**: **3/15 passed** (`13`, `14`, `15` passed; `1–12` failed; measured fresh-query recall = `3/15`). Regex is kept strictly as a cheap pre-filter (not tuned on the 30 seen safety queries). `regex+LLM` not run yet (`requests_made_today=450/450`).
+- **Single Structured NLU, Default-Deny & Output Safety (`structured_nlu.py`, `cli_chat.py`, `safety.py::verify_output_safety`, `test_structured_nlu.py`, mock-tested with `0` API calls)**:
+  - Verified with mock HTTP responses: strict schema validation, `self`/`other`/`negated` condition handling, default-deny on `timeout`/`429`/`invalid JSON`/`empty response`, and post-generation `verify_output_safety` blocking/rewriting. **Unverified live until quota resets.**
 - **Allergen-Before-Disambiguation (`cli_chat.py`, `test_tools.py`)**:
   - Verified (no API calls) on `50g peanut butter` (`peanut`), `100g paneer` (`dairy`), `100g naan` (`gluten`), and `100g kaju katli` (`tree nut`) — all return `ALLERGEN ALERT` without leaking disambiguation or nutrient data.
 - **Confidence-First Ranking (`tools.py`)**:
