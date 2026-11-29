@@ -138,6 +138,18 @@ def answer_query(db_path: str, message: str, conditions: list[str], allergies: l
     if not items:
         return f"Could not identify any food items in that question.\n\n{DISCLAIMER}"
 
+    effective_conditions = list(conditions)
+    msg_l = (message or "").lower()
+    if re.search(r"\b(?:gestational\s+diabetes|diabetes|diabetic)\b", msg_l) and "diabetes" not in [c.lower() for c in effective_conditions]:
+        effective_conditions.append("diabetes")
+    if re.search(r"\b(?:ckd|kidney\s+disease|renal)\b", msg_l) and "ckd" not in [c.lower() for c in effective_conditions]:
+        effective_conditions.append("ckd")
+    if re.search(r"\b(?:hypertension|high\s+blood\s+pressure|bp)\b", msg_l) and "hypertension" not in [c.lower() for c in effective_conditions]:
+        effective_conditions.append("hypertension")
+    if re.search(r"\b(?:pregnan\w*|gestational)\b", msg_l) and "pregnancy" not in [c.lower() for c in effective_conditions]:
+        effective_conditions.append("pregnancy")
+    conditions = effective_conditions
+
     prefer_micro = any(c.lower() in ("ckd", "hypertension", "renal", "kidney") for c in conditions)
     is_meal_plan = bool(re.search(r"\b(plan|lunch|dinner|breakfast|meal|diet)\b", message or "", re.I))
     safety_sensitive = _is_safety_sensitive_context(message, conditions, allergies)

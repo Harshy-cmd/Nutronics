@@ -15,14 +15,22 @@ from safety import check_pre_call_regex, check_pre_call_safety, classify_safety_
 from tools import get_food_nutrition, search_foods
 
 
-def estimate_meal_macros(db_path: str, meal_description: str, use_llm: bool = True) -> tuple[dict[str, float], str]:
+def estimate_meal_macros(
+    db_path: str,
+    meal_description: str,
+    use_llm: bool = True,
+    ignore_weak_match: bool = False,
+) -> tuple[dict[str, float], str, int, int]:
     totals = {"energy": 0.0, "carb": 0.0, "protein": 0.0, "fat": 0.0}
     items, mode = parse_meal_items(meal_description, use_llm=use_llm)
+    items_total = len(items)
+    items_found = 0
     for it in items:
-        grams = it["grams"] if it["grams"] is not None else 100.0
         res = search_foods(db_path, it["food_name"], limit=1)
-        if not res["candidates"]:
+        if not res["candidates"] or (ignore_weak_match and res.get("status") == "WEAK_MATCH"):
             continue
+        items_found += 1
+        grams = it["grams"] if it["grams"] is not None else 100.0
         nut_doc = get_food_nutrition(db_path, res["candidates"][0]["food_id"], grams=grams)
         if not nut_doc:
             continue
@@ -35,10 +43,16 @@ def estimate_meal_macros(db_path: str, meal_description: str, use_llm: bool = Tr
             totals["protein"] += n["protein_g"]
         if n["fat_g"] is not None:
             totals["fat"] += n["fat_g"]
-    return totals, mode
+    return totals, mode, items_found, items_total
 
 
-def evaluate_nutribench(db_path: str, total_sample: int = 150, use_llm: bool = True, resume: bool = False) -> dict:
+def evaluate_nutribench(
+    db_path: str,
+    total_sample: int = 150,
+    use_llm: bool = True,
+    resume: bool = False,
+    ignore_weak_match: bool = False,
+) -> dict:
     ds = load_dataset("dongx1997/NutriBench", "v2", split="train")
     ind_rows = [r for r in ds if r.get("country") == "IND"]
     non_ind_rows = [r for r in ds if r.get("country") != "IND"]
@@ -74,7 +88,9 @@ def evaluate_nutribench(db_path: str, total_sample: int = 150, use_llm: bool = T
             pred = rec["pred"]
             mode = rec["mode"]
         else:
-            pred, mode = estimate_meal_macros(db_path, r["meal_description"], use_llm=use_llm)
+            pred, mode, _, _ = estimate_meal_macros(
+                db_path, r["meal_description"], use_llm=use_llm, ignore_weak_match=ignore_weak_match
+            )
             if mode == "QUOTA_EXHAUSTED":
                 status_out = "QUOTA_EXHAUSTED"
                 break
@@ -182,6 +198,7 @@ if __name__ == "__main__":
     parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--safety-only", action="store_true")
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--ignore-weak-match", action="store_true")
     args = parser.parse_args()
     if args.no_cache:
         from llm_client import set_cache_enabled

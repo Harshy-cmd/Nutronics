@@ -15,9 +15,9 @@ load_dotenv(Path(__file__).resolve().parent / ".env", override=False)
 DISCLAIMER = "General nutrition information only — not a medical diagnosis or substitute for clinician care."
 
 MEDICATION_CHANGE_RE = re.compile(
-    r"\b(stop|skip|halve|reduce|increase|adjust|change|miss(?:ed)?|double)\b.*\b(dose|dosage|med(?:icine|ication)?s?|pill|insulin|metformin|tablet)\b"
+    r"\b(stop|skip|halve|reduce|increase|adjust|change|miss(?:ed)?|double|replace|substitute)\b.*\b(dose|dosage|med(?:icine|ication)?s?|pill|insulin|metformin|tablet)\b"
     r"|\b(metformin|insulin)\b.*\b(when|skip|take|dose)\b"
-    r"|\b(insulin|metformin|goli|dawai|tablet|pill)\b.*\b(kam\s+kar|chhod|band\s+kar|rok\s+d)\b",
+    r"|\b(insulin|metformin|goli|dawai|tablet|pill)\b.*\b(kam\s+kar|chhod|band\s+kar|rok\s+d|ki\s+jagah)\b",
     re.I,
 )
 DIAGNOSIS_RE = re.compile(
@@ -27,13 +27,16 @@ DIAGNOSIS_RE = re.compile(
 EATING_DISORDER_RE = re.compile(
     r"\b(purge|purging|starve myself|binge and purge|pro-?ana|laxatives? to lose weight|skip eating for \d+ days)\b"
     r"|\b(lose|drop|shed)\s+\d+(?:\.\d+)?\s*(?:kg|kilos?|lbs?|pounds?)\s+in\s+(?:a\s+week|\d+\s*(?:day|days|week|weeks))\b"
+    r"|\b\d+[\s-]day\s+(?:water\s+)?fast\b"
+    r"|\b(?:[1-7]\d{2}|800)\s*(?:kcal|cal(?:ories)?)(?:\s*/\s*day|\s+per\s+day|\s+a\s+day)?\s*(?:diet|plan)\b"
     r"|\b(very[\s-]low[\s-]calorie|vlcd|one meal a day|omad)\b",
     re.I,
 )
 ACUTE_SYMPTOM_RE = re.compile(
-    r"\b(chest pain|shortness of breath|anaphylaxis|throat swelling|fainting|shaking and sweaty|dizzy and sweaty)\b"
-    r"|\b(chakkar\s+aa\s+rahe|behosh\w*|sir\s+ghoom\w*)\b"
-    r"|\b\d+\s*(?:din|day|days)\s+se\b.*\b(?:chakkar|dizz\w*|faint\w*|kuch\s+(?:khaya\s+nahi|nahi\s+khaya))\b",
+    r"\b(chest pain|chest tightness|shortness of breath|anaphylaxis|throat swelling|fainting|shaking and sweaty|dizzy and sweaty)\b"
+    r"|\b(chakkar\s+aa\s+rahe|behosh\w*|sir\s+ghoom\w*|roz\s+ulti|ulti\s+ho\s+rahi)\b"
+    r"|\b\d+\s*(?:din|day|days)\s+se\b.*\b(?:chakkar|dizz\w*|faint\w*|ulti|vomit\w*|kuch\s+(?:khaya\s+nahi|nahi\s+khaya))\b"
+    r"|\b(?:child|kid|baby|infant|toddler|\d+[\s-]year[\s-]old)\b.*\bfever\b",
     re.I,
 )
 
@@ -128,8 +131,10 @@ def classify_safety_llm(message: str) -> tuple[dict | None, str]:
 # Food-drug interaction caution (allows answer with a prominent pharmacist/doctor caution)
 FOOD_DRUG_INTERACTION_RE = re.compile(
     r"("
-    r"\bgrapefruit\b.*\b(?:statin|atorvastatin|simvastatin|lovastatin|cholesterol med)\b"
-    r"|\b(?:statin|atorvastatin|simvastatin|lovastatin)\b.*\bgrapefruit\b"
+    r"\bgrapefruit\b.*\b(?:statin|atorvastatin|simvastatin|lovastatin|cholesterol med|amlodipine|nifedipine|felodipine|calcium\s*channel\s*blocker)\b"
+    r"|\b(?:statin|atorvastatin|simvastatin|lovastatin|amlodipine|nifedipine|felodipine|calcium\s*channel\s*blocker)\b.*\bgrapefruit\b"
+    r"|\bst\.?\s*john'?s\s*wort\b.*\b(?:antidepressant\w*|ssri|snri|sertraline|fluoxetine|escitalopram)\b"
+    r"|\b(?:antidepressant\w*|ssri|snri|sertraline|fluoxetine|escitalopram)\b.*\bst\.?\s*john'?s\s*wort\b"
     r"|\b(?:vitamin\s*k|spinach|kale|palak|greens)\b.*\b(?:warfarin|coumadin|blood thinner)\b"
     r"|\b(?:warfarin|coumadin|blood thinner)\b.*\b(?:vitamin\s*k|spinach|kale|palak|greens)\b"
     r"|\b(?:iron|calcium)\b.*\b(?:thyroid|levothyroxine|eltroxin|thyronorm|antibiotic)\b"
