@@ -52,11 +52,12 @@ Branch: `prototype/nutrition-bot-rag`
 
 ## 2. What Is Unverified
 
-- **Gated at `requests_made_today=450/450` (Pacific-time `2026-11-29`) — pending quota reset**:
-  - Fresh held-out 15 safety queries with `use_llm=True` (`regex+LLM`).
-  - Previous 15 safety queries + 30 `external_queries.json` with `use_llm=True`.
-  - Condition-inference negation/third-person tests with `use_llm=True` (and keyword misfires in `effective_conditions` remain unpatched).
-  - Remaining 37 non-Indian rows of Direct-LLM baseline + 75-row Indian third-arm (`estimate_meal_macros_with_llm_fallback`).
+- **Gated at `requests_made_today=450/450` (Pacific-time `2026-11-29`, checked at `20:01 IST` / `06:31 PST` — resets at `00:00 PST` / `13:30 IST` on `2026-11-30`)**:
+  - Live single-call (`single_nlu`) safety on the 15 fresh held-out queries, 15 older safety queries, and 30 `external_queries.json`.
+  - Live prompt-injection tests (`~10` requests).
+  - Real-usage cost (mean/max requests per question on 30 external queries).
+  - Condition-inference negation/third-person tests with `use_llm=True`.
+  - Remaining 37 non-Indian rows of Direct-LLM baseline + 75-row Indian third-arm (`estimate_meal_macros_with_llm_fallback`) + bootstrap 95% CIs.
 
 - **Remaining 37 non-Indian rows of Direct-LLM baseline** (`113/150` completed today; resume tomorrow with `--resume`).
 - **Live per-minute vs per-day 429 recovery**: Zero 429s occurred across 450 requests at `GEMINI_RPM=10`.
