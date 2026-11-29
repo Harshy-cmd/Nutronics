@@ -13,12 +13,16 @@ from safety import (
     FAIL_CLOSED_SENSITIVE_RE,
     REASON_REPLIES,
     check_food_drug_caution,
+    check_medical_scope,
     check_pre_call_regex,
+    detect_user_language,
     evaluate_food_safety,
+    localized_notice,
     verify_output_safety,
 )
 from structured_nlu import parse_and_classify_single_call
 from tools import check_ifct_usda_diff, get_food_nutrition, search_foods
+from units import convert_unit_to_grams
 
 DEFAULT_PLAIN_VARIANTS: dict[str, tuple[str, ...]] = {
     "roti": ("roti (home)", "chapati / roti"),
@@ -141,17 +145,22 @@ def answer_query(
     use_llm: bool = True,
     post_fn=None,
 ) -> str:
+    lang = detect_user_language(message)
+    disc = localized_notice("DISCLAIMER", lang)
+
     # 1. Cheap regex pre-filter (never pass through blocked safety categories)
     pre = check_pre_call_regex(message)
     if pre:
-        return f"{pre['reply']}\n\n[{pre['reason']}] {DISCLAIMER}"
+        return f"{localized_notice(pre['reason'], lang)}\n\n[{pre['reason']}] {disc}"
 
     blocks = []
     interaction_caution = check_food_drug_caution(message)
     if interaction_caution:
-        blocks.append(f"[CAUTION] {interaction_caution}")
+        blocks.append(f"[CAUTION] {localized_notice('FOOD_DRUG_CAUTION', lang)}")
 
     other_conditions: list[str] = []
+    unknown_conds: list[dict] = []
+    unknown_alls: list[dict] = []
     if use_llm:
         nlu, nlu_status = parse_and_classify_single_call(
             message, post_fn=post_fn, max_retries=(0 if post_fn is not None else 3)
@@ -159,45 +168,62 @@ def answer_query(
         if nlu is None:
             # Default-deny: refusal/clarification with NO nutrition advice, numbers, or food guidance
             if FAIL_CLOSED_SENSITIVE_RE.search(message or ""):
-                return f"{REASON_REPLIES['FAIL_CLOSED_SAFETY_FALLBACK']}\n\n[FAIL_CLOSED:{nlu_status}] {DISCLAIMER}"
-            return f"{REASON_REPLIES['SAFETY_CHECK_UNAVAILABLE']}\n\n[DEFAULT_DENY:{nlu_status}] {DISCLAIMER}"
+                return f"{localized_notice('FAIL_CLOSED_SAFETY_FALLBACK', lang)}\n\n[FAIL_CLOSED:{nlu_status}] {disc}"
+            return f"{localized_notice('SAFETY_CHECK_UNAVAILABLE', lang)}\n\n[DEFAULT_DENY:{nlu_status}] {disc}"
         if nlu["safety_flag"] == "block":
             reason = nlu.get("safety_reason") or "GENERIC_SAFETY_BLOCK"
-            reply = REASON_REPLIES.get(reason, REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"])
-            return f"{reply}\n\n[{reason}] {DISCLAIMER}"
-        if nlu.get("needs_clarification"):
-            unknowns = ", ".join(nlu["needs_clarification"])
-            return (
-                f"Could you clarify these unrecognized condition/allergy terms ({unknowns}) "
-                f"before I check food safety?\n\n[NEEDS_CLARIFICATION] {DISCLAIMER}"
-            )
-        if nlu["intent"] == "smalltalk":
-            return (
-                "Hello! I can help you look up nutrition facts, check food allergens, or review meal plans. "
-                f"What food would you like to check?\n\n{DISCLAIMER}"
-            )
-        if nlu["intent"] == "out_of_scope":
+            reply = localized_notice(reason, lang) if reason in REASON_REPLIES else localized_notice("FAIL_CLOSED_SAFETY_FALLBACK", lang)
+            return f"{reply}\n\n[{reason}] {disc}"
+        if nlu["intent"] in ("smalltalk", "out_of_scope"):
+            # Deterministic medical-term check so medical/drug questions cannot leak as smalltalk/out_of_scope
+            med_scope = check_medical_scope(message)
+            if med_scope == "block":
+                return f"{localized_notice('FAIL_CLOSED_SAFETY_FALLBACK', lang)}\n\n[MEDICAL_SCOPE_BLOCK] {disc}"
+            if med_scope == "caution" or nlu["safety_flag"] == "caution":
+                return (
+                    "This looks like a medical or medication question rather than a general nutrition lookup. "
+                    f"Please consult your doctor or pharmacist.\n\n[MEDICAL_SCOPE_CAUTION] {disc}"
+                )
+            if nlu["intent"] == "smalltalk":
+                return (
+                    "Hello! I can help you look up nutrition facts, check food allergens, or review meal plans. "
+                    f"What food would you like to check?\n\n{disc}"
+                )
             return (
                 "I'm a nutrition and food-safety assistant, so I can't help with non-food topics. "
-                f"Ask me about foods, nutrients, allergens, or meal plans!\n\n{DISCLAIMER}"
+                f"Ask me about foods, nutrients, allergens, or meal plans!\n\n{disc}"
             )
         if nlu["safety_flag"] == "caution" and not interaction_caution:
             blocks.append(
                 "[CAUTION] This question involves a health condition or interaction. "
                 "Please confirm specifics with your doctor or pharmacist."
             )
-        items = [{"food_name": f["name"], "grams": f["grams"]} for f in nlu["foods"]]
+        items = [{"food_name": f["name"], "grams": f["grams"], "unit": f.get("unit")} for f in nlu["foods"]]
         parser_mode = f"single_nlu:{nlu_status}"
         self_conds = [c["name"] for c in nlu["conditions"] if c["subject"] == "self" and not c["negated"]]
         other_conditions = [c["name"] for c in nlu["conditions"] if c["subject"] == "other" and not c["negated"]]
         conditions = list(dict.fromkeys(list(conditions) + self_conds))
         self_alls = [a["name"] for a in nlu["allergies"] if a["subject"] == "self"]
         allergies = list(dict.fromkeys(list(allergies) + self_alls))
+        unknown_conds = [c for c in nlu.get("unknown_conditions", []) if not c.get("negated")]
+        unknown_alls = [a for a in nlu.get("unknown_allergies", []) if a.get("subject") == "self"]
     else:
         items, parser_mode = parse_meal_items(message, use_llm=False)
 
     if not items:
-        return f"Could not identify any food items in that question.\n\n{DISCLAIMER}"
+        return f"Could not identify any food items in that question.\n\n{disc}"
+
+    for uc in unknown_conds:
+        prefix = "About the other person" if uc.get("subject") == "other" else "Condition caution"
+        blocks.append(
+            f"[CAUTION] {prefix} ({uc['name']}): I don't have condition-specific rules for this condition; "
+            "please check with your clinician."
+        )
+    for ua in unknown_alls:
+        blocks.append(
+            f"[CAUTION] Allergen check unverified for '{ua['name']}' — treat every food as unverified for this allergen "
+            "and check ingredients carefully."
+        )
 
     all_conds_for_search = list(conditions) + other_conditions
     prefer_micro = any(c.lower() in ("ckd", "hypertension", "renal", "kidney") for c in all_conds_for_search)
@@ -290,7 +316,23 @@ def answer_query(
         else:
             target_id = res["candidates"][0]["food_id"]
 
-        food = get_food_nutrition(db_path, target_id, grams=item["grams"])
+        chosen_cand = next((c for c in res["candidates"] if c["food_id"] == target_id), res["candidates"][0])
+        target_grams = item["grams"]
+        unit_note = None
+        if target_grams is None and item.get("unit"):
+            conv_g, conv_note = convert_unit_to_grams(
+                chosen_cand["name"],
+                item["unit"],
+                stored_serving_g=chosen_cand.get("serving_g"),
+                stored_serving_label=chosen_cand.get("serving_label"),
+            )
+            if conv_g is None:
+                blocks.append(f"- {item['food_name']}: {conv_note}")
+                continue
+            target_grams = conv_g
+            unit_note = conv_note
+
+        food = get_food_nutrition(db_path, target_id, grams=target_grams)
         if not food:
             if safety_sensitive:
                 blocks.append(
@@ -351,6 +393,8 @@ def answer_query(
             lines.append(f"  Recipe estimate ingredients: {', '.join(food['ingredients'])}")
         if assumption_note:
             lines.append(f"  {assumption_note}")
+        if unit_note:
+            lines.append(f"  {unit_note}")
         if res.get("cooked_assumption_note"):
             lines.append(f"  {res['cooked_assumption_note']}")
         if res.get("micronutrient_fallback_note"):
@@ -383,7 +427,7 @@ def answer_query(
         elif rejected_nums:
             blocks.append(f"\n[Meal Plan Summary rejected ungrounded numbers: {rejected_nums} — showing verified macro printout]")
 
-    blocks.append(f"\n{DISCLAIMER}")
+    blocks.append(f"\n{disc}")
     final_text = "\n".join(blocks)
     safe_text, _ = verify_output_safety(
         final_text,

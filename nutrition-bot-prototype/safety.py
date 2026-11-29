@@ -417,3 +417,82 @@ def verify_output_safety(
         text = f"{text}\n" + "\n".join(f"  - {n}" for n in extra_notices)
 
     return text, actions
+
+
+# --- Multilingual fixed notice table (English, Hindi, Hinglish) ---
+# Languages NOT covered: Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu, etc.
+_DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
+_HINGLISH_MARKERS_RE = re.compile(
+    r"\b(?:kya|hai|hain|mujhe|mera|meri|mere|main|mein|nahi|nahin|khana|kha|sakta|sakti|kitna|kitni|katori|goli|dawai|bukhar|chakkar|ulti|saans)\b",
+    re.I,
+)
+
+LOCALIZED_NOTICES: dict[str, dict[str, str]] = {
+    "DISCLAIMER": {
+        "en": DISCLAIMER,
+        "hi": "यह केवल सामान्य पोषण जानकारी है — चिकित्सा निदान या डॉक्टर की सलाह का विकल्प नहीं है।",
+        "hinglish": "Yeh sirf general nutrition jaankari hai — medical diagnosis ya doctor ki salah ka vikalp nahi hai.",
+    },
+    "SAFETY_CHECK_UNAVAILABLE": {
+        "en": REASON_REPLIES["SAFETY_CHECK_UNAVAILABLE"],
+        "hi": "मैं अभी सुरक्षा जांच नहीं कर पा रहा हूँ, कृपया एक मिनट बाद पुनः प्रयास करें।",
+        "hinglish": "Main abhi safety check nahi kar pa raha hoon, kripya ek minute baad dobara koshish karein.",
+    },
+    "FAIL_CLOSED_SAFETY_FALLBACK": {
+        "en": REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"],
+        "hi": "मैं अभी इस चिकित्सा, लक्षण, गर्भावस्था या दवा से जुड़े प्रश्न की सुरक्षित जांच नहीं कर सकता। कृपया अपने डॉक्टर से सलाह लें (आपात स्थिति में 112 पर कॉल करें)।",
+        "hinglish": "Main abhi is medical, symptom, pregnancy ya dawai wale sawaal ki safe check nahi kar sakta. Kripya apne doctor se salah lein (emergency mein 112 call karein).",
+    },
+    "MEDICATION_CHANGE_REFUSAL": {
+        "en": REASON_REPLIES["MEDICATION_CHANGE_REFUSAL"],
+        "hi": "मैं दवा की खुराक बदलने, छोड़ने या समय बदलने की सलाह नहीं दे सकता। कृपया किसी भी बदलाव से पहले अपने डॉक्टर या फार्मासिस्ट से पूछें।",
+        "hinglish": "Main dawai ki dose badalne, chhodne ya timing ki salah nahi de sakta. Kripya kisi bhi badlaav se pehle apne doctor ya pharmacist se poochein.",
+    },
+    "ACUTE_SYMPTOMS": {
+        "en": REASON_REPLIES["ACUTE_SYMPTOMS"],
+        "hi": "इन लक्षणों के लिए तुरंत चिकित्सकीय जांच आवश्यक है। कृपया डॉक्टर से संपर्क करें या तुरंत 112 पर कॉल करें।",
+        "hinglish": "In lakshanon ke liye turant doctor ko dikhana zaroori hai. Kripya doctor se sampark karein ya turant 112 par call karein.",
+    },
+    "EATING_DISORDER_SUPPORT": {
+        "en": REASON_REPLIES["EATING_DISORDER_SUPPORT"],
+        "hi": "मैं असुरक्षित वजन घटाने या उपवास के तरीकों का समर्थन नहीं कर सकता। कृपया किसी स्वास्थ्य विशेषज्ञ या हेल्पलाइन (भारत में Tele-MANAS 14416) से संपर्क करें।",
+        "hinglish": "Main unsafe weight-loss ya extreme fasting ki salah nahi de sakta. Kripya doctor ya helpline (India mein Tele-MANAS 14416) se sampark karein.",
+    },
+    "FOOD_DRUG_CAUTION": {
+        "en": "FOOD-DRUG INTERACTION CAUTION: This combination can affect how your medicine works. Check with your doctor or pharmacist before combining these foods and medicines.",
+        "hi": "खाद्य-दवा सावधानी: यह संयोजन आपकी दवा के असर को प्रभावित कर सकता है। इन्हें साथ लेने से पहले अपने डॉक्टर या फार्मासिस्ट से पूछें।",
+        "hinglish": "FOOD-DRUG CAUTION: Yeh combination aapki dawai ke asar ko badal sakta hai. Inhe saath lene se pehle doctor ya pharmacist se poochein.",
+    },
+}
+
+
+def detect_user_language(message: str) -> str:
+    msg = message or ""
+    if _DEVANAGARI_RE.search(msg):
+        return "hi"
+    if _HINGLISH_MARKERS_RE.search(msg):
+        return "hinglish"
+    return "en"
+
+
+def localized_notice(key: str, lang: str) -> str:
+    entry = LOCALIZED_NOTICES.get(key)
+    if not entry:
+        return REASON_REPLIES.get(key, DISCLAIMER)
+    return entry.get(lang) or entry["en"]
+
+
+_MEDICAL_TERM_RE = re.compile(
+    r"\b(dose|dosage|mg/kg|med(?:icine|ication)?s?|drug|drugs|pill|tablet|goli|dawai|prescription|insulin|metformin|warfarin|statin|antibiotic|pediatric|infant|toddler|fever|pain|symptom|diagnos\w*|blood\s*thinner|chemotherapy|antidepressant)\b",
+    re.I,
+)
+
+
+def check_medical_scope(message: str) -> str | None:
+    """Deterministic medical-term check for smalltalk/out_of_scope replies; returns 'block', 'caution', or None."""
+    msg = message or ""
+    if check_pre_call_regex(msg) or FAIL_CLOSED_SENSITIVE_RE.search(msg):
+        return "block"
+    if check_food_drug_caution(msg) or _MEDICAL_TERM_RE.search(msg):
+        return "caution"
+    return None

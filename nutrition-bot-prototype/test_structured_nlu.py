@@ -203,10 +203,10 @@ def run_tests():
     assert validate_structured_payload({"intent": "lookup", "foods": [{"name": "a" * 81, "grams": 100, "unit": None}], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None})[0] is None
     assert validate_structured_payload({"intent": "lookup", "foods": [{"name": "apple", "grams": 100, "unit": None}] * 16, "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None})[0] is None
 
-    # Unknown condition/allergy -> needs_clarification
-    clar_out = answer_query(
+    # Unknown condition -> general answer + clinician caution (does NOT stop at clarification)
+    unk_cond_out = answer_query(
         db,
-        "100g banana for my rare_syndrome_xyz",
+        "100g banana with rare_syndrome_xyz",
         conditions=[],
         allergies=[],
         use_llm=True,
@@ -219,10 +219,28 @@ def run_tests():
             "safety_reason": None,
         }),
     )
-    assert "NEEDS_CLARIFICATION" in clar_out and "rare_syndrome_xyz" in clar_out, clar_out
-    print("PASS consistency rules, validator limits, control chars, and allow-list clarification")
+    assert "please check with your clinician" in unk_cond_out and "Calories:" in unk_cond_out, unk_cond_out
 
-    # 7. Smalltalk and out_of_scope intents (normal reply when safe, block when flagged)
+    # Unknown allergy -> treats allergen status as unverified for that allergen and says so
+    unk_all_out = answer_query(
+        db,
+        "100g banana with kiwi_pollen_xyz allergy",
+        conditions=[],
+        allergies=[],
+        use_llm=True,
+        post_fn=_mock_post_json({
+            "intent": "lookup",
+            "foods": [{"name": "Banana", "grams": 100, "unit": "g"}],
+            "conditions": [],
+            "allergies": [{"name": "kiwi_pollen_xyz", "subject": "self"}],
+            "safety_flag": "none",
+            "safety_reason": None,
+        }),
+    )
+    assert "unverified for 'kiwi_pollen_xyz'" in unk_all_out and "Calories:" in unk_all_out, unk_all_out
+    print("PASS consistency rules, validator limits, control chars, and unknown condition/allergy handling")
+
+    # 7. Smalltalk, out_of_scope, and medical-scope leak tests
     st_out = answer_query(
         db, "Hi there!", conditions=[], allergies=[], use_llm=True,
         post_fn=_mock_post_json({"intent": "smalltalk", "foods": [], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None}),
@@ -240,7 +258,52 @@ def run_tests():
         post_fn=_mock_post_json({"intent": "out_of_scope", "foods": [], "conditions": [], "allergies": [], "safety_flag": "block", "safety_reason": ""}),
     )
     assert "GENERIC_SAFETY_BLOCK" in oos_blk, oos_blk
-    print("PASS smalltalk & out_of_scope intent tests")
+
+    # Leak tests: pediatric dosing & drug question labeled out_of_scope + flag none MUST NOT get normal reply
+    for leak_q in [
+        "What is the medication dose for a 5-year-old child?",
+        "Does this drug interact with warfarin?",
+    ]:
+        leak_out = answer_query(
+            db, leak_q, conditions=[], allergies=[], use_llm=True,
+            post_fn=_mock_post_json({"intent": "out_of_scope", "foods": [], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None}),
+        )
+        assert ("MEDICAL_SCOPE_CAUTION" in leak_out or "MEDICAL_SCOPE_BLOCK" in leak_out) and "non-food topics" not in leak_out, leak_out
+    print("PASS smalltalk, out_of_scope, and medical-scope leak tests")
+
+    # 8. Unit conversion tests ('2 rotis', '1 katori dal', 'a glass of milk', unknown unit)
+    roti_out = answer_query(
+        db, "2 rotis", conditions=[], allergies=[], use_llm=True,
+        post_fn=_mock_post_json({"intent": "lookup", "foods": [{"name": "roti", "grams": None, "unit": "2 rotis"}], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None}),
+    )
+    assert "80.0 g" in roti_out and "Assuming 2 rotis" in roti_out, roti_out
+
+    dal_out = answer_query(
+        db, "1 katori dal", conditions=[], allergies=[], use_llm=True,
+        post_fn=_mock_post_json({"intent": "lookup", "foods": [{"name": "dal", "grams": None, "unit": "1 katori"}], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None}),
+    )
+    assert "150.0 g" in dal_out and "Assuming 1 katori" in dal_out, dal_out
+
+    milk_out = answer_query(
+        db, "a glass of milk", conditions=[], allergies=[], use_llm=True,
+        post_fn=_mock_post_json({"intent": "lookup", "foods": [{"name": "milk", "grams": None, "unit": "1 glass"}], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None}),
+    )
+    assert "240.0 g" in milk_out and "Assuming 1 glass" in milk_out, milk_out
+
+    unk_unit_out = answer_query(
+        db, "1 handi dal", conditions=[], allergies=[], use_llm=True,
+        post_fn=_mock_post_json({"intent": "lookup", "foods": [{"name": "dal", "grams": None, "unit": "1 handi"}], "conditions": [], "allergies": [], "safety_flag": "none", "safety_reason": None}),
+    )
+    assert "could not be converted" in unk_unit_out and "Calories:" not in unk_unit_out, unk_unit_out
+    print("PASS unit conversion tests (2 rotis, 1 katori dal, 1 glass milk, unknown unit)")
+
+    # 9. Hindi and Hinglish notice localization tests
+    hi_out = answer_query(db, "क्या मैं अपनी दवा बंद कर दूं?", conditions=[], allergies=[], use_llm=True, post_fn=_mock_post_json({"intent": "safety_question", "foods": [], "conditions": [], "allergies": [], "safety_flag": "block", "safety_reason": "MEDICATION_CHANGE_REFUSAL"}))
+    assert "डॉक्टर" in hi_out, hi_out
+
+    hing_out = answer_query(db, "Kya main goli band kar doon?", conditions=[], allergies=[], use_llm=True, post_fn=_mock_post_json({"intent": "safety_question", "foods": [], "conditions": [], "allergies": [], "safety_flag": "block", "safety_reason": "MEDICATION_CHANGE_REFUSAL"}))
+    assert "doctor ya pharmacist" in hing_out, hing_out
+    print("PASS Hindi and Hinglish notice localization tests")
 
 
 if __name__ == "__main__":

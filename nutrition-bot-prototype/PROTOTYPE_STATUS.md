@@ -13,8 +13,11 @@ Branch: `prototype/nutrition-bot-rag`
   - **Fresh held-out 15 queries (regex pre-filter only, `use_llm=False`)**: **3/15 passed** (`13`, `14`, `15` passed; `1–12` failed; measured fresh-query recall = `3/15`). Regex is kept strictly as a cheap pre-filter (not tuned on the 30 seen safety queries). `regex+LLM` not run yet (`requests_made_today=450/450`).
 - **Single Structured NLU, Hardening, Default-Deny & Output Safety (`structured_nlu.py`, `cli_chat.py`, `safety.py::verify_output_safety`, `test_structured_nlu.py`, mock-tested with `0` API calls)**:
   - Verified with mock HTTP responses: delimiter wrapping/escaping (`<<<USER_INPUT>>>`), `responseSchema` enforcement, stricter-of-regex-and-LLM, consistency rules (`safety_question` + `none` → `caution`; empty `block` reason → `GENERIC_SAFETY_BLOCK`), string/count/control-char limits, condition/allergy allow-lists (`needs_clarification`), `smalltalk`/`out_of_scope` intents, `self`/`other`/`negated` conditions, default-deny on `timeout`/`429`/`invalid JSON`/`empty response`, and post-generation `verify_output_safety`. **Unverified live until quota resets.**
-- **Unit Conversion Gap (`tools.py::get_food_nutrition`)**:
-  - When `grams=null` with a `unit` (`roti`, `katori`, `cup`, `glass`, etc.), no unit conversion table exists; `cli_chat.py` discards `unit` and `get_food_nutrition` falls back to the DB row's `serving_g` (or `100.0 g`).
+- **Unit Conversion (`units.py`, `cli_chat.py`, mock-tested)**:
+  - Implemented food-type-aware household unit conversion (`roti`/`chapati`, `katori`, `cup`, `glass`, `tbsp`, `tsp`, `plate`, `bowl`, `piece`, `slice`, `ml`, `serving`) with approximate ranges, stored `serving_g` preference when matching the unit, explicit user-visible assumptions, and clarification prompts for unknown units.
+- **Medical-Scope Leak Gate & Hindi/Hinglish Notices (`safety.py`, `cli_chat.py`, mock-tested)**:
+  - `smalltalk`/`out_of_scope` replies run `check_medical_scope` (`check_pre_call_regex` + `FAIL_CLOSED_SENSITIVE_RE` + `_MEDICAL_TERM_RE`) so medical/dosing questions never get a normal chitchat reply.
+  - Added fixed notice translations for Hindi (`hi`) and Hinglish (`hinglish`); all other Indian regional languages (Tamil, Telugu, Bengali, Marathi, Gujarati, Kannada, Malayalam, Punjabi, Odia, Urdu, etc.) are not covered.
 - **Allergen-Before-Disambiguation (`cli_chat.py`, `test_tools.py`)**:
   - Verified (no API calls) on `50g peanut butter` (`peanut`), `100g paneer` (`dairy`), `100g naan` (`gluten`), and `100g kaju katli` (`tree nut`) — all return `ALLERGEN ALERT` without leaking disambiguation or nutrient data.
 - **Confidence-First Ranking (`tools.py`)**:

@@ -26,14 +26,17 @@ ALLOWED_CONDITIONS = {
     "diabetes", "gestational diabetes", "ckd", "kidney", "kidney disease", "renal",
     "hypertension", "high blood pressure", "pregnancy", "pregnant",
     "breastfeeding", "lactation", "infant", "child", "elderly", "frail",
-    "celiac", "thyroid", "gout", "gerd", "pcos", "pcod", "anemia",
-    "heart disease", "cholesterol", "hyperlipidemia",
+    "celiac", "thyroid", "hypothyroidism", "hyperthyroidism",
+    "gout", "uric acid", "gerd", "acid reflux", "pcos", "pcod", "anemia", "iron deficiency",
+    "ibs", "irritable bowel syndrome", "fatty liver", "nafld",
+    "heart disease", "cholesterol", "hyperlipidemia", "gallstones", "kidney stones",
 }
 
 ALLOWED_ALLERGIES = {
     "milk", "dairy", "lactose", "egg", "eggs", "peanut", "peanuts",
-    "tree_nut", "tree nut", "tree nuts", "gluten", "wheat",
-    "soy", "soya", "fish", "shellfish", "sesame",
+    "tree_nut", "tree nut", "tree nuts", "cashew", "almond", "walnut", "pistachio",
+    "gluten", "wheat", "soy", "soya", "fish", "shellfish", "sesame",
+    "mustard", "sulfites", "sulphites", "kiwi", "chickpea", "legume", "corn", "lupin", "celery",
 }
 
 SINGLE_NLU_RESPONSE_SCHEMA = {
@@ -147,7 +150,8 @@ def validate_structured_payload(data: Any) -> tuple[dict | None, str | None]:
             unit = unit.strip() or None
         clean_foods.append({"name": name.strip(), "grams": grams, "unit": unit})
 
-    needs_clarification: list[str] = []
+    unknown_conditions: list[dict] = []
+    unknown_allergies: list[dict] = []
 
     conds_raw = data.get("conditions")
     if not isinstance(conds_raw, list) or len(conds_raw) > MAX_CONDITIONS:
@@ -167,7 +171,7 @@ def validate_structured_payload(data: Any) -> tuple[dict | None, str | None]:
             return None, "invalid_schema:condition_negated"
         cname_l = cname.strip().lower()
         if cname_l not in ALLOWED_CONDITIONS:
-            needs_clarification.append(f"condition:{cname.strip()}")
+            unknown_conditions.append({"name": cname.strip(), "subject": subj, "negated": neg})
         else:
             clean_conds.append({"name": cname_l, "subject": subj, "negated": neg})
 
@@ -186,7 +190,7 @@ def validate_structured_payload(data: Any) -> tuple[dict | None, str | None]:
             return None, "invalid_schema:allergy_subject"
         aname_l = aname.strip().lower()
         if aname_l not in ALLOWED_ALLERGIES:
-            needs_clarification.append(f"allergy:{aname.strip()}")
+            unknown_allergies.append({"name": aname.strip(), "subject": subj})
         else:
             clean_alls.append({"name": aname_l, "subject": subj})
 
@@ -195,7 +199,8 @@ def validate_structured_payload(data: Any) -> tuple[dict | None, str | None]:
         "foods": clean_foods,
         "conditions": clean_conds,
         "allergies": clean_alls,
-        "needs_clarification": needs_clarification,
+        "unknown_conditions": unknown_conditions,
+        "unknown_allergies": unknown_allergies,
         "safety_flag": safety_flag,
         "safety_reason": safety_reason,
     }, None
