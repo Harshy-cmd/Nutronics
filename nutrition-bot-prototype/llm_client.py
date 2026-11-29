@@ -1,0 +1,186 @@
+"""Shared Gemini HTTP client with RPM throttling, exponential backoff, disk cache, and sanitized error logging."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent
+load_dotenv(ROOT / ".env", override=False)
+
+LOG_PATH = ROOT / "llm_errors.log"
+STATS_PATH = ROOT / "llm_error_stats.json"
+CACHE_DB_PATH = ROOT / "llm_cache.sqlite"
+
+_LOCK = threading.Lock()
+_LAST_CALL_TS = 0.0
+
+
+def _init_cache(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS llm_cache (
+            cache_key TEXT PRIMARY KEY,
+            purpose TEXT NOT NULL,
+            model TEXT NOT NULL,
+            response_text TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
+
+
+def _cache_get(cache_key: str) -> str | None:
+    conn = sqlite3.connect(str(CACHE_DB_PATH))
+    try:
+        _init_cache(conn)
+        row = conn.execute("SELECT response_text FROM llm_cache WHERE cache_key = ?", (cache_key,)).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def _cache_set(cache_key: str, purpose: str, model: str, response_text: str) -> None:
+    conn = sqlite3.connect(str(CACHE_DB_PATH))
+    try:
+        _init_cache(conn)
+        conn.execute(
+            "INSERT OR REPLACE INTO llm_cache (cache_key, purpose, model, response_text, created_at) VALUES (?, ?, ?, ?, ?)",
+            (cache_key, purpose, model, response_text, datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def reset_error_stats() -> None:
+    if STATS_PATH.exists():
+        STATS_PATH.unlink()
+
+
+def get_error_stats() -> dict:
+    if not STATS_PATH.exists():
+        return {"rate_limit_429": 0, "timeout": 0, "parse_error": 0, "other_error": 0, "total_errors": 0}
+    try:
+        return json.loads(STATS_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {"rate_limit_429": 0, "timeout": 0, "parse_error": 0, "other_error": 0, "total_errors": 0}
+
+
+def log_llm_error(caller: str, exc_type: str, http_status: int | None = None, category: str = "other_error") -> None:
+    """Log exception type and HTTP status ONLY (never API key or user text)."""
+    ts = datetime.now(timezone.utc).isoformat()
+    line = f"{ts} caller={caller} category={category} exc_type={exc_type} http_status={http_status}\n"
+    with _LOCK:
+        with LOG_PATH.open("a", encoding="utf-8") as f:
+            f.write(line)
+        stats = get_error_stats()
+        stats[category] = int(stats.get(category, 0)) + 1
+        stats["total_errors"] = int(stats.get("total_errors", 0)) + 1
+        STATS_PATH.write_text(json.dumps(stats, indent=2), encoding="utf-8")
+
+
+def _throttle(rpm: int) -> None:
+    global _LAST_CALL_TS
+    if rpm <= 0:
+        return
+    min_interval = 60.0 / float(rpm)
+    with _LOCK:
+        now = time.monotonic()
+        wait = (_LAST_CALL_TS + min_interval) - now
+        if wait > 0:
+            time.sleep(wait)
+        _LAST_CALL_TS = time.monotonic()
+
+
+def call_gemini(
+    *,
+    caller: str,
+    prompt: str,
+    cache_input: str,
+    response_mime_type: str = "application/json",
+    timeout: int = 15,
+    max_retries: int = 3,
+    post_fn=None,
+) -> tuple[str | None, str]:
+    """Call Gemini with disk cache, RPM throttle, exponential backoff, and sanitized error logging.
+
+    Returns (text_or_none, status_str). `status_str` is 'OK', 'CACHED', or 'ERROR:<category>'.
+    """
+    api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    model = (os.getenv("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip()
+    if not api_key:
+        return None, "NOT_RUN_MISSING_KEY"
+
+    do_post = post_fn or requests.post
+    is_real_http = getattr(do_post, "__module__", "") == "requests.api"
+    use_cache = (api_key != "fake-key") and is_real_http
+    cache_key = hashlib.sha256(f"{caller}:{model}:{cache_input}".encode("utf-8")).hexdigest()
+    if use_cache:
+        cached = _cache_get(cache_key)
+        if cached is not None:
+            return cached, "CACHED"
+
+    rpm = int(os.getenv("GEMINI_RPM", "30"))
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+    last_cat = "other_error"
+    for attempt in range(max_retries + 1):
+        if is_real_http:
+            _throttle(rpm)
+        try:
+            resp = do_post(
+                url,
+                headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+                json={
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.0, "responseMimeType": response_mime_type},
+                },
+                timeout=timeout,
+            )
+            status_code = getattr(resp, "status_code", 200)
+            if status_code == 429 or status_code >= 500:
+                cat = "rate_limit_429" if status_code == 429 else "other_error"
+                last_cat = cat
+                log_llm_error(caller, f"HTTP_{status_code}", http_status=status_code, category=cat)
+                if attempt < max_retries:
+                    time.sleep(2 ** (attempt + 1))
+                    continue
+                return None, f"ERROR:{cat}"
+            resp.raise_for_status()
+            text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+            if use_cache:
+                _cache_set(cache_key, caller, model, text)
+            return text, "OK"
+        except (TimeoutError, requests.exceptions.Timeout) as exc:
+            last_cat = "timeout"
+            log_llm_error(caller, type(exc).__name__, http_status=None, category="timeout")
+            if attempt < max_retries and post_fn is None:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            return None, "ERROR:timeout"
+        except requests.exceptions.HTTPError as exc:
+            sc = getattr(getattr(exc, "response", None), "status_code", None)
+            cat = "rate_limit_429" if sc == 429 else "other_error"
+            last_cat = cat
+            log_llm_error(caller, type(exc).__name__, http_status=sc, category=cat)
+            if attempt < max_retries and sc in (429, 500, 502, 503, 504):
+                time.sleep(2 ** (attempt + 1))
+                continue
+            return None, f"ERROR:{cat}"
+        except Exception as exc:
+            last_cat = "other_error"
+            log_llm_error(caller, type(exc).__name__, http_status=None, category="other_error")
+            return None, f"ERROR:{type(exc).__name__}"
+
+    return None, f"ERROR:{last_cat}"

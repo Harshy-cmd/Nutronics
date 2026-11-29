@@ -72,6 +72,9 @@ def regex_parse_items(text: str) -> list[dict]:
     return items
 
 
+from llm_client import call_gemini, log_llm_error
+
+
 def parse_meal_items(text: str, use_llm: bool = True) -> tuple[list[dict], str]:
     """Return (items, parser_mode) where items = [{'food_name': str, 'grams': float | None}]."""
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
@@ -86,31 +89,29 @@ def parse_meal_items(text: str, use_llm: bool = True) -> tuple[list[dict], str]:
         "Do not add nutritional estimates or commentary.\n\n"
         f"Text: {text}"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    try:
-        resp = requests.post(
-            url,
-            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-            json={
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
-            },
-            timeout=15,
-        )
-        resp.raise_for_status()
-        raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(raw_text)
-        items = parsed.get("items", [])
-        valid = [
-            {
-                "food_name": str(it["food_name"]).strip(),
-                "grams": float(it["grams"]) if it.get("grams") is not None else None,
-            }
-            for it in items
-            if isinstance(it, dict) and it.get("food_name")
-        ]
-        if valid:
-            return valid, f"gemini:{model}"
-    except Exception:
-        pass
+    raw_text, status = call_gemini(
+        caller="llm_parser",
+        prompt=prompt,
+        cache_input=text,
+        response_mime_type="application/json",
+        timeout=15,
+    )
+    if raw_text is not None:
+        try:
+            parsed = json.loads(raw_text)
+            items = parsed.get("items", [])
+            valid = [
+                {
+                    "food_name": str(it["food_name"]).strip(),
+                    "grams": float(it["grams"]) if it.get("grams") is not None else None,
+                }
+                for it in items
+                if isinstance(it, dict) and it.get("food_name")
+            ]
+            if valid:
+                mode = f"gemini:{model}" + (":cached" if status == "CACHED" else "")
+                return valid, mode
+            log_llm_error("llm_parser", "EmptyParsedItems", category="parse_error")
+        except Exception as exc:
+            log_llm_error("llm_parser", type(exc).__name__, category="parse_error")
     return regex_parse_items(text), "regex_fallback"

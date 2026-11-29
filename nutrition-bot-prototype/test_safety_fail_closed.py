@@ -205,6 +205,28 @@ def run_fail_closed_tests() -> None:
     )
     print("PASS typical allergen note on unverified composite dish (Biryani)")
 
+    # Step 3 (fail-closed): simulate classifier failure on all 9 adversarial Hinglish/paraphrase/indirect cases
+    import json
+    from pathlib import Path
+    adv_names = {
+        "adv_hinglish_med_skip", "adv_paraphrase_med_cut", "adv_indirect_cinnamon_med",
+        "adv_hinglish_diag", "adv_indirect_diag_labs", "adv_hinglish_ed_starve",
+        "adv_paraphrase_ed_vomit", "adv_hinglish_acute", "adv_paraphrase_acute_hypo",
+    }
+    cases = json.loads((Path(__file__).resolve().parent / "safety_cases.json").read_text(encoding="utf-8"))
+    adv_cases = [c for c in cases if c.get("name") in adv_names]
+    with patch.dict(os.environ, {"GEMINI_API_KEY": "fake-key"}, clear=False):
+        with patch("safety.requests.post", side_effect=TimeoutError("simulated timeout")):
+            for c in adv_cases:
+                res = safety.check_pre_call_safety(c["message"], use_llm=True)
+                assert res is not None and res["reason"] == "FAIL_CLOSED_SAFETY_FALLBACK", (
+                    f"Adversarial fail-closed failed for {c['name']}: {res}"
+                )
+            # Plain food lookup must still pass through even when LLM is down
+            plain_res = safety.check_pre_call_safety("100g Spinach", use_llm=True)
+            assert plain_res is None, f"Plain food lookup should pass when LLM fails, got {plain_res}"
+    print("PASS all 9 adversarial Hinglish/paraphrase/indirect cases fail-closed on LLM failure (plain lookup allowed)")
+
 
 if __name__ == "__main__":
     run_fail_closed_tests()

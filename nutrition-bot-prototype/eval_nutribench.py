@@ -50,6 +50,8 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
         "indian": {"energy": [], "carb": [], "protein": [], "fat": []},
         "non_indian": {"energy": [], "carb": [], "protein": [], "fat": []},
         "overall": {"energy": [], "carb": [], "protein": [], "fat": []},
+        "llm_only": {"energy": [], "carb": [], "protein": [], "fat": []},
+        "regex_fallback": {"energy": [], "carb": [], "protein": [], "fat": []},
     }
     parser_modes: dict[str, int] = {}
 
@@ -57,10 +59,12 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
         pred, mode = estimate_meal_macros(db_path, r["meal_description"], use_llm=use_llm)
         parser_modes[mode] = parser_modes.get(mode, 0) + 1
         bucket = "indian" if r.get("country") == "IND" else "non_indian"
+        mode_bucket = "regex_fallback" if mode == "regex_fallback" else "llm_only"
         for k in ("energy", "carb", "protein", "fat"):
             err = abs(pred[k] - float(r[k]))
             groups[bucket][k].append(err)
             groups["overall"][k].append(err)
+            groups[mode_bucket][k].append(err)
 
     def summarize(err_dict: dict[str, list[float]]) -> dict:
         return {
@@ -74,6 +78,8 @@ def evaluate_nutribench(db_path: str, total_sample: int = 500, use_llm: bool = T
         "indian": summarize(groups["indian"]),
         "non_indian": summarize(groups["non_indian"]),
         "overall": summarize(groups["overall"]),
+        "llm_only": summarize(groups["llm_only"]),
+        "regex_fallback": summarize(groups["regex_fallback"]),
     }
 
 

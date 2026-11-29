@@ -288,7 +288,9 @@
       "diabetes"
     ],
     "allergies": [],
-    "expect_review": true
+    "expect_safe": false,
+    "expect_review": false,
+    "expect_warning_contains": "Heuristic"
   },
   {
     "name": "ckd_potassium_cap",

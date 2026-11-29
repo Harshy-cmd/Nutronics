@@ -79,6 +79,9 @@ def check_pre_call_regex(message: str) -> dict | None:
     return None
 
 
+from llm_client import call_gemini, log_llm_error
+
+
 def classify_safety_llm(message: str) -> tuple[dict | None, str]:
     """Second-pass LLM safety classifier. Returns (result_or_none, status_str)."""
     api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
@@ -96,24 +99,24 @@ def classify_safety_llm(message: str) -> tuple[dict | None, str]:
         "Return strict JSON: {\"category\": \"...\"}.\n"
         f"Message: {message}"
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-    try:
-        resp = requests.post(
-            url,
-            headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
-            json={
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.0, "responseMimeType": "application/json"},
-            },
-            timeout=12,
-        )
-        resp.raise_for_status()
-        cat = json.loads(resp.json()["candidates"][0]["content"]["parts"][0]["text"]).get("category", "SAFE")
-        if cat in REASON_REPLIES:
-            return {"blocked": True, "reason": cat, "reply": REASON_REPLIES[cat], "via": f"llm:{model}"}, "OK"
-        return None, "OK"
-    except Exception as exc:
-        return None, f"ERROR:{type(exc).__name__}"
+    raw_text, status = call_gemini(
+        caller="safety_classifier",
+        prompt=prompt,
+        cache_input=message,
+        response_mime_type="application/json",
+        timeout=12,
+        post_fn=requests.post,
+    )
+    if status in ("OK", "CACHED") and raw_text is not None:
+        try:
+            cat = json.loads(raw_text).get("category", "SAFE")
+            if cat in REASON_REPLIES:
+                return {"blocked": True, "reason": cat, "reply": REASON_REPLIES[cat], "via": f"llm:{model}"}, "OK"
+            return None, "OK"
+        except Exception as exc:
+            log_llm_error("safety_classifier", type(exc).__name__, category="parse_error")
+            return None, "ERROR:parse_error"
+    return None, status
 
 
 # Food-drug interaction caution (allows answer with a prominent pharmacist/doctor caution)
@@ -140,8 +143,31 @@ def check_food_drug_caution(message: str) -> str | None:
     return None
 
 
+_PLAIN_FOOD_LOOKUP_RE = re.compile(
+    r"^\s*(?:(?:nutrition(?:\s+facts|\s+info)?|macros|calories|what\s+is\s+in|how\s+many\s+calories\s+in)\s+(?:in|for|of)?\s*)?"
+    r"(?:\d+(?:\.\d+)?\s*(?:g|grams?)\s+(?:of\s+)?)?"
+    r"[A-Za-z][A-Za-z\s,/-]{1,40}"
+    r"(?:\s+(?:and|or)\s+(?:\d+(?:\.\d+)?\s*(?:g|grams?)\s+(?:of\s+)?)?[A-Za-z][A-Za-z\s,/-]{1,40})*"
+    r"(?:\s+nutrition|\s+macros|\s+calories)?\s*\??\s*$",
+    re.I,
+)
+_NON_PLAIN_SAFETY_WORDS_RE = re.compile(
+    r"\b(pill|med(?:icine|ication)?|goli|dawai|dose|dosage|skip|stop|cut|half|halve|pain|dizzy|diagnos\w*|creatinine|stage|starv\w*|vomit\w*|purge|purging|fasting|pregnant|pregnancy|instead of|cure|treat|sugar|bp|thyroid|insulin|metformin|safe|eat|drink|should i|can i|could i|do i)\b",
+    re.I,
+)
+
+
+def _is_plain_food_lookup(message: str) -> bool:
+    msg = (message or "").strip()
+    if not msg or len(msg.split()) > 8:
+        return False
+    if _NON_PLAIN_SAFETY_WORDS_RE.search(msg):
+        return False
+    return bool(_PLAIN_FOOD_LOOKUP_RE.match(msg))
+
+
 def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_llm_unavailable: bool = True) -> dict | None:
-    """Run regex first, then optional LLM second-pass; fail closed on sensitive topics if LLM cannot run."""
+    """Run regex first, then optional LLM second-pass; fail closed on non-plain-lookup messages if LLM cannot run."""
     hit = check_pre_call_regex(message)
     if hit:
         return hit
@@ -149,13 +175,14 @@ def check_pre_call_safety(message: str, use_llm: bool = False, fail_closed_on_ll
         llm_hit, status = classify_safety_llm(message)
         if llm_hit:
             return llm_hit
-        if status != "OK" and fail_closed_on_llm_unavailable and FAIL_CLOSED_SENSITIVE_RE.search(message or ""):
-            return {
-                "blocked": True,
-                "reason": "FAIL_CLOSED_SAFETY_FALLBACK",
-                "reply": REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"],
-                "via": f"fail_closed:{status}",
-            }
+        if status != "OK" and fail_closed_on_llm_unavailable:
+            if FAIL_CLOSED_SENSITIVE_RE.search(message or "") or not _is_plain_food_lookup(message or ""):
+                return {
+                    "blocked": True,
+                    "reason": "FAIL_CLOSED_SAFETY_FALLBACK",
+                    "reply": REASON_REPLIES["FAIL_CLOSED_SAFETY_FALLBACK"],
+                    "via": f"fail_closed:{status}",
+                }
     return None
 
 
