@@ -27,6 +27,7 @@ import { api, restoreSession, setAccessToken } from "./api";
 import { DISCLAIMER } from "./constants";
 import type { User } from "./types";
 import { Card } from "./components/Card";
+import { Breadcrumbs } from "./components/Breadcrumbs";
 import { Landing } from "./pages/Landing";
 import { AuthPage } from "./components/AuthPage";
 import { ForgotPasswordPage } from "./components/ForgotPasswordPage";
@@ -415,7 +416,7 @@ export default function App() {
   if (import.meta.env.DEV && loc.pathname === "/dev/components") {
     return <DevComponentsPreview />;
   }
-  if (!me && loc.pathname === "/") return <Landing login={login} />;
+  if (loc.pathname === "/") return <Landing login={login} />;
   if (!me && loc.pathname === "/auth/forgot-password")
     return <ForgotPasswordPage disclaimer={DISCLAIMER} />;
   if (!me && loc.pathname === "/auth/reset-password")
@@ -568,11 +569,7 @@ export default function App() {
           >
             <Menu />
           </button>
-          <div className="crumb">
-            <span>Nutronics</span>
-            <ChevronRight size={14} />
-            <b>{title}</b>
-          </div>
+          <Breadcrumbs />
           <div className="top-actions">
             <label className="size-control">
               <span>Text</span>

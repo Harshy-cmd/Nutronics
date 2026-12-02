@@ -15,6 +15,7 @@ import { Stat } from "../components/Stat";
 import { Card } from "../components/Card";
 import { Badge } from "../components/Badge";
 import { QuickLinks } from "../components/QuickLinks";
+import { AdherenceOverview } from "../components/AdherenceOverview";
 
 export function PatientDashboard({
   data,
@@ -73,26 +74,7 @@ export function PatientDashboard({
           subtitle="Your recent care plan adherence"
           icon={TrendingUp}
         >
-          <div className="progress-ring">
-            <svg viewBox="0 0 100 100">
-              <circle cx="50" cy="50" r="41" className="ring-bg" />
-              <circle
-                cx="50"
-                cy="50"
-                r="41"
-                className="ring-value"
-                strokeDasharray={`${(data?.adherence || 80) * 2.58} 258`}
-              />
-            </svg>
-            <div>
-              <b>{Math.round(data?.adherence || 80)}%</b>
-              <small>THIS WEEK</small>
-            </div>
-          </div>
-          <div className="ring-caption">
-            <b>Consistency is its own kind of progress.</b>
-            <small>Every small choice adds up.</small>
-          </div>
+          <AdherenceOverview data={data} />
           <Link
             className="inline-link"
             to="/patient/progress"

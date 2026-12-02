@@ -145,3 +145,69 @@ body,.app-shell{background:var(--mint-cream);color:var(--teal-black)}
 .landing .hero-sub,.landing .feature-intro p,.auth-card>p{color:var(--slate-on-mint)}
 .auth-tabs button.active{background:#fff;color:var(--deep-teal);box-shadow:0 2px 8px #173c3a12}
 ::selection{background:#bce2d3;color:var(--teal-black)}
+
+
+/* --- Patient Dashboard Round 1: Summary Cards, Breadcrumbs & AdherenceOverview --- */
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* Task 1: Vertical & square centering in summary cards */
+.stat-grid{align-items:stretch}
+.stat-card{display:flex;align-items:center;gap:14px;min-height:108px;height:100%}
+.stat-card>.stat-icon{width:48px;height:48px;border-radius:13px;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin:0;padding:0;align-self:center}
+.stat-card>div{min-width:0;flex:1}
+.stat-card>.stat-arrow{margin-left:auto;flex-shrink:0;align-self:center;display:block}
+
+/* Tasks 3 & 4: Dynamic route-aware Breadcrumbs */
+.crumb-nav{min-width:0}
+ol.crumb{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:8px;min-width:0}
+.crumb-item,.crumb-sep{display:inline-flex;align-items:center;min-width:0}
+.crumb-link{color:var(--slate-on-mint);font-weight:600;border-radius:6px;padding:2px 4px;margin:-2px -4px;transition:color .15s ease}
+.crumb-link:hover{color:var(--classic-teal);text-decoration:underline;text-underline-offset:3px}
+.crumb-link:focus-visible{outline:2px solid var(--classic-teal);outline-offset:2px}
+.crumb-current{color:var(--teal-black);font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.crumb-mobile-ellipsis{display:none;color:var(--slate-on-mint)}
+@media(max-width:640px){
+  .crumb-hide-mobile{display:none}
+  .crumb-mobile-ellipsis{display:inline-flex}
+}
+
+/* Task 2: AdherenceOverview widget */
+.adherence-widget{display:flex;flex-direction:column;gap:14px}
+.adherence-state{min-height:210px;justify-content:center;align-items:center;text-align:center;color:var(--slate-on-mint);gap:6px}
+.adherence-skeleton-bar{width:48%;height:18px;border-radius:8px;background:var(--ice)}
+.adherence-skeleton-chart{width:100%;height:110px;border-radius:12px;background:var(--ice)}
+.adherence-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.adherence-headline{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.adherence-percent{font:800 30px Manrope,sans-serif;letter-spacing:-.8px;color:var(--teal-black);line-height:1}
+.adherence-trend{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:var(--classic-teal);background:var(--ice);padding:4px 9px;border-radius:999px}
+.adherence-streak{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:var(--deep-teal);background:var(--ice);border:1px solid var(--palette-line);padding:5px 10px;border-radius:999px}
+.adherence-chart-wrap{background:var(--mint-cream);border:1px solid var(--palette-line);border-radius:12px;padding:12px 12px 10px}
+.adherence-tooltip{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;min-height:20px;margin-bottom:10px;color:var(--slate-on-mint)}
+.adherence-tooltip b{color:var(--teal-black);font-weight:700}
+.adherence-tooltip-hint small{color:var(--slate-on-mint);font-size:11px}
+.adherence-bars{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;align-items:end}
+.adherence-day-col{display:flex;justify-content:center}
+.adherence-bar-btn{width:100%;border:0;background:transparent;padding:2px 0;display:flex;flex-direction:column;align-items:center;gap:6px;border-radius:8px;color:var(--slate-on-mint)}
+.adherence-bar-btn:focus-visible{outline:2px solid var(--classic-teal);outline-offset:2px}
+.adherence-bar-track{width:100%;max-width:26px;height:86px;border-radius:8px;background:#e6f0ec;display:flex;align-items:flex-end;overflow:hidden;padding:2px}
+.adherence-bar-fill{width:100%;border-radius:6px;background:linear-gradient(180deg,#64b8a6,var(--classic-teal));transform-origin:bottom;animation:adherenceBarGrow .45s ease-out both;transition:filter .15s ease}
+.adherence-bar-btn.is-today .adherence-bar-track{box-shadow:0 0 0 2px var(--classic-teal)}
+.adherence-bar-btn.is-today .adherence-bar-fill{background:linear-gradient(180deg,var(--classic-teal),var(--deep-teal))}
+.adherence-bar-btn.is-today .adherence-day-label{color:var(--deep-teal);font-weight:800}
+.adherence-bar-btn.is-empty .adherence-bar-fill{background:#d4e5df;opacity:.75}
+.adherence-bar-btn:hover .adherence-bar-fill,.adherence-bar-btn.is-active .adherence-bar-fill{filter:brightness(.93)}
+.adherence-day-label{font-size:11px;font-weight:600}
+.adherence-breakdown{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.adherence-chip{background:#fff;border:1px solid var(--palette-line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.adherence-chip-top{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px}
+.adherence-chip-label{display:inline-flex;align-items:center;gap:4px;color:var(--slate-on-mint);font-weight:600}
+.adherence-chip-top b{color:var(--teal-black);font-size:11px}
+.adherence-mini-track{height:5px;border-radius:999px;background:var(--ice);overflow:hidden}
+.adherence-mini-fill{height:100%;border-radius:999px;background:var(--classic-teal);transition:width .35s ease}
+@keyframes adherenceBarGrow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@media(prefers-reduced-motion:reduce){
+  .adherence-bar-fill,.adherence-mini-fill{animation:none;transition:none}
+}
+@media(max-width:640px){
+  .adherence-breakdown{grid-template-columns:1fr}
+}
