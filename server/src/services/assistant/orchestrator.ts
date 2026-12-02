@@ -966,6 +966,15 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         error: err?.message,
       });
 
+      // Provider/network errors must show a distinct "temporarily unavailable" message,
+      // never the "cannot verify / not in database" message.
+      const unavailableReply =
+        "Live AI nutrition guidance is temporarily unavailable right now due to high demand or a connection issue. Please try again in a moment, or check with your doctor or clinical dietitian for urgent dietary questions.";
+      const isUrgentOrClinical =
+        isHighRiskCondition ||
+        offline.requiresDoctorReview ||
+        isClinicalTopicQuestion(message);
+
       // If budget or RPM limit ended the message after earlier upstream failures:
       // errorStatus and errorDetail must carry LAST upstream error (status + sanitized message, up to 300 chars) + attemptsMade
       let errorStatus: number | undefined;
@@ -997,7 +1006,9 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
 
       return {
         ...offline,
-        trustLabel: offline.trustLabel, // "Needs review" if sensitive review rule fired, or null
+        replyText: unavailableReply,
+        trustLabel: isUrgentOrClinical ? "Needs review" : offline.trustLabel,
+        requiresDoctorReview: isUrgentOrClinical,
         executionStatus,
         errorDetail,
         errorStatus,

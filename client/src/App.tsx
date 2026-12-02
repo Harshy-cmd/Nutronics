@@ -416,7 +416,7 @@ export default function App() {
   if (import.meta.env.DEV && loc.pathname === "/dev/components") {
     return <DevComponentsPreview />;
   }
-  if (loc.pathname === "/") return <Landing login={login} />;
+  if (loc.pathname === "/") return <Landing login={login} user={me} />;
   if (!me && loc.pathname === "/auth/forgot-password")
     return <ForgotPasswordPage disclaimer={DISCLAIMER} />;
   if (!me && loc.pathname === "/auth/reset-password")
@@ -569,7 +569,15 @@ export default function App() {
           >
             <Menu />
           </button>
-          <Breadcrumbs />
+          <Breadcrumbs
+            homeTo={
+              role === "DOCTOR"
+                ? "/doctor/dashboard"
+                : role === "ADMIN"
+                  ? "/admin/dashboard"
+                  : "/patient/home"
+            }
+          />
           <div className="top-actions">
             <label className="size-control">
               <span>Text</span>

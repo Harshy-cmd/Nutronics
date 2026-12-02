@@ -1,12 +1,12 @@
 import { type LanguageMode } from "../emergencyDetector.js";
 import { type AssistantResponse } from "./types.js";
+import { buildEnglishScopeRefusal } from "./assistantDomain.js";
 
 /**
- * Polite localized scope refusal for non-health / technical queries.
+ * Polite localized scope refusal for non-health / out-of-domain queries.
  */
 export function getScopeRefusalResponse(language: LanguageMode): AssistantResponse {
-  let replyText =
-    "I am Nutronics, your clinical nutrition companion. I can only assist with food, diet, nutrition, meal planning, and metabolic wellness. I cannot help with movies, entertainment, coding, or general non-health topics.";
+  let replyText = buildEnglishScopeRefusal();
 
   if (language === "hi" || language === "hinglish") {
     replyText =

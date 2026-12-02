@@ -41,9 +41,9 @@ function formatFallbackSegment(segment: string): string {
     .join(" ");
 }
 
-export function buildBreadcrumbs(pathname: string): BreadcrumbSegment[] {
+export function buildBreadcrumbs(pathname: string, homeTo = "/"): BreadcrumbSegment[] {
   const cleanPath = pathname.replace(/\/+$/, "") || "/";
-  const segments: BreadcrumbSegment[] = [{ label: "Nutronics", to: "/" }];
+  const segments: BreadcrumbSegment[] = [{ label: "Nutronics", to: homeTo }];
 
   if (cleanPath === "/") {
     return segments;
@@ -89,9 +89,9 @@ export function buildBreadcrumbs(pathname: string): BreadcrumbSegment[] {
   return segments;
 }
 
-export function Breadcrumbs() {
+export function Breadcrumbs({ homeTo = "/" }: { homeTo?: string }) {
   const { pathname } = useLocation();
-  const trail = buildBreadcrumbs(pathname);
+  const trail = buildBreadcrumbs(pathname, homeTo);
   const collapseMiddle = trail.length > 3;
 
   return (

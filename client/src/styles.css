@@ -158,17 +158,24 @@ body,.app-shell{background:var(--mint-cream);color:var(--teal-black)}
 .stat-card>.stat-arrow{margin-left:auto;flex-shrink:0;align-self:center;display:block}
 
 /* Tasks 3 & 4: Dynamic route-aware Breadcrumbs */
-.crumb-nav{min-width:0}
-ol.crumb{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:8px;min-width:0}
-.crumb-item,.crumb-sep{display:inline-flex;align-items:center;min-width:0}
-.crumb-link{color:var(--slate-on-mint);font-weight:600;border-radius:6px;padding:2px 4px;margin:-2px -4px;transition:color .15s ease}
+.crumb-nav{min-width:0;flex:1;overflow:hidden;margin-right:8px}
+ol.crumb{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:nowrap}
+.crumb-item,.crumb-sep{display:inline-flex;align-items:center;flex-shrink:0}
+.crumb-item:last-child{min-width:0;flex-shrink:1;overflow:hidden}
+.crumb-link{color:var(--slate-on-mint);font-weight:600;border-radius:6px;padding:2px 4px;margin:-2px -4px;white-space:nowrap;transition:color .15s ease}
 .crumb-link:hover{color:var(--classic-teal);text-decoration:underline;text-underline-offset:3px}
 .crumb-link:focus-visible{outline:2px solid var(--classic-teal);outline-offset:2px}
 .crumb-current{color:var(--teal-black);font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .crumb-mobile-ellipsis{display:none;color:var(--slate-on-mint)}
+@media(max-width:760px){
+  .crumb span,.crumb svg{display:revert}
+}
 @media(max-width:640px){
-  .crumb-hide-mobile{display:none}
-  .crumb-mobile-ellipsis{display:inline-flex}
+  .topbar{padding:8px 14px;height:auto;min-height:58px;flex-wrap:wrap;gap:8px}
+  .crumb-nav{order:3;flex:1 1 100%;margin-right:0}
+  .top-actions{margin-left:auto;gap:8px}
+  .crumb .crumb-hide-mobile{display:none}
+  .crumb .crumb-mobile-ellipsis{display:inline-flex}
 }
 
 /* Task 2: AdherenceOverview widget */

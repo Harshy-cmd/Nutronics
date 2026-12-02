@@ -11,6 +11,7 @@ import { errorHandler } from './middleware/errorHandler.js';
 import { DISCLAIMER } from './services/aiEngine.js';
 import { foods, medicines } from './services/dataService.js';
 import { ensurePatientStarterData } from './services/starterDataService.js';
+import { computeWeeklyAdherence } from './services/adherenceService.js';
 import {
   usdaLookup,
   openFoodFactsLookup,
@@ -78,14 +79,25 @@ app.get('/api/patient/dashboard', (req, res) => {
   ensurePatientStarterData(uid);
   const today = new Date().toISOString().slice(0, 10);
   const latest = one('SELECT * FROM logs WHERE user_id=? ORDER BY date DESC LIMIT 1', uid);
+  const recentLogs = rows(
+    'SELECT date, adherence, water, meals FROM logs WHERE user_id=? ORDER BY date DESC LIMIT 30',
+    uid
+  );
   const todays = rows('SELECT * FROM meals WHERE user_id=? AND day=0', uid).map(
     (m: any) => ({ ...m, ...foods.find((f: any) => f.id === m.food_id) })
   );
   const reminders = rows('SELECT * FROM reminders WHERE user_id=? ORDER BY time', uid);
+  const weeklyAdherence = computeWeeklyAdherence({
+    todayIso: today,
+    logs: recentLogs as any[],
+    reminders: reminders as any[],
+    todaysMealsCount: todays.length,
+  });
   res.json({
     user: safeUser(one('SELECT * FROM users WHERE id=?', uid)),
     today,
-    adherence: latest?.adherence || 0,
+    adherence: weeklyAdherence.weeklyPercent,
+    weeklyAdherence,
     log: latest,
     meals: todays,
     reminders,

@@ -43,20 +43,31 @@ export function AdherenceOverview({ data: dashboardData }: { data: any }) {
   const activeDay: AdherenceDay | null =
     activeDayIdx !== null && data.days[activeDayIdx] ? data.days[activeDayIdx] : null;
 
+  const hasTrend = typeof data.trendDeltaPercent === "number" && Number.isFinite(data.trendDeltaPercent);
+  const trendPrefix = hasTrend && data.trendDeltaPercent! < 0 ? "↓" : "↑";
+  const trendAbs = hasTrend ? Math.abs(data.trendDeltaPercent!) : 0;
+
   return (
     <div className="adherence-widget">
       <div className="adherence-header">
         <div className="adherence-headline">
           <strong className="adherence-percent">{data.weeklyPercent}%</strong>
-          <span className="adherence-trend" aria-label={`Up ${data.trendDeltaPercent}% versus last week`}>
-            <TrendingUp size={13} aria-hidden="true" />
-            ↑ {data.trendDeltaPercent}% vs last week
-          </span>
+          {hasTrend && (
+            <span
+              className="adherence-trend"
+              aria-label={`${data.trendDeltaPercent! < 0 ? "Down" : "Up"} ${trendAbs}% versus last week`}
+            >
+              <TrendingUp size={13} aria-hidden="true" />
+              {trendPrefix} {trendAbs}% vs last week
+            </span>
+          )}
         </div>
-        <span className="adherence-streak" aria-label={`${data.streakDays}-day streak`}>
-          <Flame size={14} aria-hidden="true" />
-          {data.streakDays}-day streak
-        </span>
+        {data.streakDays > 0 && (
+          <span className="adherence-streak" aria-label={`${data.streakDays}-day streak`}>
+            <Flame size={14} aria-hidden="true" />
+            {data.streakDays}-day streak
+          </span>
+        )}
       </div>
 
       <div className="adherence-chart-wrap">

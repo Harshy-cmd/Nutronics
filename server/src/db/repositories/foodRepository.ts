@@ -140,6 +140,21 @@ export function toFoodItem(row: any): FoodItem | null {
 export const ALLOWED_FOOD_SOURCES = ["IFCT2017", "IFCT_RECIPE_ESTIMATE"] as const;
 export type AllowedFoodSource = typeof ALLOWED_FOOD_SOURCES[number];
 
+const FOOD_SEARCH_ALIASES: Record<string, string> = {
+  "cottage cheese": "paneer",
+  "indian cottage cheese": "paneer",
+  "finger millet": "ragi",
+  "pearl millet": "bajra",
+  "sorghum": "jowar",
+  "chickpea": "chana",
+  "chickpeas": "chana",
+  "bengal gram": "chana",
+  "green gram": "moong",
+  "black gram": "urad",
+  "pigeon pea": "toor",
+  "clarified butter": "ghee",
+};
+
 export const foodRepository = {
   getById(id: string): FoodItem | null {
     const row = db.prepare("SELECT * FROM foods WHERE id=?").get(id);
@@ -147,8 +162,10 @@ export const foodRepository = {
   },
 
   searchFoods(query: string, limit = 10): FoodItem[] {
-    const cleanQuery = query.replace(/[^\w\s]/g, " ").trim();
-    if (!cleanQuery) return [];
+    const rawClean = query.replace(/[^\w\s]/g, " ").trim();
+    if (!rawClean) return [];
+    const aliased = FOOD_SEARCH_ALIASES[rawClean.toLowerCase()];
+    const cleanQuery = aliased || rawClean;
 
     const allowedSources = [...ALLOWED_FOOD_SOURCES];
     const placeholders = allowedSources.map(() => "?").join(",");

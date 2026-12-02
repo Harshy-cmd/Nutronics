@@ -12,7 +12,21 @@ import {
   Sparkles,
 } from "lucide-react";
 
-export function Landing({ login }: { login: (email: string) => Promise<void> }) {
+import type { User } from "../types";
+
+export function Landing({
+  login,
+  user,
+}: {
+  login: (email: string) => Promise<void>;
+  user?: User | null;
+}) {
+  const dashboardPath =
+    user?.role === "DOCTOR"
+      ? "/doctor/dashboard"
+      : user?.role === "ADMIN"
+        ? "/admin/dashboard"
+        : "/patient/home";
   const showDemo = import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO === "true";
   const [loginError, setLoginError] = useState("");
   const startDemo = async (email: string) => {
@@ -36,9 +50,16 @@ export function Landing({ login }: { login: (email: string) => Promise<void> }) 
             <small>SMART HEALTH COMPANION</small>
           </span>
         </Link>
-        <span className="sdg-pill">
-          <span>3</span> GOOD HEALTH & WELL-BEING
-        </span>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          <span className="sdg-pill">
+            <span>3</span> GOOD HEALTH & WELL-BEING
+          </span>
+          {user && (
+            <Link className="button primary small" to={dashboardPath}>
+              Go to my dashboard <ArrowRight size={15} />
+            </Link>
+          )}
+        </div>
       </header>
       <main className="hero">
         <div className="hero-copy">
