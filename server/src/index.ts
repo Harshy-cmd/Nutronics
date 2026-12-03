@@ -28,6 +28,7 @@ import {
   createPatientHealthRecordsRouter,
   createSharedHealthRecordsRouter,
 } from './routes/healthRecords.js';
+import { createProgressRouter } from './routes/progress.js';
 import { downloadRecordObject } from './services/recordStorageService.js';
 import { escapeCsvCell } from './utils/csv.js';
 import { chatRepository } from './db/repositories/chatRepository.js';
@@ -175,61 +176,7 @@ app.delete('/api/patient/reminders/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/patient/progress', (req, res) => {
-  ensurePatientStarterData(req.user!.id);
-  res.json({
-    logs: rows('SELECT * FROM logs WHERE user_id=? ORDER BY date', req.user!.id),
-  });
-});
-
-app.post('/api/patient/progress', (req, res) => {
-  const p = z
-    .object({
-      weight: z.number().optional(),
-      water: z.number().optional(),
-      calories: z.number().optional(),
-      systolic: z.number().optional(),
-      diastolic: z.number().optional(),
-      glucose: z.number().optional(),
-      meals: z.number().optional(),
-      symptoms: z.string().optional(),
-    })
-    .safeParse(req.body);
-  if (!p.success) return res.status(400).json({ error: 'Invalid progress values' });
-  const today = new Date().toISOString().slice(0, 10);
-  const prior = one('SELECT * FROM logs WHERE user_id=? AND date=?', req.user!.id, today);
-  const v = { ...prior, ...p.data };
-  if (prior)
-    run(
-      'UPDATE logs SET weight=?,water=?,calories=?,systolic=?,diastolic=?,glucose=?,meals=?,symptoms=?,adherence=? WHERE id=?',
-      v.weight || null,
-      v.water || null,
-      v.calories || null,
-      v.systolic || null,
-      v.diastolic || null,
-      v.glucose || null,
-      v.meals || 0,
-      v.symptoms || '',
-      Math.min(100, (v.meals || 0) * 30),
-      prior.id
-    );
-  else
-    run(
-      'INSERT INTO logs(user_id,date,adherence,weight,water,calories,systolic,diastolic,glucose,meals,symptoms) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-      req.user!.id,
-      today,
-      80,
-      v.weight || null,
-      v.water || null,
-      v.calories || null,
-      v.systolic || null,
-      v.diastolic || null,
-      v.glucose || null,
-      v.meals || 0,
-      v.symptoms || ''
-    );
-  res.json({ log: one('SELECT * FROM logs WHERE user_id=? AND date=?', req.user!.id, today) });
-});
+app.use('/api/patient/progress', createProgressRouter());
 
 let assistantOptions = options?.assistant;
 if (!assistantOptions?.provider && process.env.AI_ENABLED === 'true') {

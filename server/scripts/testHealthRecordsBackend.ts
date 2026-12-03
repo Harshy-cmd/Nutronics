@@ -141,6 +141,26 @@ async function run() {
     });
     assert.equal(rPdf.status, 201);
 
+    // HEIC magic-byte verification (valid ftypheic header accepted, mismatched JPEG-as-.heic rejected)
+    const validHeicHeader = Buffer.from([
+      0x00, 0x00, 0x00, 0x18,
+      0x66, 0x74, 0x79, 0x70, // ftyp
+      0x68, 0x65, 0x69, 0x63, // heic
+      0x00, 0x00, 0x00, 0x00,
+    ]);
+    const rHeic = await uploadFile(validHeicHeader, "photo.heic", "image/heic", {
+      title: "Vaccination Card",
+      category: "vaccine",
+      recordDate: "2026-08-10",
+    });
+    assert.equal(rHeic.status, 201);
+    assert.equal(((await rHeic.json()) as any).record.mimeType, "image/heic");
+
+    const spoofHeic = await uploadFile(jpgBytes, "spoof.heic", "image/heic", {
+      title: "Spoofed HEIC",
+    });
+    assert.equal(spoofHeic.status, 400);
+
     // 3. Wrong file type / spoofed magic bytes rejected
     const spoofed = await uploadFile(
       Buffer.from("<html><script>alert(1)</script></html>", "utf8"),
@@ -232,9 +252,14 @@ async function run() {
     const sharedFetchJson = (await sharedFetch.json()) as any;
     assert.equal(sharedFetchJson.record.id, txtId);
 
+    const sharedHtml = await fetch(`${baseUrl}/api/shared/health-records/${rawShareToken}/view`);
+    assert.equal(sharedHtml.status, 200);
+    const sharedHtmlText = await sharedHtml.text();
+    assert.ok(sharedHtmlText.includes("CBC &amp; HbA1c Report"));
+
     const sharesList = await fetch(`${baseUrl}/api/patient/health-records/${txtId}/shares`, { headers: auth1 });
     const sharesListJson = (await sharesList.json()) as any;
-    assert.equal(sharesListJson.shares[0].accessCount, 1);
+    assert.equal(sharesListJson.shares[0].accessCount, 2);
 
     const revokeRes = await fetch(`${baseUrl}/api/patient/health-records/${txtId}/shares/${shareId}`, {
       method: "DELETE",

@@ -464,7 +464,7 @@ export function createPatientHealthRecordsRouter(): Router {
     res.status(201).json({
       share: created.share,
       token: created.rawToken,
-      shareUrl: `/shared/records/${created.rawToken}`,
+      shareUrl: `/api/shared/health-records/${created.rawToken}/view`,
     });
   });
 
@@ -485,6 +485,15 @@ export function createPatientHealthRecordsRouter(): Router {
   return router;
 }
 
+function escapeHtml(input: string): string {
+  return String(input || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
 export function createSharedHealthRecordsRouter(): Router {
   const router = Router();
 
@@ -497,6 +506,66 @@ export function createSharedHealthRecordsRouter(): Router {
     }
     return res.status(404).json({ error: "Shared record not found." });
   }
+
+  router.get("/:token/view", (req: Request, res: Response) => {
+    const token = String(req.params.token || "").trim();
+    const resolved = healthRecordRepository.resolveShareToken(token, {
+      ipAddress: req.ip || null,
+      userAgent: req.get("user-agent") || null,
+      action: "view",
+    });
+
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+
+    if (resolved.status !== "ok" || !resolved.record || !resolved.share) {
+      const statusCode = resolved.status === "not_found" ? 404 : 410;
+      const msg =
+        resolved.status === "revoked"
+          ? "This share link has been revoked by the patient."
+          : resolved.status === "expired"
+            ? "This share link has expired."
+            : "Shared health record not found.";
+      return res.status(statusCode).send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nutronics Shared Record</title>
+<style>body{font-family:system-ui,sans-serif;background:#F9FBF9;color:#173E39;display:grid;place-items:center;min-height:100vh;margin:0;padding:20px}
+.card{max-width:460px;background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:28px;text-align:center}</style>
+</head><body><div class="card"><h2>Link unavailable</h2><p>${escapeHtml(msg)}</p></div></body></html>`);
+    }
+
+    const r = resolved.record;
+    const s = resolved.share;
+    const safeToken = encodeURIComponent(token);
+    const valuesHtml =
+      r.extractedValues && r.extractedValues.length > 0
+        ? `<div class="box"><strong>Key lab values</strong><p>${escapeHtml(
+            r.extractedValues.map((v) => `${v.name}: ${v.value}${v.unit ? ` ${v.unit}` : ""}`).join(" · ")
+          )}</p></div>`
+        : "";
+    const notesHtml = r.notes ? `<div class="box"><strong>Patient notes</strong><p>${escapeHtml(r.notes)}</p></div>` : "";
+    const previewHtml = r.mimeType.startsWith("image/")
+      ? `<img src="/api/shared/health-records/${safeToken}/preview" alt="${escapeHtml(r.title)}" style="max-width:100%;border-radius:12px;border:1px solid #E2E8F0" />`
+      : r.mimeType === "application/pdf"
+        ? `<iframe src="/api/shared/health-records/${safeToken}/preview" title="Shared document preview" style="width:100%;height:520px;border:1px solid #E2E8F0;border-radius:12px"></iframe>`
+        : `<p><a class="btn" href="/api/shared/health-records/${safeToken}/preview">Open preview</a></p>`;
+
+    res.send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${escapeHtml(r.title)} · Nutronics Shared Record</title>
+<style>body{font-family:system-ui,sans-serif;background:#F9FBF9;color:#173E39;margin:0;padding:24px}
+.wrap{max-width:780px;margin:0 auto;background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:24px}
+.pill{display:inline-block;background:#EBF7F2;color:#0F5D4B;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px}
+.meta{color:#64748B;font-size:13px;margin:8px 0 16px}.box{background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:12px;margin:12px 0;font-size:13px}
+.btn{display:inline-block;background:#0F5D4B;color:#fff;text-decoration:none;padding:10px 16px;border-radius:10px;font-weight:600;font-size:13px;margin-top:12px}</style>
+</head><body><div class="wrap">
+<span class="pill">Shared with ${escapeHtml(s.recipientLabel)} · Expires ${escapeHtml(s.expiresAt.slice(0, 10))}</span>
+<h1 style="margin:12px 0 4px;font-size:22px">${escapeHtml(r.title)}</h1>
+<div class="meta">Patient: ${escapeHtml(s.patientFirstName)} · Date: ${escapeHtml(r.recordDate)}${r.doctorName ? ` · Doctor: ${escapeHtml(r.doctorName)}` : ""}</div>
+${valuesHtml}${notesHtml}${previewHtml}
+<div><a class="btn" href="/api/shared/health-records/${safeToken}/download">Download original file</a></div>
+</div></body></html>`);
+  });
 
   router.get("/:token", (req: Request, res: Response) => {
     const token = String(req.params.token || "").trim();

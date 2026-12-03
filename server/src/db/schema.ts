@@ -627,6 +627,61 @@ export function runHealthRecordsMigrations(targetDb: typeof db = db) {
 
 runHealthRecordsMigrations(db);
 
+export function runProgressMigrations(targetDb: typeof db = db) {
+  const logsCols = (
+    targetDb.prepare("PRAGMA table_info(logs)").all() as Array<{ name: string }>
+  ).map((c) => c.name);
+
+  if (!logsCols.includes("symptom_chips")) {
+    targetDb.exec("ALTER TABLE logs ADD COLUMN symptom_chips TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (!logsCols.includes("notes")) {
+    targetDb.exec("ALTER TABLE logs ADD COLUMN notes TEXT NOT NULL DEFAULT '';");
+  }
+  if (!logsCols.includes("created_at")) {
+    targetDb.exec("ALTER TABLE logs ADD COLUMN created_at TEXT DEFAULT NULL;");
+  }
+  if (!logsCols.includes("updated_at")) {
+    targetDb.exec("ALTER TABLE logs ADD COLUMN updated_at TEXT DEFAULT NULL;");
+  }
+
+  targetDb.exec(`
+    CREATE TABLE IF NOT EXISTS progress_goals (
+      user_id TEXT PRIMARY KEY,
+      weight_target_kg REAL DEFAULT 70,
+      weight_min_kg REAL DEFAULT 60,
+      weight_max_kg REAL DEFAULT 80,
+      water_target_ml INTEGER DEFAULT 2000,
+      calories_target INTEGER DEFAULT 1800,
+      calories_min INTEGER DEFAULT 1500,
+      calories_max INTEGER DEFAULT 2100,
+      systolic_max INTEGER DEFAULT 130,
+      diastolic_max INTEGER DEFAULT 85,
+      glucose_min REAL DEFAULT 70,
+      glucose_max REAL DEFAULT 130,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS progress_photos (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      photo_date TEXT NOT NULL,
+      category TEXT NOT NULL CHECK(category IN ('front', 'side', 'back', 'meal', 'report')),
+      note TEXT NOT NULL DEFAULT '',
+      file_path TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_progress_photos_user_date ON progress_photos(user_id, photo_date DESC, id DESC);
+  `);
+}
+
+runProgressMigrations(db);
+
 export const pool = {
   query: async () => ({ rows: [] }),
 };
