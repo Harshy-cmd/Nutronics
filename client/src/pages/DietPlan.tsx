@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, RefreshCw, ShieldCheck, Sparkles, Utensils } from "lucide-react";
 import { api } from "../api";
+import { DishPickerSheet, type DishPickerTarget } from "../components/diet/DishPickerSheet";
 import { MealCard } from "../components/diet/MealCard";
 import { RegeneratePlanModal } from "../components/diet/RegeneratePlanModal";
 import { TodayHeroAndProgress } from "../components/diet/TodayHeroAndProgress";
@@ -28,6 +29,8 @@ export function DietPlan({
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenBusy, setRegenBusy] = useState(false);
   const [regenError, setRegenError] = useState<string | null>(null);
+  const [pickerTarget, setPickerTarget] = useState<DishPickerTarget | null>(null);
+  const [pickerBusy, setPickerBusy] = useState(false);
 
   useEffect(() => {
     if (data?.today) {
@@ -84,11 +87,51 @@ export function DietPlan({
   };
 
   const handleAddDishes = (meal: DietMealSlot) => {
-    notify(`Add dish sheet for ${meal.slot} will open in Stage 4.`);
+    setPickerTarget({ mode: "add", meal });
   };
 
   const handleSwapDish = (meal: DietMealSlot, dish: DietDishItem) => {
-    notify(`Swap sheet for ${dish.name} in ${meal.slot} will open in Stage 4.`);
+    setPickerTarget({ mode: "swap", meal, swapDish: dish });
+  };
+
+  const handleConfirmAdd = async (day: number, slot: string, foodIds: string[]) => {
+    setPickerBusy(true);
+    try {
+      const res = await api("/patient/diet/items", {
+        method: "POST",
+        body: JSON.stringify({
+          day,
+          slot,
+          items: foodIds.map((foodId) => ({ foodId, quantity: 1 })),
+        }),
+      });
+      if (res?.diet) setPlan(res.diet);
+      setPickerTarget(null);
+      notify(`Added ${foodIds.length} ${foodIds.length === 1 ? "dish" : "dishes"} to ${slot}`);
+      refresh();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+
+  const handleConfirmSwap = async (itemId: number, foodId: string) => {
+    setPickerBusy(true);
+    try {
+      const res = await api("/patient/diet/swap", {
+        method: "POST",
+        body: JSON.stringify({ itemId, foodId }),
+      });
+      if (res?.diet) setPlan(res.diet);
+      setPickerTarget(null);
+      notify("Dish swapped");
+      refresh();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setPickerBusy(false);
+    }
   };
 
   const handleRegenerateConfirm = async () => {
@@ -266,6 +309,14 @@ export function DietPlan({
         error={regenError}
         onConfirm={handleRegenerateConfirm}
         onClose={() => setRegenOpen(false)}
+      />
+
+      <DishPickerSheet
+        target={pickerTarget}
+        busy={pickerBusy}
+        onConfirmAdd={handleConfirmAdd}
+        onConfirmSwap={handleConfirmSwap}
+        onClose={() => setPickerTarget(null)}
       />
 
       <p className="disclaimer">{DISCLAIMER}</p>

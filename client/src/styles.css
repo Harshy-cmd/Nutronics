@@ -333,3 +333,64 @@ ol.crumb{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:
   .diet-photo-lg{width:96px;height:96px}
   .diet-totals-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Add / Swap Dishes Sheet (Stage 4: Modal on desktop, Bottom sheet on mobile) */
+.diet-sheet-backdrop{position:fixed;inset:0;background:rgba(19,44,40,.52);z-index:60;display:grid;place-items:center;padding:20px}
+.diet-sheet{background:#fff;width:min(760px,100%);max-height:88vh;border-radius:20px;box-shadow:0 24px 60px rgba(14,42,35,.28);display:flex;flex-direction:column;overflow:hidden}
+.diet-sheet-handle{display:none}
+.diet-sheet-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:20px 22px 12px}
+.diet-sheet-head h2{font:700 20px Manrope,sans-serif;color:var(--ink);margin:0}
+.diet-sheet-head p{margin:4px 0 0;font-size:13px;color:#4a635d}
+.diet-sheet-close{min-width:44px;min-height:44px;border:1px solid #dfeae4;background:#fff;border-radius:10px;color:#3d5650;display:grid;place-items:center;flex-shrink:0}
+.diet-sheet-close:hover{background:#f3f8f5}
+
+.diet-sheet-controls{padding:0 22px 14px;display:grid;gap:12px;border-bottom:1px solid #eef3f0}
+.diet-sheet-search-wrap{position:relative;display:flex;align-items:center}
+.diet-sheet-search-icon{position:absolute;left:14px;color:#4a635d;pointer-events:none}
+.diet-sheet-search{width:100%;height:44px;border:1px solid #d5e2dc;border-radius:11px;padding:0 14px 0 40px;font-size:14px;color:var(--ink);background:#fff}
+.diet-sheet-search:focus{outline:2px solid var(--teal);outline-offset:1px;border-color:var(--teal)}
+.diet-sheet-filters{display:flex;gap:8px;flex-wrap:wrap}
+.diet-filter-chip{min-height:44px;padding:0 16px;border-radius:999px;border:1px solid #d5e4dd;background:#fff;color:var(--ink);font-size:13px;font-weight:600}
+.diet-filter-chip:hover{background:#f3f9f6}
+.diet-filter-chip.active{background:var(--deep);border-color:var(--deep);color:#fff}
+
+.diet-sheet-body{flex:1;overflow-y:auto;padding:16px 22px}
+.diet-sheet-empty{padding:40px 16px;text-align:center;color:#4a635d;font-size:13px}
+.diet-picker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.diet-picker-card{text-align:left;background:#fff;border:1.5px solid #e1ebe6;border-radius:14px;padding:10px;display:grid;gap:8px;align-content:start;transition:border-color .15s,box-shadow .15s}
+.diet-picker-card:hover{border-color:#9cc2b2}
+.diet-picker-card.selected{border-color:var(--deep);box-shadow:0 0 0 1px var(--deep);background:#fbfefd}
+.diet-picker-card:focus-visible,.diet-filter-chip:focus-visible,.diet-sheet-close:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.diet-picker-card-media{position:relative}
+.diet-picker-check{position:absolute;top:6px;right:6px;width:24px;height:24px;border-radius:50%;background:var(--deep);color:#fff;display:grid;place-items:center;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+.diet-picker-card-content{display:grid;gap:3px;min-width:0}
+.diet-picker-card-content b{font-size:13px;color:var(--ink);line-height:1.3}
+.diet-picker-portion{font-size:11px;color:#4a635d}
+.diet-picker-kcal{font-size:12px;color:#3d5650;font-weight:600}
+.diet-picker-badges{display:flex;flex-wrap:wrap;gap:5px;margin-top:4px}
+.diet-picker-badge{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px}
+.diet-picker-badge.added,.diet-picker-badge.tag{background:#e7f5ee;color:#0f584e}
+.diet-picker-badge.warning.warning{background:#fef5e0;color:#6e4909}
+.diet-picker-badge.warning.danger{background:#fcebe9;color:#93251a}
+
+.diet-sheet-footer{border-top:1px solid #e7eeeb;background:#fff;padding:14px 22px 18px;display:grid;gap:10px}
+.diet-sheet-footer-title{font-size:13px;font-weight:700;color:var(--ink)}
+.diet-sheet-footer-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.diet-sheet-summary-cells{display:grid;grid-template-columns:repeat(5,minmax(58px,1fr));gap:8px;flex:1;min-width:260px}
+.diet-sheet-stat{background:#f4f8f6;border-radius:10px;padding:8px 10px;display:grid;gap:2px}
+.diet-sheet-stat b{font-size:13px;color:var(--ink)}
+.diet-sheet-stat small{font-size:11px;color:#4a635d}
+.diet-sheet-confirm{min-height:44px;border-radius:11px;background:var(--deep);padding:0 18px;font-size:13px;white-space:nowrap}
+
+@media(max-width:720px){
+  .diet-sheet-backdrop{padding:0;align-items:end}
+  .diet-sheet{width:100%;max-height:90vh;border-radius:20px 20px 0 0}
+  .diet-sheet-handle{display:block;width:40px;height:4px;border-radius:999px;background:#cedbd4;margin:10px auto 0}
+  .diet-sheet-head{padding:12px 16px 10px}
+  .diet-sheet-controls{padding:0 16px 12px}
+  .diet-sheet-body{padding:12px 16px}
+  .diet-picker-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .diet-sheet-footer{padding:12px 16px 16px}
+  .diet-sheet-summary-cells{grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
+  .diet-sheet-confirm{width:100%}
+}
