@@ -125,6 +125,21 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     return fetchMock;
   }
 
+  async function openFirstHistoryGroup(rootEl: HTMLElement) {
+    const historyBtn = rootEl.querySelector('[data-testid="open-history-button"]') as HTMLButtonElement | null;
+    if (!historyBtn) throw new Error("Missing open-history-button");
+    await act(async () => {
+      historyBtn.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    const groupBtn = rootEl.querySelector('[data-testid="history-group-item"]') as HTMLButtonElement | null;
+    if (!groupBtn) throw new Error("Missing history-group-item");
+    await act(async () => {
+      groupBtn.click();
+      await new Promise((r) => setTimeout(r, 30));
+    });
+  }
+
   it("renders history question/answer pairs with each valid trust label", async () => {
     const history: AssistantHistoryMessage[] = [
       {
@@ -170,10 +185,11 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     await act(async () => {
       root.render(<Assistant />);
     });
-    // Wait for consent + history fetch to resolve
+    // Wait for consent fetch to resolve, then open History lazily
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 40));
     });
+    await openFirstHistoryGroup(container);
 
     const text = container.innerHTML;
     expect(text).toContain("How much protein in an egg?");
@@ -212,8 +228,9 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
       root.render(<Assistant />);
     });
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 40));
     });
+    await openFirstHistoryGroup(container);
 
     const turn = container.querySelector('[data-testid="chat-turn-legacy-1"]');
     expect(turn).not.toBeNull();
@@ -591,8 +608,9 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
       root.render(<Assistant />);
     });
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 40));
     });
+    await openFirstHistoryGroup(container);
 
     // Check that the plain-text notice is rendered
     expect(container.textContent).toContain(
@@ -728,8 +746,9 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
       root.render(<Assistant />);
     });
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 40));
     });
+    await openFirstHistoryGroup(container);
 
     const assistantBubble = container.querySelector('[data-testid="assistant-bubble"]');
     expect(assistantBubble).not.toBeNull();
@@ -772,8 +791,9 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
       root.render(<Assistant />);
     });
     await act(async () => {
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 40));
     });
+    await openFirstHistoryGroup(container);
 
     const historyBubble = container.querySelector('[data-testid="assistant-bubble"]');
     expect(historyBubble).not.toBeNull();
@@ -797,5 +817,59 @@ describe("Assistant Chat Component (Step 5 Overhaul)", () => {
     expect(liveBubble.textContent).toContain("Offline guidance");
     expect(liveBubble.textContent).toContain("Safety guidance");
     expect(liveBubble.querySelector(".trust-badge")).toBeNull();
+  });
+
+  it("shows warm welcome with first name on mount without auto-loading history, lazily loads on History click, and resets on New chat", async () => {
+    const fetchMock = setupFetchMock({ history: [] });
+
+    await act(async () => {
+      root.render(<Assistant data={{ user: { name: "Aarav Sharma" } }} />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    });
+
+    // Welcome state + 4 starter prompt cards rendered; /history NOT called on mount
+    expect(container.querySelector('[data-testid="assistant-welcome"]')?.textContent).toContain(
+      "Hi Aarav, I'm Nutronics AI"
+    );
+    expect(container.querySelectorAll('[data-testid="suggestion-chips"] button').length).toBe(4);
+    const historyCallsBefore = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith("/api/patient/assistant/history")
+    ).length;
+    expect(historyCallsBefore).toBe(0);
+
+    // Click History -> lazily fetches /history and shows empty state
+    const historyBtn = container.querySelector('[data-testid="open-history-button"]') as HTMLButtonElement;
+    await act(async () => {
+      historyBtn.click();
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    const historyCallsAfter = fetchMock.mock.calls.filter(([url]) =>
+      String(url).endsWith("/api/patient/assistant/history")
+    ).length;
+    expect(historyCallsAfter).toBe(1);
+    expect(container.querySelector('[data-testid="history-empty"]')?.textContent).toContain(
+      "No past chats yet"
+    );
+
+    // Send a message, then click New chat -> resets to welcome state
+    const textarea = container.querySelector("textarea#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('button[data-testid="send-question-button"]') as HTMLButtonElement;
+    act(() => {
+      setInputValue(textarea, "Is ragi good for weight loss?");
+    });
+    await act(async () => {
+      sendBtn.click();
+      await new Promise((r) => setTimeout(r, 60));
+    });
+    expect(container.querySelector('[data-testid="assistant-welcome"]')).toBeNull();
+
+    const newChatBtn = container.querySelector('[data-testid="new-chat-button"]') as HTMLButtonElement;
+    await act(async () => {
+      newChatBtn.click();
+      await new Promise((r) => setTimeout(r, 40));
+    });
+    expect(container.querySelector('[data-testid="assistant-welcome"]')).not.toBeNull();
   });
 });

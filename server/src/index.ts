@@ -24,6 +24,10 @@ import { attachRoutes } from './routes.js';
 import { createAssistantRouter, type AssistantRouterOptions } from './routes/assistant.js';
 import { GeminiProvider } from './services/llm/geminiProvider.js';
 import { consentRouter } from './routes/consent.js';
+import {
+  createPatientHealthRecordsRouter,
+  createSharedHealthRecordsRouter,
+} from './routes/healthRecords.js';
 import { downloadRecordObject } from './services/recordStorageService.js';
 import { escapeCsvCell } from './utils/csv.js';
 import { chatRepository } from './db/repositories/chatRepository.js';
@@ -70,6 +74,9 @@ app.get('/api/health', (_req, res) =>
 
 // Mount dedicated auth routes (register, login, google, refresh, logout, forgot-password, reset-password, me)
 app.use('/api/auth', authRouter);
+
+// Expiring, revocable health-record share links (tokenized access, no patient session required)
+app.use('/api/shared/health-records', createSharedHealthRecordsRouter());
 
 // Patient routes
 app.use('/api/patient', auth, roles('PATIENT'));
@@ -233,6 +240,7 @@ if (!assistantOptions?.provider && process.env.AI_ENABLED === 'true') {
 }
 app.use('/api/patient/assistant', createAssistantRouter(assistantOptions));
 app.use('/api/patient/consent', consentRouter);
+app.use('/api/patient/health-records', createPatientHealthRecordsRouter());
 
 app.get('/api/patient/records', (req, res) =>
   res.json({

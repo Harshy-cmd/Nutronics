@@ -567,6 +567,66 @@ export function runAdditiveMigrationsFollowUp(targetDb: typeof db = db) {
 
 runAdditiveMigrationsFollowUp(db);
 
+export function runHealthRecordsMigrations(targetDb: typeof db = db) {
+  targetDb.exec(`
+    CREATE TABLE IF NOT EXISTS health_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL CHECK(category IN ('lab_report', 'prescription', 'imaging', 'vaccine', 'insurance', 'other')),
+      record_date TEXT NOT NULL,
+      doctor_name TEXT NOT NULL DEFAULT '',
+      tags TEXT NOT NULL DEFAULT '[]',
+      notes TEXT NOT NULL DEFAULT '',
+      file_path TEXT NOT NULL,
+      preview_path TEXT DEFAULT NULL,
+      mime_type TEXT NOT NULL,
+      size_bytes INTEGER NOT NULL DEFAULT 0,
+      page_count INTEGER NOT NULL DEFAULT 1,
+      starred INTEGER NOT NULL DEFAULT 0,
+      extracted_values TEXT DEFAULT NULL,
+      legacy_record_id INTEGER DEFAULT NULL,
+      deleted_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS health_record_shares (
+      id TEXT PRIMARY KEY,
+      record_id INTEGER NOT NULL,
+      user_id TEXT NOT NULL,
+      token_hash TEXT UNIQUE NOT NULL,
+      recipient_label TEXT NOT NULL DEFAULT 'Doctor',
+      expires_at TEXT NOT NULL,
+      revoked_at TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(record_id) REFERENCES health_records(id) ON DELETE CASCADE,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS health_record_share_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      share_id TEXT NOT NULL,
+      record_id INTEGER NOT NULL,
+      accessed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      ip_address TEXT DEFAULT NULL,
+      user_agent TEXT DEFAULT NULL,
+      action TEXT NOT NULL DEFAULT 'view',
+      FOREIGN KEY(share_id) REFERENCES health_record_shares(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_health_records_user_active ON health_records(user_id, deleted_at, record_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_health_records_user_cat ON health_records(user_id, category);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_health_records_legacy ON health_records(user_id, legacy_record_id) WHERE legacy_record_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_health_record_shares_record ON health_record_shares(record_id, revoked_at);
+    CREATE INDEX IF NOT EXISTS idx_health_record_shares_token ON health_record_shares(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_health_record_share_logs_share ON health_record_share_logs(share_id, accessed_at DESC);
+  `);
+}
+
+runHealthRecordsMigrations(db);
+
 export const pool = {
   query: async () => ({ rows: [] }),
 };

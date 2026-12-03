@@ -16,6 +16,7 @@ import {
 } from "../nutrition/numberValidator.js";
 import { classifyIntent } from "./intentClassifier.js";
 import { getScopeRefusalResponse } from "./scopeGate.js";
+import { buildFollowUpSuggestions } from "./suggestions.js";
 import {
   checkHighRisk,
   HIGH_RISK_FOOD_ADVICE_PATTERNS,
@@ -254,6 +255,28 @@ export class AssistantOrchestrator {
    * Main Assistant Message Processor
    */
   async processMessage(request: AssistantRequest): Promise<AssistantResponse> {
+    const response = await this.executeProcessMessage(request);
+    const allowContext = canSendPatientContext(request.userId);
+    const conditions = allowContext ? userRepository.getById(request.userId)?.conditions || [] : [];
+    const askedQuestions = (request.history || [])
+      .filter((m) => m.role === "user")
+      .map((m) => m.content);
+
+    return {
+      ...response,
+      suggestions: buildFollowUpSuggestions({
+        modelSuggestions: response.suggestions,
+        userMessage: request.message,
+        replyText: response.replyText,
+        replyKind: response.replyKind,
+        intent: response.intent,
+        conditions,
+        askedQuestions,
+      }),
+    };
+  }
+
+  private async executeProcessMessage(request: AssistantRequest): Promise<AssistantResponse> {
     const { userId, message, history = [] } = request;
     const provider = request.provider || this.defaultProvider;
 
@@ -928,6 +951,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         reviewReasons: requiresDoctorReview ? Array.from(new Set(reviewReasons)) : undefined,
         executionStatus: strippedUnverifiedValues ? "UNGROUNDED_REJECTED" : "SUCCESS",
         validationIssues: strippedValidationIssues,
+        suggestions: parsedSynthesis.suggestedFollowUps,
         safetyRuleId,
         toolEvidence: toolGroundTruths.map((gt) => ({
           foodId: gt.foodId,

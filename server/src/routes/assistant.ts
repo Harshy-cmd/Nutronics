@@ -7,6 +7,7 @@ import { db } from "../db/schema.js";
 import { DISCLAIMER } from "../services/aiEngine.js";
 import type { LLMProvider } from "../services/llm/types.js";
 import { computeAssistantTags, type AssistantMessage, type TrustLabel } from "../services/assistant/types.js";
+import { buildFollowUpSuggestions } from "../services/assistant/suggestions.js";
 
 const askSchema = z
   .object({
@@ -111,6 +112,12 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
             intent: "high_risk_medical",
             language: emergency.language,
             replyKind: "EMERGENCY",
+            suggestions: buildFollowUpSuggestions({
+              userMessage: message,
+              replyText,
+              replyKind: "EMERGENCY",
+              intent: "high_risk_medical",
+            }),
           });
         }
       } else {
@@ -241,6 +248,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         intent: response.intent,
         language: response.language,
         replyKind: response.replyKind,
+        suggestions: response.suggestions,
       });
     } catch (err) {
       console.error("[ASSISTANT_ROUTE_ERROR] Processing failed (content-free status 500)");

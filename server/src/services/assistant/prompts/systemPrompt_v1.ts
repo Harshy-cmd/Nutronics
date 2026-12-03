@@ -52,9 +52,10 @@ export const PASS2_SAFETY_INSTRUCTIONS = `SAFETY AND FORMAT INSTRUCTIONS:
 {
   "replyText": "direct, warm clinical dietary response",
   "referencedFoodIds": ["list", "of", "food_ids"],
-  "suggestedFollowUps": ["up to 3 follow-up questions"],
+  "suggestedFollowUps": ["exactly 3 short in-scope follow-up questions under 70 chars each"],
   "trustLabel": "AI-generated" | "Needs review"
 }
+- For suggestedFollowUps: provide exactly 3 distinct, natural follow-up questions the patient might ask next based on their question, your reply, and their care profile. Each must be under 70 characters, in-scope for nutrition/diet, and must not repeat a question already asked.
 Important:
 - Return strictly valid JSON only. Do not use markdown backticks or commentary outside JSON.`;
 

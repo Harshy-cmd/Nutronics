@@ -85,6 +85,7 @@ export interface AssistantResponse {
   requiresDoctorReview: boolean;
   language: LanguageMode;
   intent: AssistantIntent;
+  suggestions?: string[];
   reviewReasons?: ReviewReasonCode[];
   executionStatus?: ExecutionStatus;
   safetyRuleId?: string | null;

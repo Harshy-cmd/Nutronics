@@ -1,7 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Sparkles, MessageCircle, ArrowRight, ShieldCheck, Info, Loader2 } from "lucide-react";
+import {
+  Sparkles,
+  ArrowRight,
+  ShieldCheck,
+  Info,
+  Loader2,
+  History,
+  Plus,
+  X,
+  Utensils,
+  Soup,
+  Pill,
+  GlassWater,
+  Camera,
+  Mic,
+  Star,
+} from "lucide-react";
 import { api } from "../api";
-import { Card } from "../components/Card";
 import { TrustBadge } from "../components/TrustBadge";
 import { TagPill } from "../components/TagPill";
 import { CareTeamNotice } from "../components/CareTeamNotice";
@@ -18,6 +33,15 @@ import {
   type TrustLabel,
 } from "../types";
 
+export interface SwapComparisonData {
+  title: string;
+  currentLabel: string;
+  currentBullets: string[];
+  recommendedLabel: string;
+  recommendedBullets: string[];
+  tip?: string;
+}
+
 export interface ChatMessage {
   id: string;
   question: string;
@@ -30,6 +54,157 @@ export interface ChatMessage {
   requiresDoctorReview?: boolean;
   isPending?: boolean;
   isError?: boolean;
+  swapComparison?: SwapComparisonData | null;
+}
+
+export interface StarterPromptCard {
+  id: string;
+  title: string;
+  tag: string;
+  prompt: string;
+  icon: "bowl" | "plate" | "pill" | "water";
+}
+
+export const WELCOME_STARTER_CARDS: StarterPromptCard[] = [
+  {
+    id: "mango-diabetes",
+    title: "Can I eat mango with diabetes?",
+    tag: "Glycemic load guide",
+    prompt: "Can I eat mango with diabetes?",
+    icon: "bowl",
+  },
+  {
+    id: "idli-swap",
+    title: "Low-sodium swap for idli",
+    tag: "Healthy meal swap",
+    prompt: "Low-sodium swap for idli",
+    icon: "plate",
+  },
+  {
+    id: "metformin-timing",
+    title: "When should I take Metformin?",
+    tag: "Medication timing",
+    prompt: "When should I take Metformin?",
+    icon: "pill",
+  },
+  {
+    id: "hydration-guide",
+    title: "Daily hydration guide",
+    tag: "Kidney-friendly care",
+    prompt: "Daily hydration guide",
+    icon: "water",
+  },
+];
+
+export const STARTER_SUGGESTIONS = WELCOME_STARTER_CARDS.slice(0, 3).map(
+  (c) => c.prompt
+);
+
+export interface HistoryConversationGroup {
+  id: string;
+  dateLabel: string;
+  title: string;
+  messages: ChatMessage[];
+}
+
+function groupHistoryMessages(
+  items: AssistantHistoryMessage[]
+): HistoryConversationGroup[] {
+  if (!items || items.length === 0) return [];
+  const mapped: ChatMessage[] = items.map((m) => ({
+    id: m.id,
+    question: m.question,
+    answer: m.answer,
+    trustLabel: parseTrustLabel(m.trustLabel),
+    tags: Array.isArray(m.tags) ? m.tags : [],
+    replyKind: m.replyKind || null,
+    offlineGuidance: Boolean(m.offlineGuidance),
+    reviewState: m.reviewState || "NONE",
+    requiresDoctorReview: Boolean(m.requiresDoctorReview),
+  }));
+
+  const byDate = new Map<string, ChatMessage[]>();
+  mapped.forEach((msg, idx) => {
+    const rawAny = items[idx] as any;
+    const rawDate = rawAny?.createdAt || rawAny?.created_at;
+    let dateLabel = "Saved conversations";
+    if (typeof rawDate === "string" && rawDate.trim()) {
+      const parsed = new Date(rawDate);
+      if (!Number.isNaN(parsed.getTime())) {
+        dateLabel = parsed.toLocaleDateString("en-IN", {
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+        });
+      }
+    }
+    const group = byDate.get(dateLabel) || [];
+    group.push(msg);
+    byDate.set(dateLabel, group);
+  });
+
+  return Array.from(byDate.entries()).map(([dateLabel, msgs], idx) => ({
+    id: `hist-group-${idx}`,
+    dateLabel,
+    title: msgs[0]?.question || "Past conversation",
+    messages: msgs,
+  }));
+}
+
+function StarterIcon({ type }: { type: StarterPromptCard["icon"] }) {
+  const cls = "w-5 h-5 text-[#0F5D4B]";
+  switch (type) {
+    case "bowl":
+      return <Utensils className={cls} aria-hidden="true" />;
+    case "plate":
+      return <Soup className={cls} aria-hidden="true" />;
+    case "pill":
+      return <Pill className={cls} aria-hidden="true" />;
+    case "water":
+      return <GlassWater className={cls} aria-hidden="true" />;
+  }
+}
+
+function SwapComparisonCard({ data }: { data: SwapComparisonData }) {
+  return (
+    <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 my-2 shadow-sm">
+      <div className="font-semibold text-sm text-[#0F5D4B] mb-3">
+        {data.title}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="bg-[#F8FAFC] border border-slate-100 rounded-lg p-3 space-y-1.5">
+          <div className="text-xs font-semibold text-slate-700">
+            {data.currentLabel}
+          </div>
+          <ul className="text-xs text-slate-600 space-y-1 list-disc list-inside m-0 p-0">
+            {data.currentBullets.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </div>
+        <div className="bg-[#F0FDF4] border border-teal-200 rounded-lg p-3 space-y-1.5">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#EBF7F2] text-[#0F5D4B]">
+            <Star size={11} className="fill-[#0F5D4B]" aria-hidden="true" />
+            Recommended
+          </span>
+          <div className="text-xs font-semibold text-[#0F5D4B]">
+            {data.recommendedLabel}
+          </div>
+          <ul className="text-xs text-slate-700 space-y-1 list-disc list-inside m-0 p-0">
+            {data.recommendedBullets.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </div>
+      </div>
+      {data.tip && (
+        <div className="mt-3 bg-[#F8FAFC] border border-slate-100 rounded-lg px-3 py-2 text-xs text-slate-600">
+          <span className="font-semibold text-slate-700">Tip: </span>
+          {data.tip}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Assistant({
@@ -43,49 +218,84 @@ export function Assistant({
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [suggestions, setSuggestions] = useState<string[]>(STARTER_SUGGESTIONS);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [composerHint, setComposerHint] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyGroups, setHistoryGroups] = useState<HistoryConversationGroup[]>([]);
+  const [viewingHistory, setViewingHistory] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const feedEndRef = useRef<HTMLDivElement>(null);
   const userLang = data?.user?.settings?.language;
+  const firstName =
+    typeof data?.user?.name === "string" && data.user.name.trim()
+      ? data.user.name.trim().split(/\s+/)[0]
+      : null;
+  const userConditions: string[] = Array.isArray(data?.user?.conditions)
+    ? data.user.conditions
+    : [];
+  const profileLabel =
+    userConditions.length > 0
+      ? `Personalized to your ${userConditions[0]} Care Profile`
+      : "Personalized to your Care Profile";
   const strings = getAssistantStrings(userLang);
   const consent = useConsent();
 
-  // Load chat history on mount
   useEffect(() => {
-    let isMounted = true;
-    async function loadHistory() {
-      try {
-        const res = await api<{ messages: AssistantHistoryMessage[] }>(
-          "/patient/assistant/history"
-        );
-        if (isMounted && res?.messages && Array.isArray(res.messages)) {
-          const loaded: ChatMessage[] = res.messages.map((m) => {
-            const isOffline = Boolean(m.offlineGuidance);
-            return {
-              id: m.id,
-              question: m.question,
-              answer: m.answer,
-              // Invariant: never compute, default or upgrade trust label client-side; preserve server label (including Needs review offline)
-              trustLabel: parseTrustLabel(m.trustLabel),
-              tags: Array.isArray(m.tags) ? m.tags : [],
-              replyKind: m.replyKind || null,
-              offlineGuidance: isOffline,
-              reviewState: m.reviewState || "NONE",
-              requiresDoctorReview: Boolean(m.requiresDoctorReview),
-            };
-          });
-          setMessages(loaded);
-        }
-      } catch {
-        // Fallback silently if history unavailable; user can still ask questions
-      }
+    if (messages.length > 0 && feedEndRef.current?.scrollIntoView) {
+      feedEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
     }
-    loadHistory();
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  }, [messages.length, submitting]);
+
+  const fetchHistoryOnDemand = async () => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const res = await api<{ messages: AssistantHistoryMessage[] }>(
+        "/patient/assistant/history"
+      );
+      const list = Array.isArray(res?.messages) ? res.messages : [];
+      setHistoryGroups(groupHistoryMessages(list));
+    } catch {
+      setHistoryError("Could not load past chats right now.");
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  const handleToggleHistory = () => {
+    const nextOpen = !historyOpen;
+    setHistoryOpen(nextOpen);
+    if (nextOpen) {
+      void fetchHistoryOnDemand();
+    }
+  };
+
+  const handleNewChat = () => {
+    setMessages([]);
+    setConversationId(null);
+    setViewingHistory(false);
+    setHistoryOpen(false);
+    setQuestion("");
+    setSuggestions(STARTER_SUGGESTIONS);
+    setAnnouncement("Started a new chat");
+    setTimeout(() => {
+      inputRef.current?.focus();
+    }, 30);
+  };
+
+  const handleOpenHistoryGroup = (group: HistoryConversationGroup) => {
+    setMessages(group.messages);
+    setConversationId(null);
+    setViewingHistory(true);
+    setHistoryOpen(false);
+    setAnnouncement(`Opened past conversation: ${group.title}`);
+  };
 
   const handleSend = async (customQ?: string) => {
     const raw = customQ ?? question;
@@ -93,10 +303,10 @@ export function Assistant({
     if (!q || submitting || consent.isBlocked) return;
     if (q.length > 2000) return;
 
+    setComposerHint(null);
     setSubmitting(true);
     const tempId = "pending-" + Date.now();
 
-    // Optimistic user bubble + pending assistant state
     const optimisticMessage: ChatMessage = {
       id: tempId,
       question: q,
@@ -148,10 +358,18 @@ export function Assistant({
       );
 
       setAnnouncement(`Assistant answered: ${replyText.slice(0, 100)}`);
+      if (Array.isArray(res.suggestions) && res.suggestions.length === 3) {
+        setSuggestions(res.suggestions);
+      } else {
+        setSuggestions(STARTER_SUGGESTIONS);
+      }
       if (refresh) refresh();
     } catch (err: any) {
-      const is429 = err?.status === 429 || String(err?.message || "").includes("429");
+      const is429 =
+        err?.status === 429 || String(err?.message || "").includes("429");
       const errorMessage = is429 ? strings.rateLimitError : strings.genericError;
+
+      setSuggestions((prev) => (prev.length === 3 ? prev : STARTER_SUGGESTIONS));
 
       setMessages((prev) =>
         prev.map((item) =>
@@ -208,251 +426,564 @@ export function Assistant({
         {announcement}
       </div>
 
-      {/* Intro Header */}
-      <div className="assistant-intro">
-        <span className="ai-avatar">
-          <Sparkles aria-hidden="true" />
-        </span>
-        <div>
-          <b>A little clarity, whenever you need it.</b>
-          <p>
-            Ask about a food, a meal swap, or medicine timing. New guidance may
-            need your doctor's review.
-          </p>
-        </div>
-      </div>
+      {/* Main Chat Window Workspace */}
+      <section
+        className="flex flex-col bg-[#F9FBF9] border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden min-h-[680px]"
+        data-testid="assistant-workspace"
+      >
+        {/* Top Workspace Bar: History, New Chat & Consent Status */}
+        <div className="px-4 sm:px-6 pt-4 pb-3 bg-white/80 backdrop-blur-sm border-b border-slate-100 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleToggleHistory}
+                aria-expanded={historyOpen}
+                data-testid="open-history-button"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[#0F5D4B] hover:bg-[#EBF7F2] hover:border-[#8BC5B2] transition-colors"
+              >
+                <History size={14} aria-hidden="true" />
+                History
+              </button>
+              <button
+                type="button"
+                onClick={handleNewChat}
+                data-testid="new-chat-button"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[#0F5D4B] hover:bg-[#EBF7F2] hover:border-[#8BC5B2] transition-colors"
+              >
+                <Plus size={14} aria-hidden="true" />
+                New chat
+              </button>
+              {viewingHistory && (
+                <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full">
+                  Viewing past conversation (read-only)
+                </span>
+              )}
+            </div>
 
-      {/* Persistent AI-Off Banner (when declined/revoked) */}
-      {consent.showAiOffBanner && (
-        <div
-          className="ai-off-banner mb-4 p-4 rounded-xl bg-slate-100 border border-slate-300 text-slate-800 flex items-center justify-between gap-3 flex-wrap"
-          role="status"
-          data-testid="ai-off-banner"
-        >
-          <div className="flex items-center gap-2.5">
-            <Info size={18} className="text-slate-600 shrink-0" aria-hidden="true" />
-            <p className="text-xs sm:text-sm font-medium m-0">
-              {strings.aiOffBannerText}
-            </p>
+            {/* Consent Granted Status Strip with Revocation Option */}
+            {consent.isGranted && (
+              <div className="consent-status-strip flex items-center gap-2 text-xs flex-wrap">
+                <span className="inline-flex items-center gap-1.5 text-[#0F5D4B] font-medium bg-[#EBF7F2] px-2.5 py-1 rounded-full">
+                  <ShieldCheck size={14} aria-hidden="true" />
+                  <span>{strings.consentBadgeGranted}</span>
+                </span>
+                {!confirmWithdraw ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmWithdraw(true)}
+                    className="text-xs text-slate-500 hover:text-red-700 underline focus-visible:ring-2 focus-visible:ring-teal-600 rounded px-1"
+                  >
+                    {strings.withdrawConsentButton}
+                  </button>
+                ) : (
+                  <div
+                    className="flex items-center gap-2 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg flex-wrap"
+                    role="alert"
+                  >
+                    <span className="text-amber-900 font-medium text-[11px]">
+                      {strings.withdrawConfirmPrompt}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={consent.saving}
+                        onClick={async () => {
+                          await consent.withdrawConsent();
+                          setConfirmWithdraw(false);
+                        }}
+                        className="text-[11px] py-1 px-2.5 bg-red-600 hover:bg-red-700 text-white rounded font-bold"
+                      >
+                        {consent.saving
+                          ? strings.withdrawingButton
+                          : strings.withdrawConfirmYes}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={consent.saving}
+                        onClick={() => setConfirmWithdraw(false)}
+                        className="text-[11px] py-1 px-2 rounded bg-white border border-slate-200 text-slate-700 font-medium"
+                      >
+                        {strings.withdrawConfirmCancel}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={consent.openModal}
-            className="button primary text-xs py-1.5 px-3 rounded-lg bg-teal text-white hover:bg-deep font-semibold whitespace-nowrap focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:outline-none"
-          >
-            {strings.turnOnAiButton}
-          </button>
-        </div>
-      )}
 
-      {/* Consent Granted Status Strip with Revocation Option */}
-      {consent.isGranted && (
-        <div className="consent-status-strip mb-3 flex items-center justify-between text-xs text-muted flex-wrap gap-2">
-          <span className="flex items-center gap-1.5 text-teal font-medium">
-            <ShieldCheck size={15} aria-hidden="true" />
-            <span>{strings.consentBadgeGranted}</span>
-          </span>
-          {!confirmWithdraw ? (
-            <button
-              type="button"
-              onClick={() => setConfirmWithdraw(true)}
-              className="text-xs text-muted hover:text-red-700 underline focus-visible:ring-2 focus-visible:ring-teal-600 rounded px-1"
-            >
-              {strings.withdrawConsentButton}
-            </button>
-          ) : (
+          {/* Dismissible Soft Mint Alert Banner */}
+          {!bannerDismissed && (
             <div
-              className="flex items-center gap-2 bg-amber-50 border border-amber-200 p-2 rounded-lg flex-wrap"
-              role="alert"
+              className="bg-[#EBF7F2] border-l-4 border-[#0F5D4B] rounded-lg p-3 text-sm flex items-start gap-3"
+              role="note"
+              data-testid="assistant-top-banner"
             >
-              <span className="text-amber-900 font-medium">
-                {strings.withdrawConfirmPrompt}
-              </span>
-              <div className="flex items-center gap-2">
+              <Sparkles
+                size={18}
+                className="text-[#0F5D4B] shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <p className="text-xs sm:text-sm text-[#0F5D4B] m-0 flex-1 leading-relaxed">
+                <strong className="font-semibold">
+                  A little clarity, whenever you need it.
+                </strong>{" "}
+                <span className="text-[#1b5e4e]">
+                  Ask about foods, meal swaps, or medication timing. New guidance
+                  may need your doctor&apos;s review.
+                </span>
+              </p>
+              <button
+                type="button"
+                aria-label="Dismiss banner"
+                onClick={() => setBannerDismissed(true)}
+                data-testid="dismiss-banner-button"
+                className="text-[#0F5D4B]/70 hover:text-[#0F5D4B] p-1 rounded-md transition-colors shrink-0"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Persistent AI-Off Banner (when declined/revoked) */}
+          {consent.showAiOffBanner && (
+            <div
+              className="ai-off-banner p-3.5 rounded-xl bg-slate-100 border border-slate-300 text-slate-800 flex items-center justify-between gap-3 flex-wrap"
+              role="status"
+              data-testid="ai-off-banner"
+            >
+              <div className="flex items-center gap-2.5">
+                <Info
+                  size={18}
+                  className="text-slate-600 shrink-0"
+                  aria-hidden="true"
+                />
+                <p className="text-xs sm:text-sm font-medium m-0">
+                  {strings.aiOffBannerText}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={consent.openModal}
+                className="text-xs py-1.5 px-3 rounded-lg bg-[#0F5D4B] text-white hover:bg-[#0a4437] font-semibold whitespace-nowrap transition-colors"
+              >
+                {strings.turnOnAiButton}
+              </button>
+            </div>
+          )}
+
+          {/* Lazy History Drawer / Panel */}
+          {historyOpen && (
+            <div
+              className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-sm space-y-2"
+              data-testid="history-panel"
+            >
+              <div className="flex items-center justify-between">
+                <b className="text-xs text-slate-800">Past conversations</b>
                 <button
                   type="button"
-                  disabled={consent.saving}
-                  onClick={async () => {
-                    await consent.withdrawConsent();
-                    setConfirmWithdraw(false);
-                  }}
-                  className="button primary text-xs py-1 px-2.5 bg-red-600 hover:bg-red-700 text-white rounded font-bold focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:outline-none"
+                  aria-label="Close history"
+                  onClick={() => setHistoryOpen(false)}
+                  className="text-slate-500 hover:text-slate-800 p-1 rounded"
                 >
-                  {consent.saving ? strings.withdrawingButton : strings.withdrawConfirmYes}
-                </button>
-                <button
-                  type="button"
-                  disabled={consent.saving}
-                  onClick={() => setConfirmWithdraw(false)}
-                  className="button subtle text-xs py-1 px-2.5 rounded font-medium focus-visible:ring-2 focus-visible:ring-teal-600 focus-visible:outline-none"
-                >
-                  {strings.withdrawConfirmCancel}
+                  <X size={14} aria-hidden="true" />
                 </button>
               </div>
+
+              {historyLoading && (
+                <div
+                  className="flex items-center gap-2 text-xs text-slate-600 py-2"
+                  role="status"
+                >
+                  <Loader2
+                    size={14}
+                    className="animate-spin"
+                    aria-hidden="true"
+                  />
+                  <span>Loading past chats…</span>
+                </div>
+              )}
+
+              {!historyLoading && historyError && (
+                <div
+                  className="flex items-center justify-between gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2"
+                  role="alert"
+                >
+                  <span>{historyError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchHistoryOnDemand()}
+                    className="underline font-semibold"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {!historyLoading && !historyError && historyGroups.length === 0 && (
+                <p
+                  className="text-xs text-slate-500 py-2 m-0"
+                  data-testid="history-empty"
+                >
+                  No past chats yet
+                </p>
+              )}
+
+              {!historyLoading && !historyError && historyGroups.length > 0 && (
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {historyGroups.map((group) => (
+                    <div key={group.id} className="space-y-1">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
+                        {group.dateLabel}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenHistoryGroup(group)}
+                        data-testid="history-group-item"
+                        className="w-full text-left p-2.5 rounded-lg bg-[#F9FBF9] border border-slate-200 hover:border-[#0F5D4B] transition-colors flex items-center justify-between gap-2"
+                      >
+                        <span className="text-xs font-medium text-slate-800 truncate">
+                          {group.title}
+                        </span>
+                        <span className="text-[11px] text-slate-500 shrink-0">
+                          {group.messages.length}{" "}
+                          {group.messages.length === 1 ? "turn" : "turns"}
+                        </span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
-      )}
 
-      {/* Main Chat Interface */}
-      <Card
-        title="Ask your nutrition assistant"
-        subtitle="Personalized to your care profile"
-        icon={MessageCircle}
-      >
+        {/* Scrollable Chat Viewport */}
         <div
-          className="chat-history space-y-4 max-h-[500px] overflow-y-auto pr-1"
+          className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 space-y-6"
           data-testid="chat-history"
         >
-          {messages.map((m) => (
-            <div className="chat-pair space-y-2" key={m.id} data-testid={`chat-turn-${m.id}`}>
-              {/* Optimistic User Bubble */}
-              <div
-                className="bubble user-bubble self-end ml-auto bg-emerald-50 text-emerald-950 p-3 rounded-xl max-w-[85%] text-xs leading-relaxed"
-                style={{ whiteSpace: "pre-wrap" }}
-                data-testid="user-bubble"
-              >
-                {m.question}
+          {/* STATE 1: EMPTY / WELCOME WORKSPACE */}
+          {messages.length === 0 && (
+            <div
+              className="flex flex-col items-center justify-center text-center py-6 sm:py-10 max-w-2xl mx-auto"
+              data-testid="assistant-welcome"
+            >
+              {/* Glowing Mint Avatar Illustration */}
+              <div className="relative mb-5">
+                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#EBF7F2] to-[#d2eee2] border border-[#8BC5B2]/40 shadow-sm flex items-center justify-center">
+                  <div className="w-11 h-11 rounded-2xl bg-[#0F5D4B] text-white flex items-center justify-center shadow-sm">
+                    <Sparkles size={22} aria-hidden="true" />
+                  </div>
+                </div>
+                <span
+                  className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-white border border-[#8BC5B2]/50 flex items-center justify-center text-[#0F5D4B] shadow-xs"
+                  aria-hidden="true"
+                >
+                  <Sparkles size={12} />
+                </span>
               </div>
 
-              {/* Pending Assistant Indicator */}
-              {m.isPending && (
-                <div
-                  className="bubble assistant-bubble bg-slate-50 border border-slate-200 text-slate-600 p-3 rounded-xl max-w-[85%] text-xs flex items-center gap-2"
-                  role="status"
-                  data-testid="assistant-loading-indicator"
-                >
-                  <Loader2 size={15} className="animate-spin text-teal-700 shrink-0" aria-hidden="true" />
-                  <span>{strings.assistantLoading}</span>
+              <h2 className="text-2xl sm:text-3xl font-semibold text-[#0F5D4B] tracking-tight m-0">
+                {firstName
+                  ? `Hi ${firstName}, I'm Nutronics AI`
+                  : "Hi there, I'm Nutronics AI"}
+              </h2>
+              <p className="text-gray-500 text-sm max-w-xl mx-auto mt-2.5 mb-8 leading-relaxed">
+                Ask about Indian foods, portion sizes, diabetes or
+                kidney-friendly swaps, hydration, and meal timing.
+              </p>
+
+              {/* Quick-Starter Prompt Cards (2x2 Grid) */}
+              <div className="w-full" data-testid="suggestion-chips">
+                <div className="text-xs tracking-wider uppercase text-gray-400 font-semibold mb-3">
+                  Try asking about:
                 </div>
-              )}
-
-              {/* Emergency Card Path */}
-              {!m.isPending && m.answer && m.replyKind === "EMERGENCY" && (
-                <div className="w-full">
-                  <EmergencyCard reply={m.answer} lang={userLang} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
+                  {WELCOME_STARTER_CARDS.map((card) => (
+                    <button
+                      key={card.id}
+                      type="button"
+                      disabled={submitting || consent.isBlocked}
+                      onClick={() => {
+                        if (!submitting && !consent.isBlocked) {
+                          void handleSend(card.prompt);
+                        }
+                      }}
+                      className="bg-white border border-[#E2E8F0] rounded-xl p-4 hover:border-teal-500 hover:shadow-md transition-all cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed group"
+                    >
+                      <div className="w-10 h-10 rounded-xl bg-[#EBF7F2] flex items-center justify-center shrink-0 group-hover:bg-[#d7efe5] transition-colors">
+                        <StarterIcon type={card.icon} />
+                      </div>
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="text-sm font-semibold text-slate-800 leading-snug">
+                          {card.title}
+                        </div>
+                        <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#EBF7F2] text-[#0F5D4B]">
+                          {card.tag}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
                 </div>
-              )}
-
-              {/* Standard Assistant Reply Path */}
-              {!m.isPending && m.answer && m.replyKind !== "EMERGENCY" && (
-                <div
-                  className="bubble assistant-bubble bg-slate-50 border border-slate-200 text-slate-800 p-3.5 rounded-xl max-w-[90%] text-xs leading-relaxed space-y-2.5"
-                  data-testid="assistant-bubble"
-                >
-                  <div style={{ whiteSpace: "pre-wrap" }} data-testid="assistant-reply-text">
-                    {m.answer}
-                  </div>
-
-                  {/* Trust Badge & Neutral Tags */}
-                  {(m.trustLabel || (m.tags && m.tags.length > 0)) && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      {m.reviewState !== "REJECTED" && m.trustLabel && (
-                        <TrustBadge label={m.trustLabel} lang={userLang} />
-                      )}
-                      {m.tags.map((tag) => (
-                        <TagPill key={tag} tag={tag} lang={userLang} />
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Care Team Notice (governed by server fields & consent state) */}
-                  <CareTeamNotice
-                    trustLabel={m.trustLabel}
-                    reviewState={m.reviewState}
-                    requiresDoctorReview={m.requiresDoctorReview}
-                    offlineGuidance={m.offlineGuidance}
-                    aiConsentOff={!consent.isGranted}
-                    lang={userLang}
-                  />
-                </div>
-              )}
+              </div>
             </div>
-          ))}
+          )}
+
+          {/* STATE 2: ACTIVE CONVERSATION FLOW */}
+          {messages.length > 0 && (
+            <div className="max-w-3xl mx-auto space-y-6">
+              {messages.map((m, idx) => {
+                const isLatest = idx === messages.length - 1;
+                return (
+                  <div
+                    className="space-y-4"
+                    key={m.id}
+                    data-testid={`chat-turn-${m.id}`}
+                  >
+                    {/* User Message (Right-aligned) */}
+                    <div className="flex justify-end">
+                      <div
+                        className="bg-[#E2F2ED] text-[#0F5D4B] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-relaxed max-w-[85%] sm:max-w-[70%] shadow-xs"
+                        style={{ whiteSpace: "pre-wrap" }}
+                        data-testid="user-bubble"
+                      >
+                        {m.question}
+                      </div>
+                    </div>
+
+                    {/* Pending Assistant Indicator */}
+                    {m.isPending && (
+                      <div className="flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-full bg-[#0F5D4B] text-white flex items-center justify-center shrink-0 mt-0.5">
+                          <Sparkles size={15} aria-hidden="true" />
+                        </div>
+                        <div
+                          className="bg-white border border-[#E2E8F0] text-slate-600 px-4 py-3 rounded-2xl rounded-tl-sm text-sm flex items-center gap-2.5 shadow-xs"
+                          role="status"
+                          data-testid="assistant-loading-indicator"
+                        >
+                          <Loader2
+                            size={16}
+                            className="animate-spin text-[#0F5D4B] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>{strings.assistantLoading}</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Emergency Card Path */}
+                    {!m.isPending && m.answer && m.replyKind === "EMERGENCY" && (
+                      <div className="w-full">
+                        <EmergencyCard reply={m.answer} lang={userLang} />
+                      </div>
+                    )}
+
+                    {/* Standard AI Message (Left-aligned) */}
+                    {!m.isPending && m.answer && m.replyKind !== "EMERGENCY" && (
+                      <div className="flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-full bg-[#0F5D4B] text-white flex items-center justify-center shrink-0 mt-1 shadow-xs">
+                          <Sparkles size={15} aria-hidden="true" />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-2.5">
+                          <div className="text-xs text-slate-500 font-medium px-0.5">
+                            <span className="text-[#0F5D4B] font-semibold">
+                              Nutronics AI
+                            </span>{" "}
+                            • {profileLabel}
+                          </div>
+
+                          <div
+                            className="bg-white border border-[#E2E8F0] text-slate-800 p-4 rounded-2xl rounded-tl-sm text-sm leading-relaxed space-y-3 shadow-xs"
+                            data-testid="assistant-bubble"
+                          >
+                            <div
+                              style={{ whiteSpace: "pre-wrap" }}
+                              data-testid="assistant-reply-text"
+                            >
+                              {m.answer}
+                            </div>
+
+                            {m.swapComparison && (
+                              <SwapComparisonCard data={m.swapComparison} />
+                            )}
+
+                            {/* Trust Badge & Neutral Tags */}
+                            {(m.trustLabel ||
+                              (m.tags && m.tags.length > 0)) && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                {m.reviewState !== "REJECTED" && m.trustLabel && (
+                                  <TrustBadge
+                                    label={m.trustLabel}
+                                    lang={userLang}
+                                  />
+                                )}
+                                {m.tags.map((tag) => (
+                                  <TagPill
+                                    key={tag}
+                                    tag={tag}
+                                    lang={userLang}
+                                  />
+                                ))}
+                              </div>
+                            )}
+
+                            {/* Care Team Notice */}
+                            <CareTeamNotice
+                              trustLabel={m.trustLabel}
+                              reviewState={m.reviewState}
+                              requiresDoctorReview={m.requiresDoctorReview}
+                              offlineGuidance={m.offlineGuidance}
+                              aiConsentOff={!consent.isGranted}
+                              lang={userLang}
+                            />
+                          </div>
+
+                          {/* Dynamic Follow-up Action Pills after latest reply */}
+                          {isLatest && !viewingHistory && (
+                            <div
+                              className="flex flex-wrap items-center gap-2 pt-1"
+                              data-testid="suggestion-chips"
+                            >
+                              {suggestions.map((suggestion) => (
+                                <button
+                                  key={suggestion}
+                                  type="button"
+                                  disabled={submitting || consent.isBlocked}
+                                  onClick={() => {
+                                    if (!submitting && !consent.isBlocked) {
+                                      void handleSend(suggestion);
+                                    }
+                                  }}
+                                  className="bg-white border border-[#E2E8F0] rounded-full px-3.5 py-1.5 text-xs font-medium text-[#0F5D4B] hover:bg-[#EBF7F2] hover:border-[#8BC5B2] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                >
+                                  {suggestion}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div ref={feedEndRef} />
+            </div>
+          )}
         </div>
 
-        {/* Suggestion Chips */}
-        <div className="suggestions flex flex-wrap gap-2 my-3">
-          {[
-            "Can I eat mango with diabetes?",
-            "Low-sodium breakfast swap for idli",
-            "When should I take Metformin?",
-          ].map((suggestion) => (
-            <button
-              key={suggestion}
-              type="button"
-              disabled={submitting || consent.isBlocked}
-              onClick={() => {
-                if (!submitting && !consent.isBlocked) {
-                  setQuestion(suggestion);
-                  handleSend(suggestion);
+        {/* Bottom Unified Chat Composer (Sticky) */}
+        <div className="px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-[#F9FBF9] via-[#F9FBF9] to-transparent">
+          <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-lg p-2.5 max-w-3xl mx-auto w-full">
+            {composerHint && (
+              <div className="px-2 pb-1.5 text-[11px] text-[#0F5D4B] font-medium">
+                {composerHint}
+              </div>
+            )}
+            <div className="flex items-end gap-2">
+              {/* Left Accessories */}
+              <div className="flex items-center gap-1 pb-0.5 shrink-0">
+                <button
+                  type="button"
+                  title="Snap meal/label"
+                  aria-label="Snap meal or label"
+                  onClick={() =>
+                    setComposerHint(
+                      "Meal photo scanning will be available soon — type your food name for now."
+                    )
+                  }
+                  className="p-2 rounded-lg text-slate-500 hover:text-[#0F5D4B] hover:bg-slate-100 transition-colors"
+                >
+                  <Camera size={18} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  title="Speak"
+                  aria-label="Speak your question"
+                  onClick={() =>
+                    setComposerHint(
+                      "Voice input is coming soon — please type your question below."
+                    )
+                  }
+                  className="p-2 rounded-lg text-slate-500 hover:text-[#0F5D4B] hover:bg-slate-100 transition-colors"
+                >
+                  <Mic size={18} aria-hidden="true" />
+                </button>
+              </div>
+
+              {/* Central Input */}
+              <label htmlFor="assistant-question-input" className="sr-only">
+                {strings.inputPlaceholder}
+              </label>
+              <textarea
+                ref={inputRef}
+                id="assistant-question-input"
+                rows={1}
+                maxLength={2000}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                disabled={submitting || consent.isBlocked}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSend();
+                  }
+                }}
+                placeholder={
+                  consent.isBlocked
+                    ? strings.chatBlockedPlaceholder
+                    : messages.length > 0
+                    ? "Ask a follow-up or try another swap..."
+                    : "Ask about a food, meal swap, or care plan..."
                 }
-              }}
-              className="text-xs px-3 py-1.5 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors disabled:opacity-50"
-            >
-              {suggestion}
-            </button>
-          ))}
-        </div>
+                aria-label={strings.inputPlaceholder}
+                aria-describedby="char-counter"
+                className="flex-1 py-2 px-1 border-0 bg-transparent focus:outline-none text-sm text-slate-800 placeholder:text-slate-400 leading-relaxed resize-none max-h-32 disabled:text-slate-400"
+              />
 
-        {/* Chat Input & Accessibility Controls */}
-        <div className="chat-input-container border-t pt-3 mt-2">
-          <div className="flex items-center justify-between text-[11px] text-slate-500 mb-1.5 px-1">
-            <label htmlFor="assistant-question-input" className="font-medium text-slate-600">
-              {strings.inputPlaceholder}
-            </label>
-            <span
-              id="char-counter"
-              className={remainingChars < 100 ? "text-amber-700 font-bold" : ""}
-              aria-live="polite"
-            >
-              {question.length} / 2000 {strings.charCounterLabel}
-            </span>
+              {/* Right Accessories: Counter & Send Button */}
+              <div className="flex items-center gap-2.5 pb-0.5 shrink-0">
+                <span
+                  id="char-counter"
+                  className={`text-[11px] tabular-nums ${
+                    remainingChars < 100
+                      ? "text-amber-700 font-bold"
+                      : "text-slate-400"
+                  }`}
+                  aria-live="polite"
+                >
+                  {question.length} / 2000
+                </span>
+                <button
+                  type="button"
+                  aria-label={strings.sendButtonLabel}
+                  onClick={() => void handleSend()}
+                  disabled={submitting || !question.trim() || consent.isBlocked}
+                  className="w-9 h-9 rounded-full bg-[#0F5D4B] hover:bg-[#0a4437] text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
+                  data-testid="send-question-button"
+                >
+                  {submitting ? (
+                    <Loader2
+                      size={16}
+                      className="animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <ArrowRight size={16} aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="chat-input flex gap-2 items-end">
-            <textarea
-              ref={inputRef}
-              id="assistant-question-input"
-              rows={2}
-              maxLength={2000}
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              disabled={submitting || consent.isBlocked}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  handleSend();
-                }
-              }}
-              placeholder={
-                consent.isBlocked
-                  ? strings.chatBlockedPlaceholder
-                  : strings.inputPlaceholder
-              }
-              aria-label={strings.inputPlaceholder}
-              aria-describedby="char-counter"
-              className="flex-1 p-2.5 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-600 text-xs sm:text-sm leading-relaxed resize-none disabled:bg-slate-100 disabled:text-slate-400"
-            />
-            <button
-              type="button"
-              aria-label={strings.sendButtonLabel}
-              onClick={() => handleSend()}
-              disabled={submitting || !question.trim() || consent.isBlocked}
-              className="button primary h-11 px-4 rounded-lg bg-teal-700 hover:bg-teal-800 text-white font-bold flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-              data-testid="send-question-button"
-            >
-              {submitting ? (
-                <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <ArrowRight size={16} aria-hidden="true" />
-              )}
-            </button>
-          </div>
+          <p className="text-xs text-gray-400 text-center mt-2 mb-0">
+            {DISCLAIMER}
+          </p>
         </div>
-      </Card>
-
-      <p className="disclaimer text-xs text-slate-500 mt-3">{DISCLAIMER}</p>
+      </section>
     </>
   );
 }

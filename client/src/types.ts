@@ -32,6 +32,7 @@ export interface AssistantAskResponse {
   intent: string;
   language: string;
   replyKind: string | null;
+  suggestions?: string[];
 }
 
 export interface AssistantHistoryMessage {
