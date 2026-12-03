@@ -5,13 +5,19 @@ export function ensurePatientStarterData(userId: string) {
   const one = (sql: string, ...args: any[]) => db.prepare(sql).get(...args) as any;
   const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args);
 
-  // 1. Ensure 7-day meal plan
+  // 1. Ensure 7-day meal plan (legacy `meals` + multi-dish `meal_items` / `meal_slots` / `diet_plans`)
   const mealCount = one('SELECT COUNT(*) c FROM meals WHERE user_id=?', userId)?.c || 0;
   if (mealCount === 0) {
     const addMeal = db.prepare(
-      "INSERT INTO meals(user_id,day,slot,food_id,status,doctor) VALUES(?,?,?,?,'VERIFIED','Dr. Priya Menon')"
+      "INSERT INTO meals(user_id,day,slot,food_id,status,doctor) VALUES(?,?,?,?,'PENDING',NULL)"
     );
-    const verifiedFoods = foods.filter((f: any) => f.calories && f.calories > 0);
+    const verifiedSqlFoods = db
+      .prepare("SELECT id FROM foods WHERE source = 'IFCT_RECIPE_ESTIMATE' AND calories > 0 ORDER BY id")
+      .all() as Array<{ id: string }>;
+    const verifiedFoods =
+      verifiedSqlFoods.length > 0
+        ? verifiedSqlFoods
+        : foods.filter((f: any) => f.calories && f.calories > 0);
     const pool = verifiedFoods.length > 0 ? verifiedFoods : foods;
 
     for (let day = 0; day < 7; day++) {
@@ -22,6 +28,25 @@ export function ensurePatientStarterData(userId: string) {
         }
       }
     }
+  }
+
+  const itemCount = one('SELECT COUNT(*) c FROM meal_items WHERE user_id=?', userId)?.c || 0;
+  if (itemCount === 0) {
+    const legacyMeals = db
+      .prepare('SELECT id, day, slot, food_id, status, doctor FROM meals WHERE user_id=? ORDER BY day, id')
+      .all(userId) as Array<{ id: number; day: number; slot: string; food_id: string; status: string; doctor: string | null }>;
+    const insertSlot = db.prepare('INSERT OR IGNORE INTO meal_slots(user_id, day, slot, eaten_at) VALUES(?,?,?,NULL)');
+    const insertItem = db.prepare(
+      'INSERT OR IGNORE INTO meal_items(user_id, day, slot, food_id, quantity, sort_order, status, doctor, legacy_meal_id) VALUES(?,?,?,?,1.0,0,?,?,?)'
+    );
+    for (const m of legacyMeals) {
+      insertSlot.run(userId, m.day, m.slot);
+      insertItem.run(userId, m.day, m.slot, m.food_id, m.status || 'PENDING', m.doctor ?? null, m.id);
+    }
+    db.prepare(
+      `INSERT OR IGNORE INTO diet_plans(id, user_id, source, status)
+       VALUES(?, ?, 'STARTER', 'AWAITING_REVIEW')`
+    ).run(`plan-${userId}`, userId);
   }
 
   // 2. Ensure reminders

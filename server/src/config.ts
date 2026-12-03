@@ -43,6 +43,8 @@ export const config = {
   uploadsPath: path.resolve(serverDir, "uploads"),
   healthRecordsStoragePath: path.resolve(serverDir, "storage", "health_records"),
   progressPhotosStoragePath: path.resolve(serverDir, "storage", "progress_photos"),
+  dishImagesPath: path.resolve(serverDir, "storage", "dish_images"),
+  dishImagesManifestPath: path.resolve(serverDir, "data", "dish-images.json"),
   dataPath: path.resolve(serverDir, "data"),
   clientOrigin: process.env.CLIENT_ORIGIN || "http://localhost:5173",
   googleClientId: process.env.GOOGLE_CLIENT_ID || "",

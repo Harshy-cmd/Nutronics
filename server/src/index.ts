@@ -29,6 +29,9 @@ import {
   createSharedHealthRecordsRouter,
 } from './routes/healthRecords.js';
 import { createProgressRouter } from './routes/progress.js';
+import { createDietRouter, type DietRouterOptions } from './routes/diet.js';
+import { getDishImageMap, getPatientDietPlan, getVerifiedDietFoods } from './services/diet/dietService.js';
+import { deriveDishTags, DISH_TAG_THRESHOLDS, type DishTagKey } from './config/dietThresholds.js';
 import { downloadRecordObject } from './services/recordStorageService.js';
 import { escapeCsvCell } from './utils/csv.js';
 import { chatRepository } from './db/repositories/chatRepository.js';
@@ -45,7 +48,7 @@ const upload = multer({
 import { isAllowedOrigin } from './corsConfig.js';
 export { isAllowedOrigin };
 
-export function createApp(options?: { assistant?: AssistantRouterOptions }) {
+export function createApp(options?: { assistant?: AssistantRouterOptions; diet?: DietRouterOptions }) {
   const app = express();
   if (config.trustProxy) {
     app.set('trust proxy', config.trustProxy);
@@ -91,15 +94,23 @@ app.get('/api/patient/dashboard', (req, res) => {
     'SELECT date, adherence, water, meals FROM logs WHERE user_id=? ORDER BY date DESC LIMIT 30',
     uid
   );
-  const todays = rows('SELECT * FROM meals WHERE user_id=? AND day=0', uid).map(
-    (m: any) => ({ ...m, ...foods.find((f: any) => f.id === m.food_id) })
-  );
+  const dietPlan = getPatientDietPlan(uid);
+  const todays = dietPlan.today.meals.map((m) => ({
+    id: m.dishes[0]?.itemId || 0,
+    day: m.day,
+    slot: m.slot,
+    food_id: m.dishes[0]?.foodId || '',
+    name: m.dishSummary,
+    calories: m.totals.calories,
+    proteinG: m.totals.proteinG,
+    status: m.status,
+  }));
   const reminders = rows('SELECT * FROM reminders WHERE user_id=? ORDER BY time', uid);
   const weeklyAdherence = computeWeeklyAdherence({
     todayIso: today,
     logs: recentLogs as any[],
     reminders: reminders as any[],
-    todaysMealsCount: todays.length,
+    todaysMealsCount: todays.filter((m) => Boolean(m.food_id)).length,
   });
   res.json({
     user: safeUser(one('SELECT * FROM users WHERE id=?', uid)),
@@ -113,26 +124,7 @@ app.get('/api/patient/dashboard', (req, res) => {
   });
 });
 
-app.get('/api/patient/diet', (req, res) => {
-  ensurePatientStarterData(req.user!.id);
-  res.json({
-    meals: rows(
-      'SELECT * FROM meals WHERE user_id=? ORDER BY day,slot',
-      req.user!.id
-    ).map((m: any) => ({ ...m, ...foods.find((f: any) => f.id === m.food_id) })),
-    foods: foods.slice(0, 40),
-    disclaimer: DISCLAIMER,
-  });
-});
-
-app.post('/api/patient/diet/swap', (req, res) => {
-  const p = z.object({ mealId: z.number(), foodId: z.string() }).safeParse(req.body);
-  if (!p.success) return res.status(400).json({ error: 'Invalid meal swap' });
-  const meal = one('SELECT * FROM meals WHERE id=? AND user_id=?', p.data.mealId, req.user!.id);
-  if (!meal) return res.status(404).json({ error: 'Meal not found' });
-  run("UPDATE meals SET food_id=?,status='PENDING' WHERE id=?", p.data.foodId, p.data.mealId);
-  res.json({ ok: true, verificationStatus: 'PENDING' });
-});
+app.use('/api/patient/diet', createDietRouter(options?.diet));
 
 app.get('/api/patient/reminders', (req, res) => {
   ensurePatientStarterData(req.user!.id);
@@ -528,11 +520,40 @@ app.post('/api/admin/lookup', async (req, res) => {
 });
 
 app.get('/api/shared/foods', (req, res) => {
-  const q = String(req.query.q || '').toLowerCase();
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const filterParam = String(req.query.filter || 'all');
+  const filter = ['all', 'lower_calorie', 'high_protein', 'low_sodium'].includes(filterParam)
+    ? (filterParam as 'all' | DishTagKey)
+    : 'all';
+  const dishImages = getDishImageMap();
+  const list = getVerifiedDietFoods()
+    .filter((f) => !q || f.name.toLowerCase().includes(q) || f.category.toLowerCase().includes(q))
+    .map((f) => ({
+      ...f,
+      tags: deriveDishTags(f, 1),
+      imageUrl: dishImages.get(f.id) || null,
+      imageAlt: `${f.name} (${f.servingSize})`,
+    }))
+    .filter((f) => filter === 'all' || f.tags.some((t) => t.key === filter));
+
   res.json({
-    foods: foods.filter((f: any) => !q || f.name.toLowerCase().includes(q)),
+    foods: list,
+    tagConfig: DISH_TAG_THRESHOLDS,
     disclaimer: DISCLAIMER,
   });
+});
+
+app.get('/api/shared/dish-images/:filename', (req, res) => {
+  const filename = path.basename(String(req.params.filename || ''));
+  if (!/^[a-z0-9_-]+\.(webp|png|jpe?g)$/i.test(filename)) {
+    return res.status(400).json({ error: 'Invalid image filename' });
+  }
+  const fullPath = path.join(config.dishImagesPath, filename);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: 'Dish image not found' });
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(fullPath);
 });
 
 app.get('/api/shared/medicines', (_req, res) =>

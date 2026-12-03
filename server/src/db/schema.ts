@@ -682,6 +682,121 @@ export function runProgressMigrations(targetDb: typeof db = db) {
 
 runProgressMigrations(db);
 
+export function runDietPlanMigrations(targetDb: typeof db = db) {
+  targetDb.exec(`
+    CREATE TABLE IF NOT EXISTS diet_plans (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL UNIQUE,
+      source TEXT NOT NULL DEFAULT 'STARTER',
+      status TEXT NOT NULL DEFAULT 'AWAITING_REVIEW',
+      clinician_id TEXT DEFAULT NULL,
+      clinician_name TEXT DEFAULT NULL,
+      reviewed_at TEXT DEFAULT NULL,
+      generation_summary TEXT DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+      FOREIGN KEY(clinician_id) REFERENCES users(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS meal_slots (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      day INTEGER NOT NULL,
+      slot TEXT NOT NULL,
+      eaten_at TEXT DEFAULT NULL,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+      UNIQUE(user_id, day, slot)
+    );
+
+    CREATE TABLE IF NOT EXISTS meal_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id TEXT NOT NULL,
+      day INTEGER NOT NULL,
+      slot TEXT NOT NULL,
+      food_id TEXT NOT NULL,
+      quantity REAL NOT NULL DEFAULT 1.0,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      doctor TEXT DEFAULT NULL,
+      legacy_meal_id INTEGER DEFAULT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS dish_images (
+      food_id TEXT PRIMARY KEY,
+      slug TEXT NOT NULL,
+      image_path TEXT NOT NULL,
+      mime_type TEXT NOT NULL DEFAULT 'image/webp',
+      generated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_meal_slots_user_day ON meal_slots(user_id, day, slot);
+    CREATE INDEX IF NOT EXISTS idx_meal_items_user_day_slot ON meal_items(user_id, day, slot, sort_order, id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_meal_items_legacy ON meal_items(user_id, legacy_meal_id) WHERE legacy_meal_id IS NOT NULL;
+  `);
+
+  // One-time / idempotent lossless migration from legacy single-dish `meals` into `meal_items`.
+  // Only populates rows for legacy meals not yet mirrored so edits/removals in `meal_items` stick.
+  const migratedRow = targetDb
+    .prepare("SELECT value FROM config WHERE key = 'migration_multi_dish_meals_v1'")
+    .get() as { value?: string } | undefined;
+
+  targetDb.exec(`
+    INSERT OR IGNORE INTO meal_slots(user_id, day, slot, eaten_at)
+    SELECT DISTINCT user_id, day, slot, NULL
+    FROM meals;
+  `);
+
+  if (!migratedRow) {
+    targetDb.exec(`
+      INSERT INTO meal_items(user_id, day, slot, food_id, quantity, sort_order, status, doctor, legacy_meal_id)
+      SELECT m.user_id, m.day, m.slot, m.food_id, 1.0, 0, m.status, m.doctor, m.id
+      FROM meals m
+      WHERE NOT EXISTS (
+        SELECT 1 FROM meal_items mi WHERE mi.user_id = m.user_id AND mi.legacy_meal_id = m.id
+      );
+
+      INSERT OR IGNORE INTO diet_plans(id, user_id, source, status, clinician_id, clinician_name, reviewed_at)
+      SELECT
+        'plan-' || m.user_id,
+        m.user_id,
+        'STARTER',
+        CASE
+          WHEN EXISTS (
+            SELECT 1 FROM doctor_approvals da
+            WHERE da.target_type = 'DIET_PLAN' AND (da.target_id = m.user_id OR da.target_id = ('plan-' || m.user_id))
+          ) THEN 'REVIEWED'
+          ELSE 'AWAITING_REVIEW'
+        END,
+        (
+          SELECT da.doctor_id FROM doctor_approvals da
+          WHERE da.target_type = 'DIET_PLAN' AND (da.target_id = m.user_id OR da.target_id = ('plan-' || m.user_id))
+          ORDER BY da.id DESC LIMIT 1
+        ),
+        (
+          SELECT u.name FROM doctor_approvals da
+          JOIN users u ON u.id = da.doctor_id
+          WHERE da.target_type = 'DIET_PLAN' AND (da.target_id = m.user_id OR da.target_id = ('plan-' || m.user_id))
+          ORDER BY da.id DESC LIMIT 1
+        ),
+        (
+          SELECT da.approved_at FROM doctor_approvals da
+          WHERE da.target_type = 'DIET_PLAN' AND (da.target_id = m.user_id OR da.target_id = ('plan-' || m.user_id))
+          ORDER BY da.id DESC LIMIT 1
+        )
+      FROM (SELECT DISTINCT user_id FROM meals) m;
+
+      INSERT OR REPLACE INTO config(key, value) VALUES('migration_multi_dish_meals_v1', 'done');
+    `);
+  }
+}
+
+runDietPlanMigrations(db);
+
 export const pool = {
   query: async () => ({ rows: [] }),
 };
