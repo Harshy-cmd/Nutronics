@@ -20,7 +20,6 @@ import {
   TrendingUp,
   Users,
   Utensils,
-  Watch,
   X,
 } from "lucide-react";
 import { api, restoreSession, setAccessToken } from "./api";
@@ -38,7 +37,6 @@ import { Reminders } from "./pages/Reminders";
 import { Progress } from "./pages/Progress";
 import { Assistant } from "./pages/Assistant";
 import { HealthRecords } from "./pages/HealthRecords";
-import { ConnectedDevices } from "./pages/ConnectedDevices";
 import { Profile } from "./pages/Profile";
 import { DoctorDashboard } from "./pages/DoctorDashboard";
 import { DoctorQueue } from "./pages/DoctorQueue";
@@ -80,8 +78,6 @@ function PageRouter({
   if (page === "assistant") return <Assistant data={data} refresh={refresh} />;
   if (page === "records")
     return <HealthRecords data={data} refresh={refresh} notify={notify} />;
-  if (page === "devices")
-    return <ConnectedDevices data={data} refresh={refresh} notify={notify} />;
   if (page === "profile")
     return <Profile data={data} refresh={refresh} notify={notify} />;
   if (page === "patient-detail") return <DoctorPatientDetail data={data} notify={notify} />;
@@ -177,12 +173,6 @@ export default function App() {
         url: "/patient/records",
       },
       {
-        key: "devices",
-        label: "Connected devices",
-        icon: Watch,
-        url: "/patient/devices",
-      },
-      {
         key: "profile",
         label: "Profile & settings",
         icon: Settings,
@@ -253,7 +243,6 @@ export default function App() {
         progress: "/patient/progress",
         assistant: "/patient/assistant/history",
         records: "/patient/records",
-        devices: "/patient/devices",
         profile: "/patient/profile",
         dashboard: role === "DOCTOR" ? "/doctor/dashboard" : "/admin/stats",
         verification: "/doctor/verification-queue",
