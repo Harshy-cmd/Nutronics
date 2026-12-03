@@ -52,6 +52,7 @@ import {
   completeFirebaseEmailLink,
   exchangeGoogleCredentialForFirebaseToken,
   firebaseAuthEnabled,
+  isFirebaseJwtToken,
   sendFirebaseEmailLink,
 } from "./auth/firebaseAuth";
 
@@ -360,9 +361,10 @@ export default function App() {
     privacyConsent = false,
   ) => {
     try {
-      const identityToken = firebaseAuthEnabled
-        ? await exchangeGoogleCredentialForFirebaseToken(credential)
-        : credential;
+      const identityToken =
+        firebaseAuthEnabled && !isFirebaseJwtToken(credential)
+          ? await exchangeGoogleCredentialForFirebaseToken(credential)
+          : credential;
       const a = await api("/auth/google", {
         method: "POST",
         body: JSON.stringify({ credential: identityToken, ...(portalRole ? { portalRole } : { privacyConsent }) }),

@@ -49,7 +49,11 @@ export function AuthPage({
   const [privacyConsent, setPrivacyConsent] = useState(false);
 
   const showDemo = import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO === 'true';
-  const showGoogle = !!import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const showGoogle = Boolean(
+    import.meta.env.VITE_FIREBASE_GOOGLE_CLIENT_ID ||
+    import.meta.env.VITE_GOOGLE_CLIENT_ID ||
+    firebaseAuthEnabled
+  );
 
   const passwordHelpId = useId();
 
@@ -474,8 +478,17 @@ export function AuthPage({
             {!portalRole && <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, marginBottom: 12 }}><input type="checkbox" checked={privacyConsent} onChange={e => setPrivacyConsent(e.target.checked)} style={{ width: 16, minWidth: 16, marginTop: 3 }} /><span>I understand this demo stores account and health information on its hosted backend; I will not enter real patient data.</span></label>}
             <div className="auth-divider">or continue with</div>
             <GoogleAuthButton
+              onBeforeSignIn={() => {
+                if (!portalRole && !privacyConsent) {
+                  setError('Please accept the privacy notice before continuing.');
+                  return false;
+                }
+                setError('');
+                return true;
+              }}
               onSuccess={handleGoogleSuccess}
-              onError={() => setError('Google sign-in could not be completed')}
+              onError={(errMsg) => setError(errMsg || 'Google sign-in could not be completed')}
+              disabled={submitting}
             />
           </>
         )}

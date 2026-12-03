@@ -1,6 +1,68 @@
-const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
+import { getApps, initializeApp, type FirebaseApp } from 'firebase/app';
+import { getAuth, GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
 
-export const firebaseAuthEnabled = Boolean(apiKey && import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim());
+const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
+const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
+const authDomain =
+  import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || (projectId ? `${projectId}.firebaseapp.com` : '');
+
+export const firebaseAuthEnabled = Boolean(apiKey && projectId);
+
+let cachedFirebaseApp: FirebaseApp | null = null;
+
+function getFirebaseApp(): FirebaseApp {
+  if (!apiKey || !projectId) {
+    throw new Error('Firebase sign-in is not configured for this deployment.');
+  }
+  if (cachedFirebaseApp) return cachedFirebaseApp;
+  const existing = getApps();
+  cachedFirebaseApp = existing.length
+    ? existing[0]
+    : initializeApp({ apiKey, authDomain, projectId });
+  return cachedFirebaseApp;
+}
+
+export function isFirebaseJwtToken(token: string): boolean {
+  if (!projectId) return false;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const payload = JSON.parse(atob(padded)) as { iss?: unknown };
+    return payload.iss === `https://securetoken.google.com/${projectId}`;
+  } catch {
+    return false;
+  }
+}
+
+export async function signInWithFirebaseGooglePopup(): Promise<string> {
+  const auth = getAuth(getFirebaseApp());
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  try {
+    const credential = await signInWithPopup(auth, provider);
+    return await credential.user.getIdToken();
+  } catch (err: unknown) {
+    const code = typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
+    if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+      throw new Error('Google sign-in window was closed before completing sign-in.');
+    }
+    if (code === 'auth/popup-blocked') {
+      throw new Error('Pop-up was blocked by the browser. Please allow pop-ups and try again.');
+    }
+    if (code === 'auth/unauthorized-domain') {
+      throw new Error('This domain is not authorized in Firebase Authentication settings.');
+    }
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error('Enable Google sign-in in Firebase Authentication settings, then try again.');
+    }
+    if (code === 'auth/invalid-api-key') {
+      throw new Error('Firebase API key is invalid. Check the VITE_FIREBASE_API_KEY setting.');
+    }
+    throw new Error('Firebase could not complete Google sign-in.');
+  }
+}
 
 type FirebaseAuthResponse = {
   idToken?: string;
