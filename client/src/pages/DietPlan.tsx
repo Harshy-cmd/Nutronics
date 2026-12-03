@@ -1,7 +1,11 @@
-import { useState } from "react";
-import { Utensils, X, Check, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertCircle, RefreshCw, ShieldCheck, Sparkles, Utensils } from "lucide-react";
 import { api } from "../api";
-import { Badge } from "../components/Badge";
+import { MealCard } from "../components/diet/MealCard";
+import { RegeneratePlanModal } from "../components/diet/RegeneratePlanModal";
+import { TodayHeroAndProgress } from "../components/diet/TodayHeroAndProgress";
+import type { DietDishItem, DietMealSlot, DietPlanResponse } from "../components/diet/types";
 import { DISCLAIMER } from "../constants";
 
 export function DietPlan({
@@ -14,182 +18,257 @@ export function DietPlan({
   notify: (s: string) => void;
 }) {
   const [tab, setTab] = useState<"today" | "week">("today");
-  const [swappingMeal, setSwappingMeal] = useState<any | null>(null);
-  const [foodOptions, setFoodOptions] = useState<any[]>([]);
-  const [selectedFoodId, setSelectedFoodId] = useState<string>("");
-  const [savingSwap, setSavingSwap] = useState(false);
+  const [plan, setPlan] = useState<DietPlanResponse | null>(
+    data?.today ? (data as DietPlanResponse) : null
+  );
+  const [loading, setLoading] = useState(!data?.today);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [busyItemId, setBusyItemId] = useState<number | null>(null);
+  const [togglingSlot, setTogglingSlot] = useState<string | null>(null);
+  const [regenOpen, setRegenOpen] = useState(false);
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [regenError, setRegenError] = useState<string | null>(null);
 
-  const submit = async (path: string, method = "POST", body: any = {}) => {
+  useEffect(() => {
+    if (data?.today) {
+      setPlan(data as DietPlanResponse);
+      setLoading(false);
+      setLoadError(null);
+    }
+  }, [data]);
+
+  const reloadPlan = async () => {
+    setLoadError(null);
+    setLoading(true);
     try {
-      await api(path, { method, body: JSON.stringify(body) });
-      notify("Saved successfully");
+      const fresh = (await api("/patient/diet")) as DietPlanResponse;
+      setPlan(fresh);
+      refresh();
+    } catch (e) {
+      setLoadError((e as Error).message || "Unable to load your diet plan.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleToggleEaten = async (day: number, slot: string, eaten: boolean) => {
+    const key = `${day}:${slot}`;
+    setTogglingSlot(key);
+    try {
+      const res = await api(`/patient/diet/slots/${day}/${encodeURIComponent(slot)}/eaten`, {
+        method: "PATCH",
+        body: JSON.stringify({ eaten }),
+      });
+      if (res?.diet) setPlan(res.diet);
+      notify(eaten ? `${slot} marked as eaten` : `${slot} marked as upcoming`);
       refresh();
     } catch (e) {
       notify((e as Error).message);
-    }
-  };
-
-  const handleOpenSwap = async (meal: any) => {
-    setSwappingMeal(meal);
-    try {
-      const res = await api("/shared/foods");
-      const list = res.foods || [];
-      setFoodOptions(list);
-      const firstChoice = list.find((f: any) => f.id !== meal.food_id);
-      setSelectedFoodId(firstChoice?.id || list[0]?.id || "");
-    } catch {
-      notify("Unable to load food options");
-    }
-  };
-
-  const handleConfirmSwap = async () => {
-    if (!swappingMeal || !selectedFoodId) return;
-    setSavingSwap(true);
-    try {
-      await submit("/patient/diet/swap", "POST", {
-        mealId: swappingMeal.id,
-        foodId: selectedFoodId,
-      });
-      setSwappingMeal(null);
     } finally {
-      setSavingSwap(false);
+      setTogglingSlot(null);
     }
   };
 
-  const allMeals = data?.meals || [];
-  const meals = allMeals.filter((m: any) => tab === "week" || m.day === 0);
+  const handleRemoveDish = async (dish: DietDishItem) => {
+    setBusyItemId(dish.itemId);
+    try {
+      const res = await api(`/patient/diet/items/${dish.itemId}`, { method: "DELETE" });
+      if (res?.diet) setPlan(res.diet);
+      notify(`Removed ${dish.name}`);
+      refresh();
+    } catch (e) {
+      notify((e as Error).message);
+    } finally {
+      setBusyItemId(null);
+    }
+  };
+
+  const handleAddDishes = (meal: DietMealSlot) => {
+    notify(`Add dish sheet for ${meal.slot} will open in Stage 4.`);
+  };
+
+  const handleSwapDish = (meal: DietMealSlot, dish: DietDishItem) => {
+    notify(`Swap sheet for ${dish.name} in ${meal.slot} will open in Stage 4.`);
+  };
+
+  const handleRegenerateConfirm = async () => {
+    setRegenError(null);
+    setRegenBusy(true);
+    try {
+      const res = await api("/patient/diet/generate", { method: "POST" });
+      if (res?.diet) setPlan(res.diet);
+      setRegenOpen(false);
+      notify("Generated new 7-day draft plan");
+      refresh();
+    } catch (e) {
+      setRegenError((e as Error).message || "Could not generate a plan right now.");
+    } finally {
+      setRegenBusy(false);
+    }
+  };
+
+  if (loading && !plan) {
+    return (
+      <div className="diet-page">
+        <div className="diet-loading-card" role="status" aria-live="polite">
+          Loading your personalized diet plan…
+        </div>
+        <p className="disclaimer">{DISCLAIMER}</p>
+      </div>
+    );
+  }
+
+  if (loadError && !plan) {
+    return (
+      <div className="diet-page">
+        <div className="empty-state-card diet-state-panel" role="alert">
+          <AlertCircle size={28} aria-hidden="true" />
+          <b>Could not load your diet plan</b>
+          <p>{loadError}</p>
+          <button type="button" className="button primary" onClick={reloadPlan}>
+            <RefreshCw size={15} aria-hidden="true" /> Retry
+          </button>
+        </div>
+        <p className="disclaimer">{DISCLAIMER}</p>
+      </div>
+    );
+  }
+
+  const todayMeals = plan?.today?.meals || [];
+  const review = plan?.plan;
+  const isReviewed = review?.reviewStatus === "REVIEWED" && Boolean(review.clinicianName);
 
   return (
-    <>
-      <div className="tabs">
-        <button
-          className={tab === "today" ? "selected" : ""}
-          onClick={() => setTab("today")}
-        >
-          Today
-        </button>
-        <button
-          className={tab === "week" ? "selected" : ""}
-          onClick={() => setTab("week")}
-        >
-          This week
-        </button>
-        <span>7-day plan · reviewed by Dr. Priya Menon</span>
-      </div>
-
-      <div className="meal-list">
-        {meals.length > 0 ? (
-          meals.map((m: any) => (
-            <article className="meal-detail" key={m.id}>
-              <div className="meal-illustration">
-                <Utensils size={23} />
-              </div>
-              <div className="meal-info">
-                <span className="meal-time">
-                  DAY {m.day + 1} · {m.slot.toUpperCase()}
-                </span>
-                <h3>{m.name}</h3>
-                <p>
-                  {m.servingSize || "1 serving"} · {m.calories || "—"} kcal
-                </p>
-                <Badge status={m.status} />
-              </div>
-              <div className="nutrient-row">
-                <span>
-                  <b>{m.proteinG || 0}g</b>
-                  <small>Protein</small>
-                </span>
-                <span>
-                  <b>{m.carbsG || 0}g</b>
-                  <small>Carbs</small>
-                </span>
-                <span>
-                  <b>{m.fatG || 0}g</b>
-                  <small>Fat</small>
-                </span>
-                <span>
-                  <b>{m.sodiumMg != null ? `${m.sodiumMg}mg` : "—"}</b>
-                  <small>Sodium</small>
-                </span>
-                <span>
-                  <b>{m.sugarG != null ? `${m.sugarG}g` : "—"}</b>
-                  <small>Sugar</small>
-                </span>
-              </div>
-              <button
-                className="button outline"
-                onClick={() => handleOpenSwap(m)}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                <RefreshCw size={14} /> Swap meal
-              </button>
-            </article>
-          ))
-        ) : (
-          <div className="empty-state-card" style={{ background: "#fff", borderRadius: 14, border: "1px solid var(--line)" }}>
-            <Utensils size={32} style={{ color: "var(--teal)", opacity: 0.7 }} />
-            <b>No meals found for this view.</b>
-            <p>Your care team will schedule upcoming meals for your review.</p>
-          </div>
-        )}
-      </div>
-
-      {swappingMeal && (
-        <div className="modal-back">
-          <div className="modal">
-            <button
-              className="close"
-              onClick={() => setSwappingMeal(null)}
-              aria-label="Close"
-            >
-              <X />
-            </button>
-            <div className="eyebrow">MEAL ALTERNATIVE</div>
-            <h2>Swap {swappingMeal.name}</h2>
-            <p style={{ fontSize: 13, color: "var(--muted)" }}>
-              Choose a healthy alternative for DAY {swappingMeal.day + 1} (
-              {swappingMeal.slot}).
-            </p>
-            <div className="modal-form">
-              <label>
-                Select new food option
-                <select
-                  value={selectedFoodId}
-                  onChange={(e) => setSelectedFoodId(e.target.value)}
-                >
-                  {foodOptions.map((f: any) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name} {f.calories ? `(${f.calories} kcal, ${f.proteinG}g protein)` : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="modal-actions">
-              <button
-                className="button subtle"
-                onClick={() => setSwappingMeal(null)}
-              >
-                Cancel
-              </button>
-              <button
-                className="button primary"
-                onClick={handleConfirmSwap}
-                disabled={savingSwap || !selectedFoodId}
-              >
-                <Check size={16} />{" "}
-                {savingSwap ? "Updating…" : "Confirm swap"}
-              </button>
-            </div>
-          </div>
+    <div className="diet-page">
+      <header className="diet-header">
+        <div>
+          <h1 className="diet-page-title">{tab === "today" ? "Today's plan" : "This week"}</h1>
         </div>
+        <div className="diet-header-controls">
+          <div className="diet-tab-pills" role="tablist" aria-label="Diet plan view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "today"}
+              className={`diet-tab-pill ${tab === "today" ? "active" : ""}`}
+              onClick={() => setTab("today")}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "week"}
+              className={`diet-tab-pill ${tab === "week" ? "active" : ""}`}
+              onClick={() => setTab("week")}
+            >
+              This week
+            </button>
+          </div>
+          {plan?.onboardingComplete && (
+            <button
+              type="button"
+              className="button outline diet-regen-btn"
+              onClick={() => {
+                setRegenError(null);
+                setRegenOpen(true);
+              }}
+            >
+              <Sparkles size={15} aria-hidden="true" /> Regenerate plan
+            </button>
+          )}
+        </div>
+      </header>
+
+      {plan && !plan.onboardingComplete ? (
+        <section className="diet-empty-onboarding" aria-label="Health profile required">
+          <div className="diet-empty-icon" aria-hidden="true">
+            <Utensils size={26} />
+          </div>
+          <h2>Complete your health profile first</h2>
+          <p>
+            {plan.missingProfileHint ||
+              "Add your health conditions, allergies, or medications in Profile & settings so Nutronics can build a tailored meal plan."}
+          </p>
+          <Link to="/patient/profile" className="button primary">
+            Complete health profile
+          </Link>
+        </section>
+      ) : (
+        <>
+          <div
+            className={`diet-review-banner ${isReviewed ? "is-reviewed" : "is-awaiting"}`}
+            role="status"
+          >
+            <ShieldCheck size={16} aria-hidden="true" />
+            {isReviewed ? (
+              <span>
+                <strong>Clinician reviewed</strong> Built for your condition and medication · 7-day plan reviewed by{" "}
+                {review?.clinicianName}
+              </span>
+            ) : (
+              <span>
+                <strong>Awaiting clinician review</strong> Built for your health profile · 7-day draft pending
+                clinician review
+              </span>
+            )}
+          </div>
+
+          {tab === "today" && plan ? (
+            <>
+              <TodayHeroAndProgress
+                meals={todayMeals}
+                upNextSlot={plan.today.upNextSlot}
+                consumedTotals={plan.today.consumedTotals}
+                plannedTotals={plan.today.totals}
+                targets={plan.targets}
+                togglingSlot={togglingSlot}
+                onToggleEaten={handleToggleEaten}
+              />
+
+              <section className="diet-timeline" aria-label="Today's meals timeline">
+                {todayMeals.length > 0 ? (
+                  todayMeals.map((meal) => (
+                    <MealCard
+                      key={`${meal.day}-${meal.slot}`}
+                      meal={meal}
+                      defaultExpanded={meal.slot === "Breakfast"}
+                      busyItemId={busyItemId}
+                      togglingSlot={togglingSlot}
+                      onAddDishes={handleAddDishes}
+                      onSwapDish={handleSwapDish}
+                      onRemoveDish={handleRemoveDish}
+                      onToggleEaten={handleToggleEaten}
+                    />
+                  ))
+                ) : (
+                  <div className="empty-state-card diet-state-panel">
+                    <Utensils size={28} aria-hidden="true" />
+                    <b>No meals scheduled for today yet.</b>
+                    <p>Use Regenerate plan to build a 7-day plan from verified IFCT dishes.</p>
+                  </div>
+                )}
+              </section>
+            </>
+          ) : (
+            <section className="diet-state-panel empty-state-card" aria-label="This week view">
+              <Utensils size={26} aria-hidden="true" />
+              <b>This week grid is coming in Stage 5</b>
+              <p>Today's plan is ready; Stage 5 will add the full 7-day calendar grid and meal editor.</p>
+            </section>
+          )}
+        </>
       )}
 
+      <RegeneratePlanModal
+        open={regenOpen}
+        busy={regenBusy}
+        error={regenError}
+        onConfirm={handleRegenerateConfirm}
+        onClose={() => setRegenOpen(false)}
+      />
+
       <p className="disclaimer">{DISCLAIMER}</p>
-    </>
+    </div>
   );
 }
