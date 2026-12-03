@@ -797,6 +797,33 @@ export function runDietPlanMigrations(targetDb: typeof db = db) {
 
 runDietPlanMigrations(db);
 
+export function runRemindersMigrations(targetDb: typeof db = db) {
+  const reminderCols = (
+    targetDb.prepare("PRAGMA table_info(reminders)").all() as Array<{ name: string }>
+  ).map((c) => c.name);
+
+  if (!reminderCols.includes("done_at")) {
+    targetDb.exec("ALTER TABLE reminders ADD COLUMN done_at TEXT DEFAULT NULL;");
+  }
+  if (!reminderCols.includes("frequency")) {
+    targetDb.exec("ALTER TABLE reminders ADD COLUMN frequency TEXT NOT NULL DEFAULT 'Daily';");
+  }
+
+  targetDb.exec(`
+    CREATE TABLE IF NOT EXISTS reminder_daily_status (
+      user_id TEXT NOT NULL,
+      date TEXT NOT NULL,
+      completed_count INTEGER NOT NULL DEFAULT 0,
+      total_count INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (user_id, date),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+  `);
+}
+
+runRemindersMigrations(db);
+
 export const pool = {
   query: async () => ({ rows: [] }),
 };

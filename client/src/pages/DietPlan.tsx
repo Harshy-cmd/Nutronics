@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertCircle, RefreshCw, ShieldCheck, Sparkles, Utensils } from "lucide-react";
 import { api } from "../api";
@@ -6,6 +6,8 @@ import { DishPickerSheet, type DishPickerTarget } from "../components/diet/DishP
 import { MealCard } from "../components/diet/MealCard";
 import { RegeneratePlanModal } from "../components/diet/RegeneratePlanModal";
 import { TodayHeroAndProgress } from "../components/diet/TodayHeroAndProgress";
+import { WeekGridView, getWeekDayDates } from "../components/diet/WeekGridView";
+import { WeekMealDetailModal } from "../components/diet/WeekMealDetailModal";
 import type { DietDishItem, DietMealSlot, DietPlanResponse } from "../components/diet/types";
 import { DISCLAIMER } from "../constants";
 
@@ -31,6 +33,20 @@ export function DietPlan({
   const [regenError, setRegenError] = useState<string | null>(null);
   const [pickerTarget, setPickerTarget] = useState<DishPickerTarget | null>(null);
   const [pickerBusy, setPickerBusy] = useState(false);
+  const [selectedWeekCell, setSelectedWeekCell] = useState<{ day: number; slot: string } | null>(null);
+
+  const selectedWeekMeal = useMemo(() => {
+    if (!plan || !selectedWeekCell) return null;
+    const foundDay = plan.days?.find((d) => d.day === selectedWeekCell.day);
+    return foundDay?.meals.find((m) => m.slot === selectedWeekCell.slot) || null;
+  }, [plan, selectedWeekCell]);
+
+  const selectedWeekDayLabel = useMemo(() => {
+    if (!plan || !selectedWeekCell) return "";
+    const dates = getWeekDayDates(plan.todayDayIndex);
+    const info = dates[selectedWeekCell.day];
+    return info ? `${info.dayName} · ${info.dateLabel}` : `Day ${selectedWeekCell.day + 1}`;
+  }, [plan, selectedWeekCell]);
 
   useEffect(() => {
     if (data?.today) {
@@ -293,15 +309,29 @@ export function DietPlan({
                 )}
               </section>
             </>
-          ) : (
-            <section className="diet-state-panel empty-state-card" aria-label="This week view">
-              <Utensils size={26} aria-hidden="true" />
-              <b>This week grid is coming in Stage 5</b>
-              <p>Today's plan is ready; Stage 5 will add the full 7-day calendar grid and meal editor.</p>
-            </section>
-          )}
+          ) : plan ? (
+            <WeekGridView
+              days={plan.days || []}
+              todayDayIndex={plan.todayDayIndex ?? 0}
+              selectedCell={selectedWeekCell}
+              onSelectMeal={(meal) => setSelectedWeekCell({ day: meal.day, slot: meal.slot })}
+            />
+          ) : null}
         </>
       )}
+
+      <WeekMealDetailModal
+        meal={selectedWeekMeal}
+        dayLabel={selectedWeekDayLabel}
+        busyItemId={busyItemId}
+        togglingSlot={togglingSlot}
+        pausedForPicker={Boolean(pickerTarget)}
+        onAddDishes={handleAddDishes}
+        onSwapDish={handleSwapDish}
+        onRemoveDish={handleRemoveDish}
+        onToggleEaten={handleToggleEaten}
+        onClose={() => setSelectedWeekCell(null)}
+      />
 
       <RegeneratePlanModal
         open={regenOpen}

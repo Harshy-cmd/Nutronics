@@ -221,7 +221,7 @@ ol.crumb{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:
 }
 
 /* Diet Plan Redesign (Stage 3) */
-.diet-page{display:grid;gap:16px}
+.diet-page{display:grid;gap:16px;min-width:0}
 .diet-header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
 .diet-page-title{font:700 28px Manrope,sans-serif;color:var(--ink);margin:0;letter-spacing:-.5px}
 .diet-header-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -332,6 +332,9 @@ ol.crumb{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:
   .diet-hero-card{flex-direction:column;align-items:flex-start}
   .diet-photo-lg{width:96px;height:96px}
   .diet-totals-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .diet-dish-chip{width:100%}
+  .diet-dish-chip-meta{flex:1}
+  .diet-picker-card-content b,.diet-picker-portion,.diet-picker-kcal{overflow-wrap:anywhere}
 }
 
 /* Add / Swap Dishes Sheet (Stage 4: Modal on desktop, Bottom sheet on mobile) */
@@ -393,4 +396,155 @@ ol.crumb{list-style:none;margin:0;padding:0;display:flex;align-items:center;gap:
   .diet-sheet-footer{padding:12px 16px 16px}
   .diet-sheet-summary-cells{grid-template-columns:repeat(3,minmax(0,1fr));width:100%}
   .diet-sheet-confirm{width:100%}
+}
+
+/* This Week 7-Day Grid & Meal Detail Modal (Stage 5) */
+.diet-week-section{display:grid;gap:12px}
+.diet-week-scroll{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px}
+.diet-week-grid{display:grid;grid-template-columns:70px repeat(7,minmax(94px,1fr));gap:8px;align-items:stretch;min-width:780px}
+.diet-week-row-contents{display:contents}
+.diet-week-corner{min-height:1px}
+.diet-week-day-head{border-radius:12px;padding:10px 8px;text-align:center;display:grid;gap:2px;color:var(--ink)}
+.diet-week-day-head b{font-size:13px;font-weight:700}
+.diet-week-day-head small{font-size:11px;color:#4a635d}
+.diet-week-day-head.is-today{background:var(--deep);color:#fff}
+.diet-week-day-head.is-today small{color:#d8efe7}
+
+.diet-week-slot-label,.diet-week-total-label{display:flex;align-items:center;font-size:12px;font-weight:600;color:#4a635d;padding-right:4px}
+.diet-week-cell{background:#fff;border:1px solid #e1ebe6;border-radius:14px;padding:10px;text-align:left;display:grid;gap:8px;align-content:start;transition:border-color .15s,box-shadow .15s,transform .15s}
+.diet-week-cell:hover{border-color:#9cc2b2;transform:translateY(-1px);box-shadow:0 4px 12px rgba(22,125,115,.08)}
+.diet-week-cell.is-today{border:1.5px solid var(--deep);box-shadow:0 2px 10px rgba(13,97,88,.08)}
+.diet-week-cell.is-selected{box-shadow:0 0 0 2px var(--teal)}
+.diet-week-cell:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.diet-week-cell-summary{font-size:12px;font-weight:700;color:var(--ink);line-height:1.3}
+.diet-week-cell-kcal{font-size:11px;color:#4a635d}
+.diet-week-cell-empty{background:#f8fbf9;border:1px dashed #dfeae4;border-radius:14px}
+
+.diet-week-total-cell{display:flex;justify-content:center;align-items:center;padding-top:2px}
+.diet-week-total-pill{font-size:12px;padding:5px 12px}
+.diet-week-hint{margin:2px 0 0;font-size:12px;color:#4a635d}
+
+.diet-week-modal-backdrop{position:fixed;inset:0;background:rgba(19,44,40,.46);z-index:50;display:grid;place-items:center;padding:20px}
+.diet-week-modal{background:#f7faf8;width:min(720px,100%);max-height:88vh;overflow-y:auto;border-radius:18px;border:1px solid var(--line);box-shadow:0 24px 60px rgba(14,42,35,.28);padding:18px 20px;display:grid;gap:14px}
+.diet-week-modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.diet-week-modal-head h2{font:700 20px Manrope,sans-serif;color:var(--ink);margin:4px 0 0}
+.diet-single-meal-wrap .diet-meal-card{background:#fff}
+
+@media(max-width:720px){
+  .diet-week-modal-backdrop{padding:0;align-items:end}
+  .diet-week-modal{width:100%;max-height:90vh;border-radius:20px 20px 0 0;padding:16px}
+}
+
+/* Reminders Redesign */
+.rem-page{display:grid;gap:14px;min-width:0}
+.rem-header{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.rem-title{font:700 28px Manrope,sans-serif;color:var(--ink);margin:0;letter-spacing:-.5px}
+.rem-subtitle{margin:4px 0 0;font-size:13px;color:#4a635d}
+.rem-add-btn{min-height:44px;border-radius:11px;background:var(--deep);padding:0 18px;font-size:13px}
+
+.rem-notice-pill{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;background:#fff;border:1px solid #e1ebe6;color:#465f59;font-size:12px;width:fit-content;max-width:100%}
+.rem-notice-pill svg{color:#465f59;flex-shrink:0}
+
+.rem-layout{display:grid;grid-template-columns:minmax(0,1fr) 292px;gap:18px;align-items:start}
+.rem-main{display:grid;gap:14px;min-width:0}
+.rem-rail{display:grid;gap:14px}
+
+.rem-hero-card{background:#0d4d44;color:#fff;border-radius:16px;padding:20px 22px;display:flex;align-items:center;gap:16px;flex-wrap:wrap;box-shadow:0 8px 24px rgba(13,77,68,.16)}
+.rem-hero-icon{width:50px;height:50px;border-radius:14px;background:rgba(255,255,255,.14);color:#fff;display:grid;place-items:center;flex-shrink:0}
+.rem-hero-copy{flex:1;min-width:190px;display:grid;gap:4px}
+.rem-hero-eyebrow{font-size:10px;font-weight:700;letter-spacing:1.1px;color:#bde3d8}
+.rem-hero-copy h2{font:700 21px Manrope,sans-serif;color:#fff;margin:0}
+.rem-hero-copy p{margin:0;font-size:13px;color:#d6efe7}
+.rem-hero-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.rem-hero-snooze{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;font-size:13px;font-weight:700}
+.rem-hero-snooze:hover:not(:disabled){background:rgba(255,255,255,.1)}
+.rem-hero-done{min-height:44px;padding:0 18px;border-radius:10px;border:0;background:#fff;color:#0d4d44;font-size:13px;font-weight:700;display:inline-flex;align-items:center;gap:6px}
+.rem-hero-done:hover:not(:disabled){background:#f0f8f5}
+
+.rem-filters{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rem-filter-pill{min-height:44px;padding:0 14px;border-radius:11px;border:1px solid #e1ebe6;background:#fff;color:#3d5650;font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:8px}
+.rem-filter-pill:hover{background:#f4f8f6}
+.rem-filter-pill.active{border-color:#98c7b7;background:#fff;color:var(--ink);font-weight:700;box-shadow:0 2px 8px rgba(22,125,115,.08)}
+.rem-filter-count{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:#eef4f1;color:#3d5650;font-size:11px;font-weight:700}
+.rem-filter-pill.active .rem-filter-count{background:#e3f3ed;color:#0d564c}
+
+.rem-list{display:grid;gap:10px}
+.rem-row-card{display:flex;align-items:center;gap:12px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:13px 16px;flex-wrap:wrap}
+.rem-row-time{font:700 14px Manrope,sans-serif;color:var(--ink);font-variant-numeric:tabular-nums;min-width:44px}
+.rem-row-info{flex:1;min-width:150px;display:grid;gap:3px}
+.rem-row-info b{font-size:14px;color:var(--ink)}
+.rem-row-info small{font-size:12px;color:#4a635d}
+
+.rem-status-pill{display:inline-flex;align-items:center;min-height:26px;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700}
+.rem-status-pill.done{background:#e7f5ee;color:#0f584e}
+.rem-status-pill.missed{background:#fdeceb;color:#a32a20}
+.rem-status-pill.due{background:#fef3da;color:#734c07}
+.rem-status-pill.upcoming{background:#f1f5f3;color:#465f59}
+
+.rem-row-actions{display:flex;align-items:center;gap:8px;margin-left:auto}
+.rem-btn-outline,.rem-btn-mark{min-height:44px;padding:0 14px;border-radius:10px;font-size:12px;font-weight:700;background:#fff}
+.rem-btn-outline{border:1px solid #d7e3dd;color:#274a42}
+.rem-btn-outline:hover:not(:disabled){background:#f4f8f6}
+.rem-btn-mark{border:1.5px solid #0d4d44;color:#0d4d44}
+.rem-btn-mark:hover:not(:disabled){background:#eef7f4}
+
+.rem-menu-wrap{position:relative}
+.rem-more-btn{min-width:44px;min-height:44px;border:0;background:transparent;border-radius:10px;color:#4a635d;display:grid;place-items:center}
+.rem-more-btn:hover{background:#f2f7f4;color:var(--ink)}
+.rem-menu{position:absolute;right:0;top:46px;z-index:20;min-width:168px;background:#fff;border:1px solid #dbe6e0;border-radius:12px;box-shadow:0 10px 28px rgba(17,52,44,.14);padding:6px;display:grid;gap:2px}
+.rem-menu-item{min-height:44px;padding:0 12px;border:0;background:transparent;border-radius:8px;text-align:left;font-size:13px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:8px}
+.rem-menu-item:hover{background:#f2f7f4}
+.rem-menu-item.danger{color:#a32a20}
+.rem-menu-item.danger:hover{background:#fdf1ef}
+
+.rem-side-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px;display:grid;gap:12px}
+.rem-side-card h3{font:700 15px Manrope,sans-serif;color:var(--ink);margin:0}
+.rem-side-sub{margin:-6px 0 0;font-size:12px;color:#4a635d;line-height:1.45}
+
+.rem-donut-wrap{display:flex;align-items:center;gap:18px}
+.rem-donut-svg-wrap{position:relative;width:88px;height:88px;flex-shrink:0}
+.rem-donut-svg-wrap svg{width:100%;height:100%;transform:rotate(-90deg)}
+.rem-ring-bg{fill:none;stroke:#e6f0ec;stroke-width:9}
+.rem-ring-fill{fill:none;stroke:#0d6158;stroke-width:9;stroke-linecap:round;transition:stroke-dashoffset .3s ease}
+.rem-donut-center{position:absolute;inset:0;display:grid;align-content:center;justify-items:center;text-align:center}
+.rem-donut-center b{font:800 18px Manrope,sans-serif;color:var(--ink);line-height:1.1}
+.rem-donut-center small{font-size:11px;color:#4a635d}
+
+.rem-progress-legend{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:12px;color:var(--ink)}
+.rem-progress-legend li{display:flex;align-items:center;gap:8px;font-weight:600}
+.rem-progress-legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
+.rem-progress-legend .dot-done{background:#0d6158}
+.rem-progress-legend .dot-missed{background:#c54b3c}
+.rem-progress-legend .dot-togo{background:#c79326}
+
+.rem-week-dots{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center}
+.rem-week-col{display:grid;justify-items:center;gap:6px}
+.rem-week-day-label{font-size:11px;font-weight:600;color:#4a635d}
+.rem-week-circle{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;border:1.5px solid #d5e2dc;background:#fff;color:#fff}
+.rem-week-circle.all_done{background:#0d4d44;border-color:#0d4d44;color:#fff}
+.rem-week-circle.partial{background:#fef3da;border-color:#d9a63a;color:#734c07}
+.rem-week-circle.is-today:not(.all_done){border-color:#0d4d44;border-width:2px}
+
+.rem-quick-list{display:grid;gap:8px}
+.rem-quick-btn{min-height:50px;padding:8px 12px;border-radius:12px;border:1px solid #e6efea;background:#f9fcfa;color:var(--ink);font-size:13px;font-weight:700;display:flex;align-items:center;gap:10px;text-align:left}
+.rem-quick-btn:hover{background:#eff7f3;border-color:#bdd6cb}
+.rem-quick-btn .reminder-icon{width:34px;height:34px;border-radius:9px}
+
+.rem-empty-card{background:#fff;border:1px solid var(--line);border-radius:16px}
+.rem-modal{text-align:left;max-width:440px}
+.rem-modal h2{text-align:left;margin:6px 0 14px}
+.rem-modal .eyebrow{text-align:left}
+.rem-modal-form{display:grid;gap:14px}
+.rem-modal-form label{display:grid;gap:6px;font-size:12px;font-weight:600;color:#3d5650}
+.rem-modal-form input,.rem-modal-form select{height:44px;border:1px solid #d7e3dd;border-radius:10px;padding:0 12px;font-size:13px;color:var(--ink);background:#fff}
+.rem-modal-row-2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+.rem-filter-pill:focus-visible,.rem-btn-outline:focus-visible,.rem-btn-mark:focus-visible,.rem-more-btn:focus-visible,.rem-quick-btn:focus-visible,.rem-hero-snooze:focus-visible,.rem-hero-done:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+
+@media(max-width:940px){
+  .rem-layout{grid-template-columns:1fr}
+}
+@media(max-width:560px){
+  .rem-modal-row-2{grid-template-columns:1fr}
+  .rem-row-actions{width:100%;justify-content:flex-end}
 }

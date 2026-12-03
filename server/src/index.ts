@@ -31,6 +31,7 @@ import {
 import { createProgressRouter } from './routes/progress.js';
 import { createDietRouter, type DietRouterOptions } from './routes/diet.js';
 import { getDishImageMap, getPatientDietPlan, getVerifiedDietFoods } from './services/diet/dietService.js';
+import { getPatientRemindersPayload, syncTodayReminderDailyStatus } from './services/remindersService.js';
 import { deriveDishTags, DISH_TAG_THRESHOLDS, type DishTagKey } from './config/dietThresholds.js';
 import { downloadRecordObject } from './services/recordStorageService.js';
 import { escapeCsvCell } from './utils/csv.js';
@@ -127,28 +128,28 @@ app.get('/api/patient/dashboard', (req, res) => {
 app.use('/api/patient/diet', createDietRouter(options?.diet));
 
 app.get('/api/patient/reminders', (req, res) => {
-  ensurePatientStarterData(req.user!.id);
-  res.json({
-    reminders: rows('SELECT * FROM reminders WHERE user_id=? ORDER BY time', req.user!.id),
-  });
+  res.json(getPatientRemindersPayload(req.user!.id));
 });
 
 app.post('/api/patient/reminders', (req, res) => {
   const p = z
     .object({
-      label: z.string().min(1),
+      label: z.string().trim().min(1),
       kind: z.enum(['Medicine', 'Water', 'Meal']),
-      time: z.string(),
+      time: z.string().regex(/^\d{2}:\d{2}$/, 'Use HH:MM format'),
+      frequency: z.enum(['Daily', 'Weekdays', 'As needed']).optional().default('Daily'),
     })
     .safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: 'Invalid reminder' });
   const result = run(
-    'INSERT INTO reminders(user_id,label,kind,time) VALUES(?,?,?,?)',
+    'INSERT INTO reminders(user_id,label,kind,time,frequency) VALUES(?,?,?,?,?)',
     req.user!.id,
     p.data.label,
     p.data.kind,
-    p.data.time
+    p.data.time,
+    p.data.frequency
   );
+  syncTodayReminderDailyStatus(req.user!.id);
   res.status(201).json(one('SELECT * FROM reminders WHERE id=?', result.lastInsertRowid));
 });
 
@@ -156,15 +157,56 @@ app.patch('/api/patient/reminders/:id', (req, res) => {
   const id = Number(req.params.id);
   const item = one('SELECT * FROM reminders WHERE id=? AND user_id=?', id, req.user!.id);
   if (!item) return res.status(404).json({ error: 'Reminder not found' });
-  if (req.body.done !== undefined)
-    run('UPDATE reminders SET done=? WHERE id=?', req.body.done ? 1 : 0, id);
-  if (req.body.snooze)
-    run("UPDATE reminders SET snoozed_until=datetime('now','+15 minutes') WHERE id=?", id);
+
+  const parsed = z
+    .object({
+      done: z.boolean().optional(),
+      snooze: z.boolean().optional(),
+      label: z.string().trim().min(1).optional(),
+      kind: z.enum(['Medicine', 'Water', 'Meal']).optional(),
+      time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+      frequency: z.enum(['Daily', 'Weekdays', 'As needed']).optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid reminder update' });
+
+  if (parsed.data.done !== undefined) {
+    const doneInt = parsed.data.done ? 1 : 0;
+    const doneAt = parsed.data.done ? new Date().toISOString() : null;
+    run(
+      'UPDATE reminders SET done=?, done_at=?, snoozed_until=CASE WHEN ?=1 THEN NULL ELSE snoozed_until END WHERE id=?',
+      doneInt,
+      doneAt,
+      doneInt,
+      id
+    );
+  }
+  if (parsed.data.snooze) {
+    const snoozedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    run('UPDATE reminders SET snoozed_until=? WHERE id=?', snoozedUntil, id);
+  }
+  if (
+    parsed.data.label !== undefined ||
+    parsed.data.kind !== undefined ||
+    parsed.data.time !== undefined ||
+    parsed.data.frequency !== undefined
+  ) {
+    run(
+      'UPDATE reminders SET label=?, kind=?, time=?, frequency=? WHERE id=?',
+      parsed.data.label ?? item.label,
+      parsed.data.kind ?? item.kind,
+      parsed.data.time ?? item.time,
+      parsed.data.frequency ?? item.frequency ?? 'Daily',
+      id
+    );
+  }
+  syncTodayReminderDailyStatus(req.user!.id);
   res.json(one('SELECT * FROM reminders WHERE id=?', id));
 });
 
 app.delete('/api/patient/reminders/:id', (req, res) => {
   run('DELETE FROM reminders WHERE id=? AND user_id=?', Number(req.params.id), req.user!.id);
+  syncTodayReminderDailyStatus(req.user!.id);
   res.json({ ok: true });
 });
 

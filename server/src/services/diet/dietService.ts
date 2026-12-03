@@ -238,8 +238,13 @@ export function getDishImageMap(): Map<string, string> {
   return result;
 }
 
-export function upsertDishImageManifest(foodId: string, filename: string, mimeType = "image/webp"): string {
-  const imageUrl = `/api/shared/dish-images/${filename}`;
+export function upsertDishImageManifest(
+  foodId: string,
+  filename: string,
+  mimeType = "image/webp",
+  publicUrl?: string
+): string {
+  const imageUrl = publicUrl || `/api/shared/dish-images/${filename}`;
   const slug = slugifyFoodId(foodId);
   db.prepare(
     `INSERT OR REPLACE INTO dish_images(food_id, slug, image_path, mime_type, generated_at)
