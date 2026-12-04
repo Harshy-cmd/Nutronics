@@ -407,6 +407,7 @@ export const chatRepository = {
         CAST(rq.item_id AS INTEGER) as message_id,
         rq.user_id as patient_id,
         u.name as patient_name,
+        u.conditions as patient_conditions,
         rq.conversation_id,
         rq.question_message_id,
         rq.reason_code as primary_reason,
@@ -454,11 +455,18 @@ export const chatRepository = {
         createdAt: latestEventRow.created_at,
       } : null;
 
+      let patientConditions: string[] = [];
+      try {
+        const parsedConds = JSON.parse(r.patient_conditions || "[]");
+        if (Array.isArray(parsedConds)) patientConditions = parsedConds;
+      } catch {}
+
       return {
         id: r.id,
         messageId: r.message_id,
         patientId: r.patient_id,
         patientName: r.patient_name,
+        patientConditions,
         question,
         answer,
         primaryReason: r.primary_reason,
@@ -469,6 +477,26 @@ export const chatRepository = {
         isOfflineGuidance,
       };
     });
+  },
+
+  getDoctorReviewCounts(doctorId: string): Record<"PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP", number> {
+    const counts = { PENDING: 0, APPROVED: 0, REJECTED: 0, FOLLOWED_UP: 0 };
+    const rows = db.prepare(`
+      SELECT rq.status, COUNT(DISTINCT rq.item_id) AS n
+      FROM review_queue rq
+      JOIN users u ON u.id = rq.user_id
+      JOIN doctor_patient_assignments dpa ON dpa.patient_id = rq.user_id
+      WHERE dpa.doctor_id = ? AND rq.item_type = 'MESSAGE'
+      GROUP BY rq.status
+    `).all(doctorId) as Array<{ status: string; n: number }>;
+
+    for (const row of rows) {
+      const key = String(row.status || "").toUpperCase();
+      if (key in counts) {
+        counts[key as keyof typeof counts] = Number(row.n || 0);
+      }
+    }
+    return counts;
   },
 
   /**

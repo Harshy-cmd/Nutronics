@@ -21,22 +21,40 @@ export function attachRoutes(app: Express) {
        JOIN doctor_patient_assignments dpa ON dpa.patient_id = u.id 
        WHERE dpa.doctor_id = ? AND u.role = 'PATIENT' AND u.active = 1`,
       doctorId,
-    ).map((p: any) => ({
-      ...p,
-      conditions: JSON.parse(p.conditions || "[]"),
-      adherence:
-        get(
-          "SELECT adherence FROM logs WHERE user_id=? ORDER BY date DESC LIMIT 1",
-          p.id,
-        )?.adherence || 0,
-      lastActive: get("SELECT MAX(date) d FROM logs WHERE user_id=?", p.id)?.d,
-      sos: !!get(
-        "SELECT id FROM sos WHERE user_id=? AND created_at>=datetime('now','-7 days')",
+    ).map((p: any) => {
+      const recentLogs = all(
+        "SELECT adherence FROM logs WHERE user_id=? AND adherence IS NOT NULL ORDER BY date DESC LIMIT 14",
         p.id,
-      ),
-    }));
+      ) as Array<{ adherence: number }>;
+      let adherenceTrend: number | null = null;
+      if (recentLogs.length >= 14) {
+        const current7 = recentLogs.slice(0, 7).reduce((sum, r) => sum + Number(r.adherence || 0), 0) / 7;
+        const prev7 = recentLogs.slice(7, 14).reduce((sum, r) => sum + Number(r.adherence || 0), 0) / 7;
+        adherenceTrend = Math.round(current7 - prev7);
+      }
+      return {
+        ...p,
+        conditions: JSON.parse(p.conditions || "[]"),
+        adherence: recentLogs[0]?.adherence ?? 0,
+        adherenceTrend,
+        lastActive: get("SELECT MAX(date) d FROM logs WHERE user_id=?", p.id)?.d,
+        sos: !!get(
+          "SELECT id FROM sos WHERE user_id=? AND created_at>=datetime('now','-7 days')",
+          p.id,
+        ),
+      };
+    });
+    const sosRow = get(
+      `SELECT COUNT(*) AS n
+       FROM sos s
+       JOIN doctor_patient_assignments dpa ON dpa.patient_id = s.user_id
+       JOIN users u ON u.id = s.user_id
+       WHERE dpa.doctor_id = ? AND u.role = 'PATIENT' AND u.active = 1 AND s.created_at >= datetime('now','-7 days')`,
+      doctorId,
+    );
     res.json({
       patients,
+      sosCount: Number(sosRow?.n || 0),
       queue: doctorId ? chatRepository.getDoctorPendingReviewCount(doctorId) : 0,
     });
   });
@@ -53,7 +71,7 @@ export function attachRoutes(app: Express) {
     }
 
     const patient = get(
-      "SELECT id,name,email,age,conditions FROM users WHERE id=? AND role='PATIENT'",
+      "SELECT id,name,email,age,conditions,allergies FROM users WHERE id=? AND role='PATIENT'",
       req.params.id,
     );
     if (!patient) return res.status(404).json({ error: "Patient not found" });
@@ -64,14 +82,78 @@ export function attachRoutes(app: Express) {
       "patient",
       patient.id,
     );
-    patient.conditions = JSON.parse(patient.conditions);
+    patient.conditions = JSON.parse(patient.conditions || "[]");
+    try {
+      patient.allergies = JSON.parse(patient.allergies || "[]");
+    } catch {
+      patient.allergies = [];
+    }
+
+    const meals = all(
+      "SELECT * FROM meals WHERE user_id=? ORDER BY day",
+      patient.id,
+    );
+
+    const dayBuckets = Array.from({ length: 7 }, (_, day) => ({
+      day,
+      calories: 0,
+      sugarG: 0,
+      sodiumMg: 0,
+      mealCount: 0,
+    }));
+
+    let mealNutritionRows: Array<{ day: number; calories: number; sugarG: number; sodiumMg: number }> = [];
+    try {
+      mealNutritionRows = all(
+        `SELECT mi.day,
+                COALESCE(f.calories, 0) * COALESCE(mi.quantity, 1) AS calories,
+                COALESCE(f.sugarG, 0) * COALESCE(mi.quantity, 1) AS sugarG,
+                COALESCE(f.sodiumMg, 0) * COALESCE(mi.quantity, 1) AS sodiumMg
+         FROM meal_items mi
+         LEFT JOIN foods f ON f.id = mi.food_id
+         WHERE mi.user_id = ?`,
+        patient.id,
+      ) as Array<{ day: number; calories: number; sugarG: number; sodiumMg: number }>;
+    } catch {
+      mealNutritionRows = [];
+    }
+
+    if (mealNutritionRows.length === 0 && meals.length > 0) {
+      mealNutritionRows = all(
+        `SELECT m.day,
+                COALESCE(f.calories, 0) AS calories,
+                COALESCE(f.sugarG, 0) AS sugarG,
+                COALESCE(f.sodiumMg, 0) AS sodiumMg
+         FROM meals m
+         LEFT JOIN foods f ON f.id = m.food_id
+         WHERE m.user_id = ?`,
+        patient.id,
+      ) as Array<{ day: number; calories: number; sugarG: number; sodiumMg: number }>;
+    }
+
+    for (const row of mealNutritionRows) {
+      const idx = Number(row.day);
+      if (idx >= 0 && idx < 7) {
+        dayBuckets[idx].calories += Number(row.calories || 0);
+        dayBuckets[idx].sugarG += Number(row.sugarG || 0);
+        dayBuckets[idx].sodiumMg += Number(row.sodiumMg || 0);
+        dayBuckets[idx].mealCount += 1;
+      }
+    }
+
+    const weeklyNutrition = dayBuckets.map((d) => ({
+      day: d.day,
+      calories: Math.round(d.calories),
+      sugarG: Math.round(d.sugarG * 10) / 10,
+      sodiumMg: Math.round(d.sodiumMg),
+      mealCount: d.mealCount,
+    }));
+
     res.json({
       patient,
       logs: all("SELECT * FROM logs WHERE user_id=? ORDER BY date", patient.id),
-      meals: all(
-        "SELECT * FROM meals WHERE user_id=? ORDER BY day",
-        patient.id,
-      ),
+      meals,
+      weeklyNutrition,
       records: all(
         "SELECT id,name,category,created_at FROM records WHERE user_id=?",
         patient.id,
@@ -129,6 +211,7 @@ export function attachRoutes(app: Express) {
          ORDER BY c.id DESC`,
         doctorId,
       ),
+      pendingReviewCount: doctorId ? chatRepository.getDoctorPendingReviewCount(doctorId) : 0,
     });
   });
 
@@ -187,7 +270,8 @@ export function attachRoutes(app: Express) {
     if (!doctorId) return res.status(401).json({ error: "Authentication required" });
     const status = typeof req.query.status === "string" ? req.query.status : "PENDING";
     const items = chatRepository.getDoctorReviews(doctorId, status);
-    res.json({ items });
+    const counts = chatRepository.getDoctorReviewCounts(doctorId);
+    res.json({ items, counts });
   });
 
   app.post("/api/doctor/reviews/:id/approve", (req, res) => {
@@ -264,7 +348,50 @@ export function attachRoutes(app: Express) {
 
   app.put("/api/doctor/guidelines/:condition", (req, res) => {
     const condition = String(req.params.condition).toUpperCase();
-    const data = { condition, ...req.body };
+    const existingRow = get("SELECT data FROM guidelines WHERE condition=?", condition);
+    let existing: Record<string, any> = {};
+    if (existingRow?.data) {
+      try {
+        existing = JSON.parse(existingRow.data);
+      } catch {
+        existing = {};
+      }
+    }
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const pickNonNeg = (nextVal: unknown, prevVal: unknown) => {
+      if (typeof nextVal === "number" && Number.isFinite(nextVal) && nextVal >= 0) {
+        return nextVal;
+      }
+      return prevVal;
+    };
+    const data: Record<string, any> = {
+      ...existing,
+      ...body,
+      condition,
+      maxSugarGPerMeal: pickNonNeg(body.maxSugarGPerMeal, existing.maxSugarGPerMeal),
+      maxSodiumMgPerDay: pickNonNeg(body.maxSodiumMgPerDay, existing.maxSodiumMgPerDay),
+      maxCaloriesPerDay: pickNonNeg(body.maxCaloriesPerDay, existing.maxCaloriesPerDay),
+      minFiberGPerDay: pickNonNeg(body.minFiberGPerDay, existing.minFiberGPerDay),
+      allowedFoodsNote:
+        typeof body.allowedFoodsNote === "string"
+          ? body.allowedFoodsNote
+          : typeof existing.allowedFoodsNote === "string"
+            ? existing.allowedFoodsNote
+            : "",
+      avoidFoodsNote:
+        typeof body.avoidFoodsNote === "string"
+          ? body.avoidFoodsNote
+          : typeof existing.avoidFoodsNote === "string"
+            ? existing.avoidFoodsNote
+            : "",
+      rulesList: Array.isArray(body.rulesList)
+        ? body.rulesList
+            .filter((r: unknown): r is string => typeof r === "string" && r.trim().length > 0)
+            .map((r: string) => r.trim())
+        : Array.isArray(existing.rulesList)
+          ? existing.rulesList
+          : [],
+    };
     change(
       "INSERT OR REPLACE INTO guidelines(condition,data) VALUES(?,?)",
       condition,

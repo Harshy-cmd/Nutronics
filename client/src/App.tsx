@@ -1,9 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Bell,
-  BookOpen,
   CalendarCheck,
   ChevronRight,
   CircleHelp,
@@ -15,13 +14,24 @@ import {
   LogOut,
   Menu,
   Settings,
-  ShieldCheck,
   Sparkles,
   TrendingUp,
   Users,
   Utensils,
   X,
 } from "lucide-react";
+import {
+  ActivityIcon,
+  BellIcon,
+  BookIcon,
+  ChevronIcon,
+  EyeIcon,
+  HomeIcon,
+  LogOutIcon,
+  MenuIcon,
+  SearchIcon,
+  ShieldIcon,
+} from "./components/doctor";
 import { api, restoreSession, setAccessToken } from "./api";
 import { DISCLAIMER } from "./constants";
 import type { User } from "./types";
@@ -58,12 +68,14 @@ function PageRouter({
   page,
   data,
   role,
+  doctorName,
   refresh,
   notify,
 }: {
   page: string;
   data: any;
   role: string;
+  doctorName?: string;
   refresh: () => void;
   notify: (s: string) => void;
 }) {
@@ -85,7 +97,7 @@ function PageRouter({
     return <DoctorQueue data={data} refresh={refresh} notify={notify} />;
   if (page === "guidelines") return <DoctorGuidelines data={data} refresh={refresh} notify={notify} />;
   if (page === "dashboard" && role === "DOCTOR")
-    return <DoctorDashboard data={data} />;
+    return <DoctorDashboard data={data} doctorName={doctorName} />;
   if (page === "dashboard" && role === "ADMIN")
     return <AdminDashboard data={data} />;
   if (page === "users")
@@ -126,6 +138,9 @@ export default function App() {
     localStorage.getItem("contrast") === "true",
   );
   const [mobile, setMobile] = useState(false);
+  const [doctorQueueCount, setDoctorQueueCount] = useState(0);
+  const [doctorTopSearch, setDoctorTopSearch] = useState("");
+  const doctorSearchRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const loc = useLocation();
 
@@ -183,19 +198,19 @@ export default function App() {
       {
         key: "dashboard",
         label: "Overview",
-        icon: Home,
+        icon: HomeIcon,
         url: "/doctor/dashboard",
       },
       {
         key: "verification",
         label: "Review queue",
-        icon: ShieldCheck,
+        icon: ShieldIcon,
         url: "/doctor/verification",
       },
       {
         key: "guidelines",
         label: "Care guidelines",
-        icon: BookOpen,
+        icon: BookIcon,
         url: "/doctor/guidelines",
       },
     ],
@@ -250,11 +265,26 @@ export default function App() {
         users: "/admin/users",
         config: "/admin/config",
       };
-      setData(
+      const result =
         k === "patient-detail"
           ? await api(`/doctor/patients/${loc.pathname.split("/").pop()}`)
-          : await api(path[k] || path.home),
-      );
+          : await api(path[k] || path.home);
+      setData(result);
+      if (role === "DOCTOR") {
+        if (k === "dashboard" && typeof result?.queue === "number") {
+          setDoctorQueueCount(result.queue);
+        } else if (k === "verification" && typeof result?.pendingReviewCount === "number") {
+          setDoctorQueueCount(result.pendingReviewCount);
+        } else if (k !== "dashboard" && k !== "verification") {
+          api("/doctor/dashboard")
+            .then((dash) => {
+              if (typeof dash?.queue === "number") {
+                setDoctorQueueCount(dash.queue);
+              }
+            })
+            .catch(() => {});
+        }
+      }
     } catch (e) {
       setToast((e as Error).message);
     } finally {
@@ -272,6 +302,18 @@ export default function App() {
     localStorage.setItem("textSize", large);
     localStorage.setItem("contrast", String(contrast));
   }, [large, contrast]);
+
+  useEffect(() => {
+    if (role !== "DOCTOR") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        doctorSearchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [role]);
 
   useEffect(() => {
     const onNutronicsLogout = () => {
@@ -472,31 +514,33 @@ export default function App() {
     }
   };
 
+  const isDoctor = role === "DOCTOR";
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isDoctor ? "doc-shell" : ""}`}>
       <aside className={`sidebar ${mobile ? "mobile-open" : ""}`}>
         <Link
           className="brand"
           to={
             role === "PATIENT"
               ? "/patient/home"
-              : role === "DOCTOR"
+              : isDoctor
                 ? "/doctor/dashboard"
                 : "/admin/dashboard"
           }
         >
           <span className="brand-mark">
-            <HeartPulse size={24} />
+            {isDoctor ? <ActivityIcon size={22} /> : <HeartPulse size={24} />}
           </span>
           <span>
             <b>nutronics</b>
-            <small>SMART HEALTH COMPANION</small>
+            {!isDoctor && <small>SMART HEALTH COMPANION</small>}
           </span>
         </Link>
         <div className="workspace-label">
           {role === "PATIENT"
             ? "YOUR HEALTH"
-            : role === "DOCTOR"
+            : isDoctor
               ? "CLINICAL WORKSPACE"
               : "PLATFORM"}
         </div>
@@ -510,24 +554,26 @@ export default function App() {
             >
               <item.icon size={19} />
               <span>{item.label}</span>
-              {item.key === "verification" && data?.items?.length > 0 && (
-                <em>{data.items.length}</em>
+              {item.key === "verification" && doctorQueueCount > 0 && (
+                <em className="doc-nav-badge">{doctorQueueCount}</em>
               )}
             </Link>
           ))}
         </nav>
         <div className="side-bottom">
-          <div className="care-card">
-            <div className="care-icon">
-              <Heart size={17} />
+          {!isDoctor && (
+            <div className="care-card">
+              <div className="care-icon">
+                <Heart size={17} />
+              </div>
+              <div>
+                <b>Care, made personal.</b>
+                <p>Your health journey is yours. We’re here to help.</p>
+              </div>
             </div>
-            <div>
-              <b>Care, made personal.</b>
-              <p>Your health journey is yours. We’re here to help.</p>
-            </div>
-          </div>
+          )}
           <button className="nav-link logout" onClick={logout}>
-            <LogOut size={18} /> Sign out
+            {isDoctor ? <LogOutIcon size={18} /> : <LogOut size={18} />} Sign out
           </button>
           <div className="user-mini">
             <div className="avatar">
@@ -542,12 +588,12 @@ export default function App() {
               <small>
                 {role === "PATIENT"
                   ? "Patient account"
-                  : role === "DOCTOR"
+                  : isDoctor
                     ? "Care team"
                     : "Administrator"}
               </small>
             </div>
-            <ChevronRight size={16} />
+            {isDoctor ? <ChevronIcon size={16} /> : <ChevronRight size={16} />}
           </div>
         </div>
       </aside>
@@ -558,17 +604,55 @@ export default function App() {
             onClick={() => setMobile(!mobile)}
             aria-label="Open navigation"
           >
-            <Menu />
+            {isDoctor ? <MenuIcon size={19} /> : <Menu />}
           </button>
-          <Breadcrumbs
-            homeTo={
-              role === "DOCTOR"
-                ? "/doctor/dashboard"
-                : role === "ADMIN"
+          {isDoctor ? (
+            <div className="doc-topbar-left">
+              <form
+                className="doc-top-search"
+                role="search"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const q = doctorTopSearch.trim();
+                  navigate(q ? `/doctor/dashboard?q=${encodeURIComponent(q)}` : "/doctor/dashboard");
+                }}
+              >
+                <span className="doc-top-search-icon" aria-hidden="true">
+                  <SearchIcon size={15} />
+                </span>
+                <input
+                  ref={doctorSearchRef}
+                  type="search"
+                  className="doc-top-search-input"
+                  value={doctorTopSearch}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setDoctorTopSearch(next);
+                    if (loc.pathname === "/doctor/dashboard") {
+                      navigate(
+                        next.trim()
+                          ? `/doctor/dashboard?q=${encodeURIComponent(next)}`
+                          : "/doctor/dashboard",
+                        { replace: true },
+                      );
+                    }
+                  }}
+                  placeholder="Search patients, records..."
+                  aria-label="Search patients or records"
+                />
+                <kbd className="doc-top-search-kbd" aria-hidden="true">⌘K</kbd>
+              </form>
+              <Breadcrumbs homeTo="/doctor/dashboard" />
+            </div>
+          ) : (
+            <Breadcrumbs
+              homeTo={
+                role === "ADMIN"
                   ? "/admin/dashboard"
                   : "/patient/home"
-            }
-          />
+              }
+            />
+          )}
           <div className="top-actions">
             <label className="size-control">
               <span>Text</span>
@@ -587,16 +671,30 @@ export default function App() {
               onClick={() => setContrast(!contrast)}
               aria-label="Toggle high contrast"
             >
-              <Eye size={18} />
+              {isDoctor ? <EyeIcon size={18} /> : <Eye size={18} />}
             </button>
             <button
               className="icon-button notifications"
               aria-label="Notifications"
-              title={role === "ADMIN" ? "Review admin activity" : "Notifications"}
-              onClick={() => role === "ADMIN" ? navigate("/admin/config") : msg("You’re all caught up")}
+              title={
+                role === "ADMIN"
+                  ? "Review admin activity"
+                  : isDoctor && doctorQueueCount > 0
+                    ? `${doctorQueueCount} items awaiting review`
+                    : "Notifications"
+              }
+              onClick={() => {
+                if (role === "ADMIN") {
+                  navigate("/admin/config");
+                } else if (isDoctor && doctorQueueCount > 0) {
+                  navigate("/doctor/verification");
+                } else {
+                  msg("You’re all caught up");
+                }
+              }}
             >
-              <Bell size={19} />
-              <i />
+              {isDoctor ? <BellIcon size={18} /> : <Bell size={19} />}
+              {(!isDoctor || doctorQueueCount > 0) && <i />}
             </button>
             {role === "PATIENT" && (
               <button className="sos-button" onClick={openSos} aria-label="SOS Emergency" title="SOS Emergency">
@@ -611,6 +709,7 @@ export default function App() {
             page={key}
             data={data}
             role={role}
+            doctorName={me.name}
             refresh={load}
             notify={msg}
           />

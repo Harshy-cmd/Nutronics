@@ -71,6 +71,7 @@ export interface DoctorReviewItem {
   messageId: number;
   patientId: string;
   patientName: string;
+  patientConditions?: string[];
   question: string;
   answer: string;
   primaryReason: string;

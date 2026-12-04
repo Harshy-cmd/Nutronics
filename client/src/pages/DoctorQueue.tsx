@@ -1,18 +1,21 @@
-import { useState, useEffect, useCallback } from "react";
-import {
-  MessageCircle,
-  Check,
-  CheckCircle2,
-  X,
-  RotateCcw,
-  Clock,
-  AlertCircle,
-  User,
-  ShieldAlert,
-} from "lucide-react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
-import { Card } from "../components/Card";
 import type { DoctorReviewItem } from "../types";
+import {
+  AdherenceRing,
+  AlertIcon,
+  ArrowIcon,
+  CheckIcon,
+  ChevronIcon,
+  ClockIcon,
+  CloseIcon,
+  EmptyState,
+  Pill,
+  RotateCcwIcon,
+  ShieldIcon,
+  getConditionTone,
+} from "../components/doctor";
 
 export type ReviewTab = "PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP" | "LEGACY";
 
@@ -53,6 +56,18 @@ export function translateError(err: any): string {
   return "Unable to complete this review action right now. Please try again.";
 }
 
+function formatReviewTimestamp(value?: string | null): string {
+  if (!value) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value).slice(0, 16);
+  return d.toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 export function DoctorQueue({
   data,
   refresh,
@@ -62,8 +77,22 @@ export function DoctorQueue({
   refresh: () => void;
   notify: (s: string) => void;
 }) {
+  const inRouter = useInRouterContext();
   const [activeTab, setActiveTab] = useState<ReviewTab>("PENDING");
   const [reviews, setReviews] = useState<DoctorReviewItem[]>([]);
+  const [tabCounts, setTabCounts] = useState<
+    Record<"PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP", number>
+  >({
+    PENDING: 0,
+    APPROVED: 0,
+    REJECTED: 0,
+    FOLLOWED_UP: 0,
+  });
+  const [patientFilter, setPatientFilter] = useState<string>("ALL");
+  const [selectedItemId, setSelectedItemId] = useState<number | null>(null);
+  const [snapshotCollapsed, setSnapshotCollapsed] = useState(false);
+  const [patientSnapshots, setPatientSnapshots] = useState<Record<string, any>>({});
+  const [guidelines, setGuidelines] = useState<any[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [submittingId, setSubmittingId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -89,10 +118,17 @@ export function DoctorQueue({
     if (tab === "LEGACY") return;
     setLoading(true);
     try {
-      const res = await api<{ items: DoctorReviewItem[] }>(
-        `/doctor/reviews?status=${tab}`
-      );
-      setReviews(res?.items || []);
+      const res = await api<{
+        items: DoctorReviewItem[];
+        counts?: Record<"PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP", number>;
+      }>(`/doctor/reviews?status=${tab}`);
+      const list = res?.items || [];
+      setReviews(list);
+      if (res?.counts) {
+        setTabCounts(res.counts);
+      } else {
+        setTabCounts((prev) => ({ ...prev, [tab]: list.length }));
+      }
     } catch (err: any) {
       setFeedback({ text: translateError(err), type: "error" });
     } finally {
@@ -101,21 +137,35 @@ export function DoctorQueue({
   }, []);
 
   useEffect(() => {
-    // Reset transient action panels on tab change
     setConfirmApproveId(null);
     setConfirmRevokeId(null);
     setRejectState(null);
     setFollowUpState(null);
     setFeedback(null);
+    setPatientFilter("ALL");
+    setSelectedItemId(null);
 
     if (activeTab !== "LEGACY") {
       loadReviews(activeTab);
     }
   }, [activeTab, loadReviews]);
 
-  // Modern Approve Action
+  useEffect(() => {
+    let active = true;
+    api<{ guidelines?: any[] }>("/doctor/guidelines")
+      .then((res) => {
+        if (active && Array.isArray(res?.guidelines)) {
+          setGuidelines(res.guidelines);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const handleApprove = async (id: number) => {
-    if (submittingId !== null) return; // double-click prevention
+    if (submittingId !== null) return;
     setSubmittingId(id);
     try {
       await api(`/doctor/reviews/${id}/approve`, {
@@ -136,9 +186,8 @@ export function DoctorQueue({
     }
   };
 
-  // Modern Reject Action
   const handleReject = async (id: number) => {
-    if (submittingId !== null) return; // double-click prevention
+    if (submittingId !== null) return;
     if (!rejectState || rejectState.id !== id) return;
 
     const trimmedNote = rejectState.note.trim();
@@ -173,9 +222,8 @@ export function DoctorQueue({
     }
   };
 
-  // Modern Revoke Action
   const handleRevoke = async (id: number) => {
-    if (submittingId !== null) return; // double-click prevention
+    if (submittingId !== null) return;
     setSubmittingId(id);
     try {
       await api(`/doctor/reviews/${id}/revoke`, {
@@ -199,9 +247,8 @@ export function DoctorQueue({
     }
   };
 
-  // Modern Follow-up Action
   const handleFollowUp = async (id: number) => {
-    if (submittingId !== null) return; // double-click prevention
+    if (submittingId !== null) return;
     setSubmittingId(id);
     try {
       const note = followUpState?.id === id ? followUpState.note.trim() : undefined;
@@ -226,10 +273,9 @@ export function DoctorQueue({
     }
   };
 
-  // Legacy Queue Submit
   const handleLegacySubmit = async (
     itemId: string | number,
-    status: "VERIFIED" | "REJECTED"
+    status: "VERIFIED" | "REJECTED",
   ) => {
     if (submittingId !== null) return;
     setSubmittingId(Number(itemId));
@@ -247,744 +293,727 @@ export function DoctorQueue({
     }
   };
 
-  const legacyItems = data?.items || [];
+  const legacyItems: any[] = Array.isArray(data?.items) ? data.items : [];
+
+  const patientOptions = useMemo(() => {
+    const source = activeTab === "LEGACY" ? legacyItems : reviews;
+    const names = new Set<string>();
+    for (const item of source) {
+      const pName = item.patientName || item.patient_name;
+      if (pName) names.add(String(pName));
+    }
+    return Array.from(names).sort();
+  }, [activeTab, legacyItems, reviews]);
+
+  const visibleReviews = useMemo(() => {
+    if (patientFilter === "ALL") return reviews;
+    return reviews.filter((r) => r.patientName === patientFilter);
+  }, [reviews, patientFilter]);
+
+  const visibleLegacy = useMemo(() => {
+    if (patientFilter === "ALL") return legacyItems;
+    return legacyItems.filter((x) => (x.patient_name || "Patient") === patientFilter);
+  }, [legacyItems, patientFilter]);
+
+  const focusedReview = useMemo(() => {
+    if (activeTab === "LEGACY") return null;
+    if (visibleReviews.length === 0) return null;
+    return visibleReviews.find((r) => r.id === selectedItemId) || visibleReviews[0];
+  }, [activeTab, visibleReviews, selectedItemId]);
+
+  const snapshotPatientId = focusedReview?.patientId || null;
+
+  useEffect(() => {
+    if (!snapshotPatientId || patientSnapshots[snapshotPatientId]) return;
+    let active = true;
+    api(`/doctor/patients/${snapshotPatientId}`)
+      .then((res) => {
+        if (active && res?.patient) {
+          setPatientSnapshots((prev) => ({ ...prev, [snapshotPatientId]: res }));
+        }
+      })
+      .catch(() => {
+        // Optional snapshot rail: omit missing data cleanly
+      });
+    return () => {
+      active = false;
+    };
+  }, [snapshotPatientId, patientSnapshots]);
+
+  const snapshotData = snapshotPatientId ? patientSnapshots[snapshotPatientId] : null;
+  const snapshotLogs: any[] = Array.isArray(snapshotData?.logs) ? snapshotData.logs : [];
+  const latestBpLog = [...snapshotLogs]
+    .reverse()
+    .find((l) => Number(l?.systolic) > 0 && Number(l?.diastolic) > 0);
+  const latestAdhLog = [...snapshotLogs]
+    .reverse()
+    .find((l) => Number.isFinite(Number(l?.adherence)));
+  const latestGlucoseLog = [...snapshotLogs]
+    .reverse()
+    .find((l) => Number(l?.glucose) > 0);
+
+  const snapshotConditions: string[] = Array.isArray(snapshotData?.patient?.conditions)
+    ? snapshotData.patient.conditions
+    : Array.isArray(focusedReview?.patientConditions)
+      ? focusedReview.patientConditions
+      : [];
+
+  const resolvedSodiumLimit = useMemo(() => {
+    if (snapshotConditions.length === 0 || guidelines.length === 0) return null;
+    const matched = guidelines
+      .filter((g) =>
+        snapshotConditions.some(
+          (c) => String(c).toUpperCase() === String(g.condition).toUpperCase(),
+        ),
+      )
+      .map((g) => Number(g.maxSodiumMgPerDay))
+      .filter((v) => Number.isFinite(v) && v > 0);
+    return matched.length > 0 ? Math.min(...matched) : null;
+  }, [snapshotConditions, guidelines]);
 
   return (
-    <div className="queue-list" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-      {/* Accessible Status Tabs */}
-      <div
-        className="tabs"
-        role="tablist"
-        aria-label="Doctor review queue status filters"
-        style={{ width: "100%", maxWidth: "600px", display: "flex", flexWrap: "wrap", gap: "6px" }}
-      >
-        <button
-          role="tab"
-          id="tab-pending"
-          aria-selected={activeTab === "PENDING"}
-          aria-controls="review-panel"
-          className={activeTab === "PENDING" ? "selected" : ""}
-          onClick={() => setActiveTab("PENDING")}
+    <div className="doc-page">
+      <header className="doc-page-header">
+        <div>
+          <h1 className="doc-page-title">Review queue</h1>
+          <p className="doc-page-subtitle">
+            AI nutrition answers awaiting your clinical judgement
+          </p>
+        </div>
+      </header>
+
+      {/* Filter Toolbar */}
+      <div className="doc-queue-toolbar">
+        <div
+          className="doc-queue-tabs"
+          role="tablist"
+          aria-label="Doctor review queue status filters"
         >
-          Pending
-        </button>
-        <button
-          role="tab"
-          id="tab-approved"
-          aria-selected={activeTab === "APPROVED"}
-          aria-controls="review-panel"
-          className={activeTab === "APPROVED" ? "selected" : ""}
-          onClick={() => setActiveTab("APPROVED")}
-        >
-          Approved
-        </button>
-        <button
-          role="tab"
-          id="tab-rejected"
-          aria-selected={activeTab === "REJECTED"}
-          aria-controls="review-panel"
-          className={activeTab === "REJECTED" ? "selected" : ""}
-          onClick={() => setActiveTab("REJECTED")}
-        >
-          Rejected
-        </button>
-        <button
-          role="tab"
-          id="tab-followed_up"
-          aria-selected={activeTab === "FOLLOWED_UP"}
-          aria-controls="review-panel"
-          className={activeTab === "FOLLOWED_UP" ? "selected" : ""}
-          onClick={() => setActiveTab("FOLLOWED_UP")}
-        >
-          Followed up
-        </button>
-        <button
-          role="tab"
-          id="tab-legacy"
-          aria-selected={activeTab === "LEGACY"}
-          aria-controls="review-panel"
-          className={activeTab === "LEGACY" ? "selected" : ""}
-          onClick={() => setActiveTab("LEGACY")}
-        >
-          Older items
-        </button>
+          {(
+            [
+              { key: "PENDING", id: "tab-pending", label: "Pending", count: tabCounts.PENDING },
+              { key: "APPROVED", id: "tab-approved", label: "Approved", count: tabCounts.APPROVED },
+              { key: "REJECTED", id: "tab-rejected", label: "Rejected", count: tabCounts.REJECTED },
+              {
+                key: "FOLLOWED_UP",
+                id: "tab-followed_up",
+                label: "Followed up",
+                count: tabCounts.FOLLOWED_UP,
+              },
+              { key: "LEGACY", id: "tab-legacy", label: "Older items", count: legacyItems.length },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              id={tab.id}
+              aria-selected={activeTab === tab.key}
+              aria-controls="review-panel"
+              className={`doc-queue-tab ${activeTab === tab.key ? "selected" : ""}`}
+              onClick={() => setActiveTab(tab.key)}
+            >
+              <span>{tab.label}</span>
+              <span className="doc-tab-count">{tab.count}</span>
+            </button>
+          ))}
+        </div>
+
+        <label className="doc-patient-select-wrap">
+          <span className="sr-only">Filter by patient</span>
+          <select
+            aria-label="Filter by patient"
+            className="doc-patient-select"
+            value={patientFilter}
+            onChange={(e) => setPatientFilter(e.target.value)}
+          >
+            <option value="ALL">All patients</option>
+            {patientOptions.map((pName) => (
+              <option key={pName} value={pName}>
+                {pName}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       {/* Screen-reader and visible feedback banner */}
-      <div
-        role="status"
-        aria-live="polite"
-        style={{
-          minHeight: feedback ? "auto" : "0",
-          margin: feedback ? "4px 0" : "0",
-        }}
-      >
+      <div role="status" aria-live="polite">
         {feedback && (
-          <div
-            style={{
-              padding: "10px 14px",
-              borderRadius: "8px",
-              fontSize: "13px",
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              backgroundColor:
-                feedback.type === "error"
-                  ? "#fef2f2"
-                  : feedback.type === "success"
-                  ? "#ecfdf5"
-                  : "#f0f9ff",
-              color:
-                feedback.type === "error"
-                  ? "#991b1b"
-                  : feedback.type === "success"
-                  ? "#065f46"
-                  : "#0369a1",
-              border: `1px solid ${
-                feedback.type === "error"
-                  ? "#fecaca"
-                  : feedback.type === "success"
-                  ? "#a7f3d0"
-                  : "#bae6fd"
-              }`,
-            }}
-          >
+          <div className={`doc-feedback-banner is-${feedback.type}`}>
             {feedback.type === "error" ? (
-              <AlertCircle size={16} aria-hidden="true" />
+              <AlertIcon size={16} />
             ) : feedback.type === "success" ? (
-              <CheckCircle2 size={16} aria-hidden="true" />
+              <CheckIcon size={16} />
             ) : (
-              <Clock size={16} aria-hidden="true" />
+              <ClockIcon size={16} />
             )}
             <span>{feedback.text}</span>
           </div>
         )}
       </div>
 
-      {/* Main Review List Panel */}
-      <div id="review-panel" role="tabpanel" aria-labelledby={`tab-${activeTab.toLowerCase()}`}>
-        {activeTab === "LEGACY" ? (
-          /* Older Items (Legacy verification queue) */
-          legacyItems.length > 0 ? (
-            legacyItems.map((x: any) => (
-              <Card
-                key={x.id}
-                title={x.question || "Patient inquiry"}
-                subtitle={`${x.patient_name || "Patient"} · ${x.created_at?.slice(0, 10) || ""}`}
-                icon={MessageCircle}
-              >
-                <div
-                  className="review-answer"
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    color: "var(--ink)",
-                    margin: "10px 0 16px",
-                    lineHeight: "1.5",
-                  }}
-                >
-                  {x.answer}
-                </div>
-                <div className="toolbar" style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                  <button
-                    className="button primary sm"
-                    disabled={submittingId !== null}
-                    onClick={() => handleLegacySubmit(x.id, "VERIFIED")}
-                  >
-                    <Check size={16} aria-hidden="true" /> Approve
-                  </button>
-                  <button
-                    className="button subtle sm"
-                    disabled={submittingId !== null}
-                    onClick={() => handleLegacySubmit(x.id, "REJECTED")}
-                  >
-                    <X size={16} aria-hidden="true" /> Reject
-                  </button>
-                </div>
-              </Card>
-            ))
-          ) : (
-            <div
-              className="empty-state-card"
-              style={{
-                background: "#fff",
-                borderRadius: 14,
-                border: "1px solid var(--line)",
-                padding: "48px 20px",
-                textAlign: "center",
-              }}
-            >
-              <CheckCircle2 size={40} style={{ color: "var(--teal)", margin: "0 auto 12px" }} />
-              <b style={{ fontSize: 16, display: "block" }}>No older items</b>
-              <p style={{ color: "var(--muted)", margin: "4px 0 0" }}>
-                There are no legacy queue items awaiting review.
-              </p>
-            </div>
-          )
-        ) : loading ? (
+      {/* Split View: Main Review Panel + Collapsible Patient Snapshot */}
+      <div className={focusedReview ? "doc-queue-split" : "doc-queue-main"}>
+        <div className="doc-queue-main">
           <div
-            style={{
-              padding: "48px 20px",
-              textAlign: "center",
-              background: "#fff",
-              borderRadius: 14,
-              border: "1px solid var(--line)",
-            }}
+            id="review-panel"
+            role="tabpanel"
+            aria-labelledby={`tab-${activeTab.toLowerCase()}`}
+            className="doc-queue-list"
           >
-            <Clock size={32} style={{ color: "var(--teal)", margin: "0 auto 8px" }} />
-            <p style={{ color: "var(--muted)" }}>Loading reviews...</p>
-          </div>
-        ) : reviews.length > 0 ? (
-          reviews.map((item) => {
-            const friendlyReason = getFriendlyReason(item.primaryReason);
-            const isSubmitting = submittingId === item.id;
-            const isConfirmingApprove = confirmApproveId === item.id;
-            const isConfirmingRevoke = confirmRevokeId === item.id;
-            const isRejecting = rejectState?.id === item.id;
-            const isFollowingUp = followUpState?.id === item.id;
-
-            return (
-              <Card
-                key={item.id}
-                title={item.question || "Patient inquiry"}
-                subtitle={`${item.patientName} · ${item.createdAt?.slice(0, 16).replace("T", " ")}`}
-                icon={MessageCircle}
-              >
-                {/* Meta details header: Patient, Status, Reason */}
-                <div
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                    gap: "10px",
-                    margin: "8px 0 12px",
-                  }}
-                >
-                  {/* Status Badge */}
-                  <span
-                    style={{
-                      padding: "4px 10px",
-                      borderRadius: "6px",
-                      fontSize: "12px",
-                      fontWeight: 700,
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "5px",
-                      backgroundColor:
-                        item.status === "APPROVED"
-                          ? "#e9f4ee"
-                          : item.status === "REJECTED"
-                          ? "#fdf2f2"
-                          : item.status === "FOLLOWED_UP"
-                          ? "#f0f9ff"
-                          : "#fff8e6",
-                      color:
-                        item.status === "APPROVED"
-                          ? "#167d73"
-                          : item.status === "REJECTED"
-                          ? "#991b1b"
-                          : item.status === "FOLLOWED_UP"
-                          ? "#0369a1"
-                          : "#8c6b12",
-                      border: `1px solid ${
-                        item.status === "APPROVED"
-                          ? "#c9e6db"
-                          : item.status === "REJECTED"
-                          ? "#fecaca"
-                          : item.status === "FOLLOWED_UP"
-                          ? "#bae6fd"
-                          : "#fae8b4"
-                      }`,
-                    }}
-                  >
-                    {item.status === "APPROVED" ? (
-                      <CheckCircle2 size={13} aria-hidden="true" />
-                    ) : item.status === "REJECTED" ? (
-                      <X size={13} aria-hidden="true" />
-                    ) : item.status === "FOLLOWED_UP" ? (
-                      <Check size={13} aria-hidden="true" />
-                    ) : (
-                      <Clock size={13} aria-hidden="true" />
-                    )}
-                    {item.status === "APPROVED"
-                      ? "Doctor Approved"
-                      : item.status === "REJECTED"
-                      ? "Rejected"
-                      : item.status === "FOLLOWED_UP"
-                      ? "Followed Up"
-                      : "Pending Review"}
-                  </span>
-
-                  {/* Primary Reason Badge */}
-                  <span
-                    style={{
-                      padding: "4px 10px",
-                      borderRadius: "6px",
-                      fontSize: "12px",
-                      fontWeight: 600,
-                      backgroundColor: "#f1f5f9",
-                      color: "#334155",
-                      border: "1px solid #cbd5e1",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}
-                  >
-                    <ShieldAlert size={13} aria-hidden="true" />
-                    {friendlyReason}
-                  </span>
-
-                  {/* Joined reasons if different */}
-                  {item.joinedReasons &&
-                    item.joinedReasons !== item.primaryReason && (
-                      <span
-                        style={{
-                          fontSize: "11px",
-                          color: "var(--muted)",
-                        }}
-                      >
-                        (All flags: {item.joinedReasons})
-                      </span>
-                    )}
-
-                  {/* Patient Name */}
-                  <span
-                    style={{
-                      marginLeft: "auto",
-                      fontSize: "12px",
-                      color: "var(--muted)",
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: "4px",
-                    }}
-                  >
-                    <User size={13} aria-hidden="true" />
-                    {item.patientName}
-                  </span>
-                </div>
-
-                {/* Plain-text answer (no HTML or markdown parsing) */}
-                <div
-                  className="review-answer"
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    color: "var(--ink)",
-                    margin: "12px 0 16px",
-                    lineHeight: "1.6",
-                    background: "#f8faf9",
-                    padding: "12px 14px",
-                    borderRadius: "8px",
-                    border: "1px solid var(--line)",
-                  }}
-                >
-                  {item.answer}
-                </div>
-
-                {/* Latest Audit Event Details */}
-                {item.latestEvent && (
-                  <div
-                    style={{
-                      background: "#f8fafc",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "8px",
-                      padding: "10px 12px",
-                      margin: "10px 0 16px",
-                      fontSize: "12px",
-                      color: "#475569",
-                    }}
-                  >
-                    <div style={{ fontWeight: 600, marginBottom: item.latestEvent.note ? "4px" : "0" }}>
-                      Latest action:{" "}
-                      <span style={{ color: "var(--ink)" }}>
-                        {item.latestEvent.action === "APPROVE"
-                          ? "Approved"
-                          : item.latestEvent.action === "REJECT"
-                          ? "Rejected"
-                          : item.latestEvent.action === "FOLLOW_UP"
-                          ? "Followed Up"
-                          : "Revoked"}
-                      </span>
-                      {" · "}
-                      <span style={{ color: "var(--muted)" }}>
-                        {item.latestEvent.createdAt?.slice(0, 16).replace("T", " ")}
-                      </span>
+            {activeTab === "LEGACY" ? (
+              visibleLegacy.length > 0 ? (
+                visibleLegacy.map((x: any) => (
+                  <article className="doc-review-card" key={x.id}>
+                    <div className="doc-review-card-head">
+                      <div className="doc-review-author">
+                        <AdherenceRing name={x.patient_name || "Patient"} size="sm" />
+                        <div className="doc-review-author-meta">
+                          <span className="doc-review-patient">
+                            {x.patient_name || "Patient"}
+                          </span>
+                          <span className="doc-review-date">
+                            {x.created_at?.slice(0, 10) || ""}
+                          </span>
+                        </div>
+                      </div>
+                      {x.user_id &&
+                        (inRouter ? (
+                          <Link
+                            to={`/doctor/patients/${x.user_id}`}
+                            className="doc-view-patient-link"
+                          >
+                            View patient <ChevronIcon size={14} />
+                          </Link>
+                        ) : (
+                          <a
+                            href={`/doctor/patients/${x.user_id}`}
+                            className="doc-view-patient-link"
+                          >
+                            View patient <ChevronIcon size={14} />
+                          </a>
+                        ))}
                     </div>
-                    {item.latestEvent.note && (
-                      <div
-                        style={{
-                          whiteSpace: "pre-wrap",
-                          marginTop: "4px",
-                          paddingTop: "4px",
-                          borderTop: "1px dashed #cbd5e1",
-                          color: "#334155",
-                        }}
+
+                    <div className="doc-qa-thread">
+                      <div className="doc-qa-bubble is-patient">
+                        <span className="doc-qa-label">PATIENT QUESTION</span>
+                        <div className="doc-qa-text">{x.question || "Patient inquiry"}</div>
+                      </div>
+
+                      <div className="doc-qa-bubble is-assistant">
+                        <span className="doc-qa-label">AI ANSWER</span>
+                        <div className="review-answer doc-qa-text">{x.answer}</div>
+                      </div>
+                    </div>
+
+                    <div className="doc-review-actions">
+                      <button
+                        type="button"
+                        className="doc-btn-primary"
+                        disabled={submittingId !== null}
+                        onClick={() => handleLegacySubmit(x.id, "VERIFIED")}
                       >
-                        <strong>Doctor note: </strong>
-                        {item.latestEvent.note}
+                        <CheckIcon size={15} /> Approve
+                      </button>
+                      <button
+                        type="button"
+                        className="doc-btn-outline"
+                        disabled={submittingId !== null}
+                        onClick={() => handleLegacySubmit(x.id, "REJECTED")}
+                      >
+                        <CloseIcon size={15} /> Reject
+                      </button>
+                    </div>
+                  </article>
+                ))
+              ) : (
+                <div className="doc-surface">
+                  <EmptyState
+                    icon={<CheckIcon size={20} />}
+                    title="No older items"
+                    description="There are no legacy queue items awaiting review."
+                  />
+                </div>
+              )
+            ) : loading ? (
+              <div className="doc-surface doc-loading-card">
+                <ClockIcon size={26} />
+                <p>Loading reviews…</p>
+              </div>
+            ) : visibleReviews.length > 0 ? (
+              visibleReviews.map((item) => {
+                const friendlyReason = getFriendlyReason(item.primaryReason);
+                const isSubmitting = submittingId === item.id;
+                const isConfirmingApprove = confirmApproveId === item.id;
+                const isConfirmingRevoke = confirmRevokeId === item.id;
+                const isRejecting = rejectState?.id === item.id;
+                const isFollowingUp = followUpState?.id === item.id;
+                const conditions = Array.isArray(item.patientConditions)
+                  ? item.patientConditions
+                  : [];
+                const isFocused = focusedReview?.id === item.id;
+
+                return (
+                  <article
+                    className={`doc-review-card ${isFocused ? "is-focused" : ""}`}
+                    key={item.id}
+                    onClick={() => setSelectedItemId(item.id)}
+                  >
+                    <div className="doc-review-card-head">
+                      <div className="doc-review-author">
+                        <AdherenceRing name={item.patientName} size="sm" />
+                        <div className="doc-review-author-meta">
+                          <div className="doc-review-patient-row">
+                            <span className="doc-review-patient">{item.patientName}</span>
+                            {conditions.map((cond) => (
+                              <Pill key={cond} tone={getConditionTone(cond)}>
+                                {cond.replace(/_/g, " ")}
+                              </Pill>
+                            ))}
+                            <Pill
+                              tone={
+                                item.status === "APPROVED"
+                                  ? "mint"
+                                  : item.status === "REJECTED"
+                                    ? "sos"
+                                    : item.status === "FOLLOWED_UP"
+                                      ? "diabetes"
+                                      : "amber"
+                              }
+                            >
+                              {item.status === "APPROVED"
+                                ? "Doctor Approved"
+                                : item.status === "REJECTED"
+                                  ? "Rejected"
+                                  : item.status === "FOLLOWED_UP"
+                                    ? "Followed Up"
+                                    : "Pending Review"}
+                            </Pill>
+                          </div>
+                          {item.createdAt && (
+                            <span className="doc-review-date">
+                              Asked {formatReviewTimestamp(item.createdAt)} · via Nutrition Assistant
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="doc-review-head-right">
+                        <Pill tone="sos" dot>
+                          Flag: {friendlyReason}
+                        </Pill>
+                        {item.patientId &&
+                          (inRouter ? (
+                            <Link
+                              to={`/doctor/patients/${item.patientId}`}
+                              className="doc-view-patient-link"
+                            >
+                              View patient <ChevronIcon size={14} />
+                            </Link>
+                          ) : (
+                            <a
+                              href={`/doctor/patients/${item.patientId}`}
+                              className="doc-view-patient-link"
+                            >
+                              View patient <ChevronIcon size={14} />
+                            </a>
+                          ))}
+                      </div>
+                    </div>
+
+                    <div className="doc-qa-thread">
+                      <div className="doc-qa-bubble is-patient">
+                        <span className="doc-qa-label">PATIENT QUESTION</span>
+                        <div className="doc-qa-text">
+                          {item.question || "Patient inquiry"}
+                        </div>
+                      </div>
+
+                      <div className="doc-qa-bubble is-assistant">
+                        <span className="doc-qa-label">
+                          {item.status === "PENDING"
+                            ? "AI DRAFTED ANSWER · NOT YET SENT"
+                            : "AI ANSWER"}
+                        </span>
+                        <div className="review-answer doc-qa-text">{item.answer}</div>
+                      </div>
+                    </div>
+
+                    {(item.joinedReasons || item.primaryReason) && (
+                      <div className="doc-why-flagged">
+                        <AlertIcon size={16} className="doc-why-flagged-icon" />
+                        <div className="doc-why-flagged-body">
+                          <strong>Why flagged</strong>
+                          <span>
+                            {item.joinedReasons && item.joinedReasons !== item.primaryReason
+                              ? `${friendlyReason} (${item.joinedReasons})`
+                              : friendlyReason}
+                          </span>
+                        </div>
                       </div>
                     )}
-                  </div>
-                )}
 
-                {/* Offline Guidance Notice */}
-                {item.isOfflineGuidance && (
-                  <div
-                    data-testid="offline-guidance-notice"
-                    style={{
-                      background: "#f0f9ff",
-                      border: "1px solid #bae6fd",
-                      borderRadius: "8px",
-                      padding: "10px 12px",
-                      margin: "10px 0 14px",
-                      fontSize: "13px",
-                      color: "#0369a1",
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "8px",
-                      fontWeight: 600,
-                    }}
-                  >
-                    <AlertCircle size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
-                    <span>Patient asked this while the assistant was offline. Please follow up.</span>
-                  </div>
-                )}
-
-                {/* Action Panels and Buttons */}
-                {isConfirmingApprove ? (
-                  /* Approve Confirmation Step */
-                  <div
-                    style={{
-                      background: "#ecfdf5",
-                      border: "1px solid #a7f3d0",
-                      borderRadius: "8px",
-                      padding: "12px 14px",
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "10px",
-                    }}
-                  >
-                    <span style={{ fontSize: "13px", color: "#065f46", fontWeight: 600 }}>
-                      Are you sure you want to approve this advice for the patient?
-                    </span>
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <button
-                        className="button primary sm"
-                        disabled={isSubmitting}
-                        onClick={() => handleApprove(item.id)}
-                      >
-                        Confirm Approve
-                      </button>
-                      <button
-                        className="button subtle sm"
-                        disabled={isSubmitting}
-                        onClick={() => setConfirmApproveId(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : isConfirmingRevoke ? (
-                  /* Revoke Confirmation Step */
-                  <div
-                    style={{
-                      background: "#fffbeb",
-                      border: "1px solid #fde68a",
-                      borderRadius: "8px",
-                      padding: "12px 14px",
-                      display: "flex",
-                      flexWrap: "wrap",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      gap: "10px",
-                    }}
-                  >
-                    <span style={{ fontSize: "13px", color: "#92400e", fontWeight: 600 }}>
-                      Are you sure you want to revoke approval? This item will return to Pending review.
-                    </span>
-                    <div style={{ display: "flex", gap: "8px" }}>
-                      <button
-                        className="button danger sm"
-                        disabled={isSubmitting}
-                        onClick={() => handleRevoke(item.id)}
-                      >
-                        Confirm Revoke
-                      </button>
-                      <button
-                        className="button subtle sm"
-                        disabled={isSubmitting}
-                        onClick={() => setConfirmRevokeId(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : isRejecting ? (
-                  /* Reject Form with Required Note & Character Counter */
-                  <div
-                    style={{
-                      background: "#fdf2f2",
-                      border: "1px solid #fecaca",
-                      borderRadius: "8px",
-                      padding: "14px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "8px",
-                    }}
-                  >
-                    <label
-                      htmlFor={`reject-note-${item.id}`}
-                      style={{ fontSize: "13px", fontWeight: 700, color: "#991b1b" }}
-                    >
-                      Clinical rejection note (required):
-                    </label>
-                    <textarea
-                      id={`reject-note-${item.id}`}
-                      rows={3}
-                      maxLength={1000}
-                      value={rejectState.note}
-                      placeholder="Explain the clinical concern or dietary correction for this response..."
-                      onChange={(e) =>
-                        setRejectState({
-                          ...rejectState,
-                          note: e.target.value,
-                          error: null,
-                        })
-                      }
-                      style={{
-                        width: "100%",
-                        padding: "8px 10px",
-                        borderRadius: "6px",
-                        border: "1px solid #fca5a5",
-                        fontFamily: "inherit",
-                        fontSize: "13px",
-                        resize: "vertical",
-                        boxSizing: "border-box",
-                      }}
-                    />
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        fontSize: "11px",
-                        color: "#7f1d1d",
-                      }}
-                    >
-                      <span>Note: Any HTML tags will be automatically removed.</span>
-                      <span>{rejectState.note.length} / 1000 characters</span>
-                    </div>
-
-                    {rejectState.error && (
-                      <p
-                        role="alert"
-                        style={{
-                          margin: "2px 0 0",
-                          fontSize: "12px",
-                          color: "#b91c1c",
-                          fontWeight: 600,
-                        }}
-                      >
-                        {rejectState.error}
-                      </p>
+                    {item.latestEvent && (
+                      <div className="doc-audit-box">
+                        <div className="doc-audit-head">
+                          Latest action:{" "}
+                          <span className="doc-audit-action">
+                            {item.latestEvent.action === "APPROVE"
+                              ? "Approved"
+                              : item.latestEvent.action === "REJECT"
+                                ? "Rejected"
+                                : item.latestEvent.action === "FOLLOW_UP"
+                                  ? "Followed Up"
+                                  : "Revoked"}
+                          </span>
+                          {" · "}
+                          <span className="doc-audit-time">
+                            {item.latestEvent.createdAt?.slice(0, 16).replace("T", " ")}
+                          </span>
+                        </div>
+                        {item.latestEvent.note && (
+                          <div className="doc-audit-note">
+                            <strong>Doctor note: </strong>
+                            {item.latestEvent.note}
+                          </div>
+                        )}
+                      </div>
                     )}
 
-                    <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
-                      <button
-                        className="button danger sm"
-                        disabled={isSubmitting}
-                        onClick={() => handleReject(item.id)}
+                    {item.isOfflineGuidance && (
+                      <div
+                        className="doc-offline-notice"
+                        data-testid="offline-guidance-notice"
                       >
-                        Confirm Reject
-                      </button>
-                      <button
-                        className="button subtle sm"
-                        disabled={isSubmitting}
-                        onClick={() => setRejectState(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : isFollowingUp ? (
-                  /* Follow-up Form with Optional Note & Character Counter */
-                  <div
-                    style={{
-                      background: "#f0f9ff",
-                      border: "1px solid #bae6fd",
-                      borderRadius: "8px",
-                      padding: "14px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "8px",
-                    }}
-                  >
-                    <label
-                      htmlFor={`followup-note-${item.id}`}
-                      style={{ fontSize: "13px", fontWeight: 700, color: "#0369a1" }}
-                    >
-                      Clinical follow-up note (optional):
-                    </label>
-                    <textarea
-                      id={`followup-note-${item.id}`}
-                      rows={3}
-                      maxLength={1000}
-                      value={followUpState.note}
-                      placeholder="Note clinical follow-up details (e.g. teleconsultation outcome, dietary advice given)..."
-                      onChange={(e) =>
-                        setFollowUpState({
-                          ...followUpState,
-                          note: e.target.value,
-                          error: null,
-                        })
-                      }
-                      style={{
-                        width: "100%",
-                        padding: "8px 10px",
-                        borderRadius: "6px",
-                        border: "1px solid #7dd3fc",
-                        fontFamily: "inherit",
-                        fontSize: "13px",
-                        resize: "vertical",
-                        boxSizing: "border-box",
-                      }}
-                    />
-                    <div
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        fontSize: "11px",
-                        color: "#0369a1",
-                      }}
-                    >
-                      <span>Note: Any HTML tags will be automatically removed.</span>
-                      <span>{followUpState.note.length} / 1000 characters</span>
-                    </div>
+                        <AlertIcon size={16} />
+                        <span>
+                          Patient asked this while the assistant was offline. Please follow up.
+                        </span>
+                      </div>
+                    )}
 
-                    <div style={{ display: "flex", gap: "8px", marginTop: "4px" }}>
-                      <button
-                        className="button primary sm"
-                        disabled={isSubmitting}
-                        onClick={() => handleFollowUp(item.id)}
-                      >
-                        Confirm Follow-up
-                      </button>
-                      <button
-                        className="button subtle sm"
-                        disabled={isSubmitting}
-                        onClick={() => setFollowUpState(null)}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  /* Standard Toolbar per Item */
-                  <div className="toolbar" style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-                    {item.status === "PENDING" && (
-                      <>
-                        {!item.isOfflineGuidance && (
+                    {isConfirmingApprove ? (
+                      <div className="doc-confirm-panel is-approve">
+                        <span>
+                          Are you sure you want to approve this advice for the patient?
+                        </span>
+                        <div className="doc-confirm-actions">
                           <button
-                            className="button primary sm"
-                            disabled={submittingId !== null}
-                            onClick={() => setConfirmApproveId(item.id)}
+                            type="button"
+                            className="doc-btn-primary"
+                            disabled={isSubmitting}
+                            onClick={() => handleApprove(item.id)}
                           >
-                            <Check size={16} aria-hidden="true" /> Approve
+                            Confirm Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="doc-btn-outline"
+                            disabled={isSubmitting}
+                            onClick={() => setConfirmApproveId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : isConfirmingRevoke ? (
+                      <div className="doc-confirm-panel is-revoke">
+                        <span>
+                          Are you sure you want to revoke approval? This item will return to Pending review.
+                        </span>
+                        <div className="doc-confirm-actions">
+                          <button
+                            type="button"
+                            className="doc-btn-danger-soft"
+                            disabled={isSubmitting}
+                            onClick={() => handleRevoke(item.id)}
+                          >
+                            Confirm Revoke
+                          </button>
+                          <button
+                            type="button"
+                            className="doc-btn-outline"
+                            disabled={isSubmitting}
+                            onClick={() => setConfirmRevokeId(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : isRejecting ? (
+                      <div className="doc-note-panel is-reject">
+                        <label htmlFor={`reject-note-${item.id}`}>
+                          Clinical rejection note (required):
+                        </label>
+                        <textarea
+                          id={`reject-note-${item.id}`}
+                          rows={3}
+                          maxLength={1000}
+                          value={rejectState.note}
+                          placeholder="Explain the clinical concern or dietary correction for this response..."
+                          onChange={(e) =>
+                            setRejectState({
+                              ...rejectState,
+                              note: e.target.value,
+                              error: null,
+                            })
+                          }
+                        />
+                        <div className="doc-note-meta">
+                          <span>Note: Any HTML tags will be automatically removed.</span>
+                          <span>{rejectState.note.length} / 1000 characters</span>
+                        </div>
+                        {rejectState.error && (
+                          <p role="alert" className="doc-note-error">
+                            {rejectState.error}
+                          </p>
+                        )}
+                        <div className="doc-confirm-actions">
+                          <button
+                            type="button"
+                            className="doc-btn-danger-soft"
+                            disabled={isSubmitting}
+                            onClick={() => handleReject(item.id)}
+                          >
+                            Confirm Reject
+                          </button>
+                          <button
+                            type="button"
+                            className="doc-btn-outline"
+                            disabled={isSubmitting}
+                            onClick={() => setRejectState(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : isFollowingUp ? (
+                      <div className="doc-note-panel is-followup">
+                        <label htmlFor={`followup-note-${item.id}`}>
+                          Clinical follow-up note (optional):
+                        </label>
+                        <textarea
+                          id={`followup-note-${item.id}`}
+                          rows={3}
+                          maxLength={1000}
+                          value={followUpState.note}
+                          placeholder="Note clinical follow-up details (e.g. teleconsultation outcome, dietary advice given)..."
+                          onChange={(e) =>
+                            setFollowUpState({
+                              ...followUpState,
+                              note: e.target.value,
+                              error: null,
+                            })
+                          }
+                        />
+                        <div className="doc-note-meta">
+                          <span>Note: Any HTML tags will be automatically removed.</span>
+                          <span>{followUpState.note.length} / 1000 characters</span>
+                        </div>
+                        <div className="doc-confirm-actions">
+                          <button
+                            type="button"
+                            className="doc-btn-primary"
+                            disabled={isSubmitting}
+                            onClick={() => handleFollowUp(item.id)}
+                          >
+                            Confirm Follow-up
+                          </button>
+                          <button
+                            type="button"
+                            className="doc-btn-outline"
+                            disabled={isSubmitting}
+                            onClick={() => setFollowUpState(null)}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="doc-review-actions">
+                        {item.status === "PENDING" && (
+                          <>
+                            {!item.isOfflineGuidance && (
+                              <button
+                                type="button"
+                                className="doc-btn-primary"
+                                disabled={submittingId !== null}
+                                onClick={() => setConfirmApproveId(item.id)}
+                              >
+                                <CheckIcon size={15} /> Approve
+                              </button>
+                            )}
+                            {item.isOfflineGuidance ? (
+                              <button
+                                type="button"
+                                className="doc-btn-primary"
+                                disabled={submittingId !== null}
+                                onClick={() =>
+                                  setFollowUpState({
+                                    id: item.id,
+                                    note: "",
+                                    error: null,
+                                  })
+                                }
+                              >
+                                <CheckIcon size={15} /> Mark followed up
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="doc-btn-danger-soft"
+                                disabled={submittingId !== null}
+                                onClick={() =>
+                                  setRejectState({
+                                    id: item.id,
+                                    note: "",
+                                    error: null,
+                                  })
+                                }
+                              >
+                                <CloseIcon size={15} /> Reject
+                              </button>
+                            )}
+                          </>
+                        )}
+
+                        {item.status === "APPROVED" && (
+                          <button
+                            type="button"
+                            className="doc-btn-outline"
+                            disabled={submittingId !== null}
+                            onClick={() => setConfirmRevokeId(item.id)}
+                          >
+                            <RotateCcwIcon size={15} /> Revoke
                           </button>
                         )}
-                        {item.isOfflineGuidance ? (
+
+                        {item.status === "REJECTED" && (
                           <button
-                            className="button primary sm"
+                            type="button"
+                            className="doc-btn-outline"
                             disabled={submittingId !== null}
-                            onClick={() =>
-                              setFollowUpState({
-                                id: item.id,
-                                note: "",
-                                error: null,
-                              })
-                            }
+                            onClick={() => setConfirmRevokeId(item.id)}
                           >
-                            <Check size={16} aria-hidden="true" /> Mark followed up
-                          </button>
-                        ) : (
-                          <button
-                            className="button subtle sm"
-                            disabled={submittingId !== null}
-                            onClick={() =>
-                              setRejectState({
-                                id: item.id,
-                                note: "",
-                                error: null,
-                              })
-                            }
-                          >
-                            <X size={16} aria-hidden="true" /> Reject
+                            <RotateCcwIcon size={15} /> Reopen Review
                           </button>
                         )}
-                      </>
+                      </div>
                     )}
-
-                    {item.status === "APPROVED" && (
-                      <button
-                        className="button subtle sm"
-                        disabled={submittingId !== null}
-                        onClick={() => setConfirmRevokeId(item.id)}
-                      >
-                        <RotateCcw size={16} aria-hidden="true" /> Revoke
-                      </button>
-                    )}
-
-                    {item.status === "REJECTED" && (
-                      <button
-                        className="button subtle sm"
-                        disabled={submittingId !== null}
-                        onClick={() => setConfirmRevokeId(item.id)}
-                      >
-                        <RotateCcw size={16} aria-hidden="true" /> Reopen Review
-                      </button>
-                    )}
-                  </div>
-                )}
-              </Card>
-            );
-          })
-        ) : (
-          /* Empty state for the current activeTab */
-          <div
-            className="empty-state-card"
-            style={{
-              background: "#fff",
-              borderRadius: 14,
-              border: "1px solid var(--line)",
-              padding: "48px 20px",
-              textAlign: "center",
-            }}
-          >
-            <CheckCircle2 size={40} style={{ color: "var(--teal)", margin: "0 auto 12px" }} />
-            <b style={{ fontSize: 16, display: "block" }}>
-              {activeTab === "PENDING"
-                ? "All caught up!"
-                : activeTab === "APPROVED"
-                ? "No approved items yet"
-                : activeTab === "REJECTED"
-                ? "No rejected items"
-                : activeTab === "FOLLOWED_UP"
-                ? "No followed-up items"
-                : "No items"}
-            </b>
-            <p style={{ color: "var(--muted)", margin: "4px 0 0" }}>
-              {activeTab === "PENDING"
-                ? "There are no patient answers pending clinical review right now."
-                : activeTab === "APPROVED"
-                ? "Answers you approve will be listed here."
-                : activeTab === "REJECTED"
-                ? "Answers you reject will be listed here."
-                : activeTab === "FOLLOWED_UP"
-                ? "Items you mark as followed up will be listed here."
-                : "There are no older items."}
-            </p>
+                  </article>
+                );
+              })
+            ) : (
+              <div className="doc-surface">
+                <EmptyState
+                  icon={<ShieldIcon size={20} />}
+                  title={
+                    activeTab === "PENDING"
+                      ? "All caught up!"
+                      : activeTab === "APPROVED"
+                        ? "No approved items yet"
+                        : activeTab === "REJECTED"
+                          ? "No rejected items"
+                          : activeTab === "FOLLOWED_UP"
+                            ? "No followed-up items"
+                            : "No items"
+                  }
+                  description={
+                    activeTab === "PENDING"
+                      ? "There are no patient answers pending clinical review right now."
+                      : activeTab === "APPROVED"
+                        ? "Answers you approve will be listed here."
+                        : activeTab === "REJECTED"
+                          ? "Answers you reject will be listed here."
+                          : activeTab === "FOLLOWED_UP"
+                            ? "Items you mark as followed up will be listed here."
+                            : "There are no older items."
+                  }
+                />
+              </div>
+            )}
           </div>
+        </div>
+
+        {focusedReview && (
+          <aside className="doc-snapshot-rail" aria-label="Patient snapshot">
+            <div className="doc-snapshot-head">
+              <h2>Patient snapshot</h2>
+              <button
+                type="button"
+                className="doc-snapshot-toggle"
+                aria-expanded={!snapshotCollapsed}
+                onClick={() => setSnapshotCollapsed((v) => !v)}
+              >
+                {snapshotCollapsed ? "Expand" : "Collapse"}
+                <ChevronIcon direction={snapshotCollapsed ? "down" : "up"} size={14} />
+              </button>
+            </div>
+
+            {!snapshotCollapsed && (
+              <>
+                {snapshotConditions.length > 0 && (
+                  <div className="doc-detail-pills">
+                    {snapshotConditions.map((cond) => (
+                      <Pill key={cond} tone={getConditionTone(cond)}>
+                        {cond.replace(/_/g, " ")}
+                      </Pill>
+                    ))}
+                  </div>
+                )}
+
+                <dl className="doc-snapshot-rows">
+                  {latestBpLog && (
+                    <div className="doc-snapshot-row">
+                      <dt>Blood pressure</dt>
+                      <dd className={Number(latestBpLog.systolic) >= 140 ? "is-warn" : ""}>
+                        {latestBpLog.systolic}/{latestBpLog.diastolic} mmHg
+                      </dd>
+                    </div>
+                  )}
+                  {latestAdhLog && (
+                    <div className="doc-snapshot-row">
+                      <dt>Adherence</dt>
+                      <dd className={Number(latestAdhLog.adherence) < 85 ? "is-sos" : ""}>
+                        {Math.round(Number(latestAdhLog.adherence))}%
+                      </dd>
+                    </div>
+                  )}
+                  {latestGlucoseLog && (
+                    <div className="doc-snapshot-row">
+                      <dt>Glucose</dt>
+                      <dd>{Math.round(Number(latestGlucoseLog.glucose))} mg/dL</dd>
+                    </div>
+                  )}
+                  {resolvedSodiumLimit !== null && (
+                    <div className="doc-snapshot-row">
+                      <dt>Sodium limit</dt>
+                      <dd>{resolvedSodiumLimit.toLocaleString()} mg/day</dd>
+                    </div>
+                  )}
+                </dl>
+
+                {focusedReview.patientId &&
+                  (inRouter ? (
+                    <Link
+                      to={`/doctor/patients/${focusedReview.patientId}`}
+                      className="doc-view-patient-link"
+                    >
+                      Open full chart <ArrowIcon size={13} />
+                    </Link>
+                  ) : (
+                    <a
+                      href={`/doctor/patients/${focusedReview.patientId}`}
+                      className="doc-view-patient-link"
+                    >
+                      Open full chart <ArrowIcon size={13} />
+                    </a>
+                  ))}
+              </>
+            )}
+          </aside>
         )}
       </div>
     </div>
