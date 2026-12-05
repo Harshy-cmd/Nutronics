@@ -1,240 +1,235 @@
 <div align="center">
 
-# 🌿 Nutronics — Smart Health Companion
-**Personalized Wellness Powered by AI, Verified Nutrition Data, and Clinical Oversight**
+# Nutronics — Smart Health Companion
+**Condition-Aware Nutrition, Clinical Oversight, and Real-Time Patient Telemetry**
 
-[![UN SDG 3](https://img.shields.io/badge/UN%20SDG-3%20Good%20Health-4C9F38?style=flat-square&logo=united-nations&logoColor=white)](https://sdgs.un.org/goals/goal3)
+[![UN SDG 3](https://img.shields.io/badge/UN%20SDG-3%20Good%20Health-5B0F18?style=flat-square&logo=united-nations&logoColor=white)](https://sdgs.un.org/goals/goal3)
 [![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![React](https://img.shields.io/badge/React-18.3-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
-[![Express](https://img.shields.io/badge/Express-4.21-000000?style=flat-square&logo=express&logoColor=white)](https://expressjs.com/)
+[![Express](https://img.shields.io/badge/Express-4.21-0B0B0B?style=flat-square&logo=express&logoColor=white)](https://expressjs.com/)
 [![SQLite](https://img.shields.io/badge/Database-node%3Asqlite-003B57?style=flat-square&logo=sqlite&logoColor=white)](https://nodejs.org/api/sqlite.html)
-[![Architecture](https://img.shields.io/badge/Architecture-Offline--First-0d9488?style=flat-square)](https://github.com/Harshy-cmd/Nutronics)
 
-[Quick Start](#quick-start) • [All Commands](#commands) • [Features](#features) • [Architecture](#architecture) • [Demo Accounts](#demo-accounts) • [API Docs](docs/API.md)
+[Quick Start](#quick-start) • [What’s New](#whats-new) • [Features](#features) • [Commands](#commands) • [Architecture](#architecture) • [Demo Accounts](#demo-accounts) • [Docs](docs/API.md)
 
 </div>
 
 ---
 
-## 📌 Overview
+## Overview
 
-**Nutronics** is an offline-first digital health companion designed to advance **UN Sustainable Development Goal 3 (Good Health & Well-Being)**. Managing chronic conditions—such as Type 2 Diabetes, Hypertension, and Chronic Kidney Disease—demands strict nutritional vigilance and routine symptom tracking, yet patients rarely receive continuous guidance between clinic visits.
+**Nutronics** is an offline-first clinical nutrition and chronic-care platform built for **UN Sustainable Development Goal 3 (Good Health & Well-Being)**. Designed for patients managing Type 2 Diabetes, Hypertension, Chronic Kidney Disease, and Cardiovascular risk, it pairs patient self-tracking and AI nutrition guidance with a **physician-in-the-loop review architecture** and strict role-based portal isolation.
 
-Nutronics bridges this divide through an evidence-based **physician-in-the-loop review architecture**. It delivers condition-tailored meal recommendations, medication reminders, biometric logging, and AI nutrition guidance, while keeping all business logic and clinical safety thresholds encapsulated behind an extensible REST API.
+---
+
+<a id="whats-new"></a>
+## What’s New
+
+- **Atelier Clinical Design System & Dual-Theme Parity**: Unified design language centered on **Burgundy Wine (`#5B0F18`)**, **Soft Cream (`#F8F1E7`)**, and **Deep Black (`#0B0B0B`)**, featuring self-hosted `Erode` (display) and `Sentient` (body/UI) variable fonts alongside full **Light, Dark, and High-Contrast** mode support and `A / A+ / A++` text scaling.
+- **Interactive Clinical Telemetry (Doctor Portal)**: Upgraded `Patient clinical detail` with live, hover-inspectable SVG spline `AreaChart` visualizations (Adherence, Blood Pressure, Glucose with normal-range shading), `7D / 14D / 30D` window switching, and interactive weekly nutrition `StackedBarChart` controls (`Zoomed view` / `Limit scale` and day-level click readouts).
+- **Unified 1-Click Notification & Messaging Menus**: Functional notification popovers across **Patient, Doctor, and Admin** portals with unread indicators, category filters (`All`, `Messages`, `Reminders` / `SOS & Alerts`), direct 1-click navigation to AI messages, pending clinical reviews, or patient dossiers, and read-state controls.
+- **Interactive Landing Stage & Portal Polish**: Interactive daily adherence preview directly on the landing hero, consolidated role-isolated navigation chrome, custom SVG `BrandMark` identity, and normalized `inline-flex` alignment for icons, avatars, and status badges across all portals.
+- **Auth & Cloud Sync Upgrades**: Added optional **Firebase / Google Auth** sign-in flows, transactional SMTP email support (password reset & staff email-link OTP), and optional **Supabase** synchronization for user records and encrypted health storage.
 
 ---
 
 <a id="quick-start"></a>
-## 🚀 Quick Start — Running the Website
+## Quick Start
 
 ### Prerequisites
 - **Node.js**: `>= 22.5.0` (required for native `node:sqlite`)
 - **npm**: `>= 10.0.0`
 
-### 1. Clone & Install Dependencies
+### 1. Install Dependencies
 ```sh
 git clone https://github.com/Harshy-cmd/Nutronics.git
 cd Nutronics
 npm install
 ```
 
-### 2. Configure Environment Variables
-Copy `.env.example` to `.env` in the project root:
+### 2. Configure Environment
+Copy `.env.example` to `.env` in the repository root:
 
-**macOS / Linux (Bash / Zsh):**
 ```sh
+# macOS / Linux
 cp .env.example .env
 ```
-
-**Windows (PowerShell):**
 ```powershell
+# Windows (PowerShell)
 Copy-Item .env.example .env
 ```
 
-> **Tip:** Open `.env` and set `JWT_SECRET` (any secure random string) and optionally `GEMINI_API_KEY` for AI features. To enable one-click demo login buttons on the website, set `VITE_SHOW_DEMO=true`.
+Recommended `.env` values for local development:
+- `JWT_SECRET` — any secure random string
+- `VITE_SHOW_DEMO=true` — enables one-click demo credential buttons on sign-in
+- `GEMINI_API_KEY` *(optional)* — enables live Gemini AI nutrition responses
+- `VITE_FIREBASE_*` / `GOOGLE_CLIENT_ID` *(optional)* — enables Google / Firebase login
+- `SUPABASE_*` / `SMTP_*` *(optional)* — enables cloud record sync and transactional email
 
-### 3. Initialize Database & Nutrition Data
-Seed the SQLite schema, demo accounts, and the **ICMR-NIN IFCT 2017** food dataset:
+### 3. Initialize Database & Food Datasets
+Seeds schema, demo accounts, and the offline **ICMR-NIN IFCT 2017** food dataset:
 ```sh
 npm run db:setup
 ```
 
-### 4. Start the Website & API Server
-Launch both the **React frontend** and **Express backend** concurrently:
+### 4. Start Frontend & API Server
 ```sh
 npm run dev
 ```
 
-### 5. Access the Website
-Once `npm run dev` is running, open your browser:
-
-| Service | URL | Description |
+| Service | URL | Notes |
 |---|---|---|
-| **Website (Frontend)** | **`http://localhost:5173`** | Main React web application (Patient, Doctor & Admin portals) |
-| **API Health Check** | **`http://localhost:4000/api/health`** | Express REST API status endpoint |
+| **Web Application** | `http://localhost:5173` | Landing, Auth, Patient, Doctor & Admin portals |
+| **API Health Check** | `http://localhost:4000/api/health` | Express REST API status endpoint |
 
-> **Need LAN access?** Set `ALLOW_LAN=true` and `VITE_ALLOW_LAN=true` in `.env` to test from other devices on your local network.
-
----
-
-<a id="commands"></a>
-## ⌨️ All Available Commands
-
-### Root Workspace Commands
-Run these from the root `Nutronics/` directory:
-
-| Command | Description |
-|---|---|
-| `npm run dev` | Starts **both** the backend (`4000`) and frontend (`5173`) dev servers concurrently |
-| `npm run build` | Compiles TypeScript and builds production bundles for both `server` and `client` |
-| `npm run start` | Runs the compiled production backend (`node dist/index.js`) after `npm run build` |
-| `npm run lint` | Runs TypeScript type-checking (`tsc --noEmit` / `tsc -b`) across `server` and `client` |
-| `npm run db:setup` | Initializes the SQLite database, seeds demo users, and imports IFCT 2017 foods |
-| `npm run db:seed` | Seeds (or resets) the database schema and demo user records (`npm run seed` is an alias) |
-| `npm run db:import:ifct` | Imports 542 foods + 16 composite dishes from IFCT 2017 *(offline)* |
-| `npm run db:import:usda` | Gap-fills Western foods from USDA FoodData Central *(requires `USDA_API_KEY`)* |
-| `npm run db:import:openfda` | Fetches drug labels, warnings & RxNorm data *(requires `OPENFDA_API_KEY`)* |
-| `npm run db:import:all` | Runs IFCT, USDA, and openFDA importers sequentially |
-
-### Individual Workspace Commands
-Run the frontend or backend independently when needed:
-
-| Workspace | Command | Description |
-|---|---|---|
-| **Client** | `npm run dev --workspace=client` | Starts only the Vite frontend dev server (`http://localhost:5173`) |
-| **Client** | `npm run build --workspace=client` | Type-checks and builds the production Vite bundle into `client/dist` |
-| **Client** | `npm run lint --workspace=client` | Type-checks client TypeScript files |
-| **Client** | `npm run test --workspace=client` | Runs frontend unit tests with Vitest |
-| **Server** | `npm run dev --workspace=server` | Starts only the Express API server with hot-reload (`tsx watch`) |
-| **Server** | `npm run build --workspace=server` | Compiles server TypeScript into `server/dist` |
-| **Server** | `npm run lint --workspace=server` | Type-checks server TypeScript files |
-| **Server** | `npm run start --workspace=server` | Starts the compiled Express server (`node dist/index.js`) |
-
-### Production Build & Start
-```sh
-npm run build
-npm run start
-```
+> For LAN device testing, set `ALLOW_LAN=true` and `VITE_ALLOW_LAN=true` in `.env`.
 
 ---
 
 <a id="features"></a>
-## ✨ Key Features
+## Portal Capabilities
 
-- 🥗 **Condition-Aware Nutrition Engine**: Validates dietary choices against clinical limits using 542 foods and 16 composite dishes from the **ICMR-NIN Indian Food Composition Tables (IFCT 2017)** and USDA FoodData Central.
-- 🩺 **Doctor-in-the-Loop Oversight**: Patient meal substitutions and AI guidance flag as pending in a dedicated clinical queue for physician review, approval, or notes.
-- 🔐 **Dual-Token Authentication**: 15-minute access tokens (`v: 2` claim) paired with rotated 7-day `httpOnly` refresh cookies, single-flight client mutex, 10-second grace window, and automatic session revocation on token reuse.
-- 📈 **Biometric & Adherence Trends**: Visualizes blood pressure, glucose, hydration, and care-plan adherence via responsive Recharts graphs.
-- ⏰ **Care Reminders & Logging**: Daily medication and water schedules with one-tap status toggles and historical tracking.
-- 🚨 **Emergency Protocol**: Single-tap SOS trigger recording incident details and surfacing emergency caregiver contacts.
-- 👥 **Multi-Role Portals**: Dedicated, role-scoped interfaces for **Patients**, **Doctors**, and **Administrators**.
+### Patient Portal (`/patient/*`)
+- **Today Overview**: Adherence score cards, hydration counter, care-plan reminders, and quick biometric summary.
+- **Diet Plan**: Condition-validated daily & weekly meal grids (`ICMR-NIN IFCT 2017` + USDA gaps), dish swap picker, and regeneration modal.
+- **Progress & Biometrics**: Guided daily check-ins, Recharts trend views, meal/progress photo gallery (with HEIC/JPG processing), and PDF export for physicians.
+- **Health Records Vault**: Drag-and-drop or camera capture uploads, automated key-value extraction editor, timeline filtering, and expiring share links with access logs.
+- **AI Nutrition Assistant**: Scoped nutrition Q&A with deterministic safety gates, PII redaction, and physician verification badges (`Trusted` / `Pending review`).
+- **Reminders, Connected Devices, Profile & SOS**: Daily medication/water tracking, caregiver emergency contacts, accessibility settings, and 1-tap in-app SOS alert logging with mobile dock navigation.
+
+### Doctor Portal (`/doctor/*`)
+- **Clinical Roster**: Searchable assigned patient list with adherence rings, condition tags, and pending alert badges.
+- **Patient Clinical Detail**: Live `AreaChart` metabolic & adherence telemetry (`7D / 14D / 30D`), interactive `StackedBarChart` (`Calories`, `Sugar`, `Sodium`), SOS event timeline, health records download, and CSV/PDF export.
+- **AI Verification Queue**: Filterable physician review desk (`All`, `Pending`, `Flagged`, `Verified`) to approve or annotate AI nutrition replies.
+- **Care Guidelines**: Condition-specific dietary thresholds and banned-food protocol references.
+
+### Admin Portal (`/admin/*`)
+- **Platform Operations**: System telemetry, live audit feed sync, account provisioning, active/inactive toggles, and doctor-to-patient assignment management.
+- **System Settings & Notifications**: Global maintenance banner controls and interactive notification popover linking directly to user records and audit events.
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
-| Layer | Stack |
+| Layer | Technologies |
 |---|---|
-| **Frontend** | React 18, TypeScript, Vite 6, Tailwind CSS, React Router 6, Recharts, Lucide React |
-| **Backend** | Node.js (>=22.5), Express 4, TypeScript, Zod, bcryptjs, google-auth-library, Nodemailer |
-| **Database** | Native `node:sqlite` (zero node-gyp native addon compilation; synchronous WAL mode) |
-| **Clinical Datasets** | ICMR-NIN IFCT 2017, USDA FoodData Central, openFDA Drug Labels & RxNorm |
-| **Security & Auth** | Dual-token rotation, `httpOnly` cookies, SHA-256 token hashing, IP rate limiting, CORS |
+| **Frontend** | React 18, TypeScript 5.7, Vite 6, React Router 6, Tailwind CSS, Recharts, Lucide React, QRCode, Firebase SDK |
+| **Backend** | Node.js (>=22.5), Express 4, TypeScript, Zod, bcryptjs, jsonwebtoken, google-auth-library, `@google/genai`, Sharp, Heic-Convert, Nodemailer, Multer |
+| **Database & Data** | Native `node:sqlite` (WAL mode), optional Supabase sync, ICMR-NIN IFCT 2017 (542 foods + 16 dishes), USDA FoodData Central, openFDA |
+| **Auth & Security** | Dual-token rotation (15m JWT + 7d `httpOnly` refresh cookie), single-flight refresh mutex, SHA-256 token hashing, IP rate limiting, strict role guards |
+| **Testing** | Vitest 5 (`happy-dom`), 17 frontend test suites (123 unit & component tests) |
+
+---
+
+<a id="commands"></a>
+## Commands
+
+### Workspace Root
+| Command | Description |
+|---|---|
+| `npm run dev` | Starts backend (`4000`) and Vite frontend (`5173`) concurrently |
+| `npm run build` | Type-checks and builds production artifacts for `server` and `client` |
+| `npm run start` | Runs compiled backend (`server/dist/index.js`) |
+| `npm run lint` | Runs TypeScript type-checking across both workspaces |
+| `npm run db:setup` | Initializes SQLite schema, demo accounts, and IFCT 2017 foods |
+| `npm run db:seed` | Resets/seeds SQLite schema and demo accounts (`npm run seed` alias) |
+| `npm run db:import:ifct` | Imports offline IFCT 2017 nutrition database |
+| `npm run db:import:usda` | Imports USDA FoodData Central gaps *(requires `USDA_API_KEY`)* |
+| `npm run db:import:openfda` | Imports drug label & RxNorm warnings *(requires `OPENFDA_API_KEY`)* |
+| `npm run db:import:all` | Runs IFCT, USDA, and openFDA importers sequentially |
+
+### Individual Workspaces
+| Workspace | Command | Description |
+|---|---|---|
+| **Client** | `npm run dev --workspace=client` | Starts Vite dev server (`http://localhost:5173`) |
+| **Client** | `npm run lint --workspace=client` | Runs `tsc -b --pretty false` |
+| **Client** | `npm run build --workspace=client` | Builds `client/dist` |
+| **Client** | `npm run test --workspace=client` | Runs Vitest suite (`vitest run`) |
+| **Server** | `npm run dev --workspace=server` | Starts Express server with `tsx watch` |
+| **Server** | `npm run lint --workspace=server` | Runs `tsc --noEmit` |
+| **Server** | `npm run build --workspace=server` | Compiles server TypeScript into `server/dist` |
 
 ---
 
 <a id="architecture"></a>
-## 🏛️ System Architecture
+## System Architecture
 
 ```mermaid
 graph LR
-    subgraph Client ["Client (React 18 + Vite)"]
-        UI[Patient / Doctor / Admin UI]
-        Mutex[Single-Flight Refresh Mutex]
+    subgraph Client ["Client (React 18 + Vite 6)"]
+        Portals["Patient / Doctor / Admin UI"]
+        Mutex["Single-Flight Refresh Mutex"]
     end
 
     subgraph Server ["Server (Express + TypeScript)"]
-        Guard[Auth Guards & Rate Limiter]
-        Rules[Clinical Nutrition Engine]
-        Controller[REST Controllers]
+        Auth["JWT + Cookie Guards & Rate Limiter"]
+        Engine["Nutrition Thresholds & AI Gates"]
+        API["Modular REST Routes"]
     end
 
-    subgraph Storage ["Data Layer"]
-        DB[(node:sqlite)]
-        IFCT[(IFCT 2017 Data)]
-        Cache[(External API Cache)]
+    subgraph Data ["Persistence & Datasets"]
+        SQLite[("node:sqlite (WAL)")]
+        Datasets[("IFCT 2017 / USDA / openFDA")]
+        Cloud[("Supabase / Gemini / SMTP (Optional)")]
     end
 
-    UI -->|Bearer JWT + httpOnly Cookie| Guard
-    Guard --> Controller
-    Controller --> Rules
-    Rules --> DB
-    DB --- IFCT
-    Controller -.->|Cached Lookups| Cache
+    Portals -->|"Bearer JWT + httpOnly Cookie"| Auth
+    Auth --> API
+    API --> Engine
+    Engine --> SQLite
+    SQLite --- Datasets
+    API -.-> Cloud
 ```
 
 ---
 
 <a id="demo-accounts"></a>
-## 🔑 Demo Accounts
+## Demo Accounts
 
-When `VITE_SHOW_DEMO=true` in `.env`, instant demo buttons appear on the login screen. All demo accounts use password: **`Nutronics#2026`** (overridable via `SEED_DEMO_PASSWORD` / `VITE_DEMO_PASSWORD`).
+When `VITE_SHOW_DEMO=true` is enabled in `.env`, quick-fill buttons appear on the sign-in screen. Default password: **`Nutronics#2026`** *(configurable via `SEED_DEMO_PASSWORD` / `VITE_DEMO_PASSWORD`)*.
 
-| Role | Email | Clinical Focus |
+| Role | Email | Profile / Clinical Focus |
 |---|---|---|
 | **Patient** | `aarav.demo@nutronics.org` | Aarav Sharma (68) — Type 2 Diabetes & Hypertension |
 | **Patient** | `meera.demo@nutronics.org` | Meera Nair (72) — Chronic Kidney Disease (Stage 3) |
 | **Patient** | `kabir.demo@nutronics.org` | Kabir Verma (58) — Cardiovascular Health & Obesity |
 | **Doctor** | `priya.doctor@nutronics.org` | Dr. Priya Menon — Internal Medicine & Clinical Nutrition |
-| **Admin** | `vikram.admin@nutronics.org` | Vikram Desai — Systems Administrator |
+| **Admin** | `vikram.admin@nutronics.org` | Vikram Desai — Platform Operations Administrator |
 
 ---
 
-## 📁 Project Structure
+## Project Structure
 
 ```
 Nutronics/
-├── client/                     # Frontend SPA workspace (React + Vite)
-│   ├── src/
-│   │   ├── components/         # Reusable UI (Stat, Card, Badge, QuickLinks)
-│   │   ├── pages/              # Portal views (Patient, Doctor, Admin, Auth)
-│   │   ├── api.ts              # Fetch client with single-flight refresh mutex
-│   │   └── App.tsx             # Route declarations & role guards
-├── server/                     # Backend REST API workspace (Node.js + Express)
-│   ├── scripts/                # Data pipelines (IFCT, USDA, openFDA) & test suites
-│   ├── src/
-│   │   ├── db/                 # Database schema definitions & seeding (node:sqlite)
-│   │   ├── middleware/         # JWT validation, role authorization & rate limiting
-│   │   ├── routes/             # Modular REST routers (auth, patient, doctor, admin)
-│   │   ├── services/           # Nutrition engine, starter data & threshold checks
-│   │   └── index.ts            # Server entrypoint and Express middleware chain
-├── docs/                       # Technical specifications
-│   ├── API.md                  # REST API reference, proxy settings & auth claims
-│   └── DATA_SOURCES.md         # Clinical sources, guidelines & safety notes
-├── .env.example                # Environment variable template
-└── package.json                # Root workspace configuration
+├── client/                         # Frontend SPA (React 18 + Vite 6 + TypeScript)
+│   ├── public/fonts/               # Self-hosted Erode & Sentient variable fonts
+│   └── src/
+│       ├── __tests__/              # 17 Vitest suites (123 tests)
+│       ├── auth/                   # Firebase & Google Auth helpers
+│       ├── components/             # Shell, BrandMark, charts, diet, healthRecords, progress, doctor, admin
+│       ├── hooks/                  # useTheme, useConsent, useAdherenceData
+│       ├── pages/                  # Landing, Patient, Doctor, Admin & Auth views
+│       └── styles/                 # Atelier tokens (tokens.css) & portal stylesheets (doctor.css, admin.css)
+├── server/                         # Backend REST API (Node.js + Express + node:sqlite)
+│   ├── scripts/                    # IFCT 2017, USDA, openFDA importers & dish image scripts
+│   └── src/
+│       ├── config/                 # Runtime config & clinical diet thresholds
+│       ├── db/                     # SQLite schema, seed data & domain repositories
+│       ├── middleware/             # JWT auth, RBAC, rate limiting & error handling
+│       ├── routes/                 # Auth, patient, doctor, admin, assistant, diet, progress & records routes
+│       └── services/               # AI orchestrator, safety filters, threshold engine & cloud sync
+├── docs/                           # Reference specifications
+│   ├── API.md                      # REST endpoints, auth claims & proxy config
+│   ├── DATA_SOURCES.md             # Clinical sources & safety notes
+│   ├── ai_nutrition_assistant_specification.md
+│   └── design-system/              # DESIGN_SYSTEM.md & tokens.json
+├── .env.example                    # Environment configuration template
+└── package.json                    # Root npm workspace scripts
 ```
 
 ---
 
-## 🔮 Roadmap
+## Medical Disclaimer
 
-- [ ] **Cross-Platform Mobile App**: Flutter client consuming the existing REST API.
-- [ ] **Cloud Database Migration**: PostgreSQL / Supabase adapter for multi-tenant production deployments.
-- [ ] **Direct Wearable Telemetry**: Web Bluetooth and Health Connect synchronization for real-time vitals.
-- [ ] **Critical Clinical Webhooks**: Automated push/SMS notifications to physicians for abnormal biometrics.
-
----
-
-## 👨‍💻 Author & Connect
-
-**Harsh Yadav**
-- **GitHub**: [@Harshy-cmd](https://github.com/Harshy-cmd)
-- **Repository**: [github.com/Harshy-cmd/Nutronics](https://github.com/Harshy-cmd/Nutronics)
-
----
-
-## ⚠️ Medical Disclaimer
-
-*Nutronics is an engineering demonstration and academic project aligned with UN SDG 3. It is **not a certified medical device** and does not provide clinical diagnosis, medical treatment, or prescription advice. Always consult a qualified physician or healthcare provider for medical advice.*
+*Nutronics is an academic and engineering demonstration aligned with UN SDG 3. It is **not a certified medical device** and does not provide clinical diagnosis, medical treatment, or prescription advice. Always consult a qualified physician or licensed healthcare provider before making medical or dietary decisions.*
