@@ -5,15 +5,20 @@ export function QuickLinks() {
   return (
     <div className="quick-links">
       {[
-        { url: "/patient/diet", icon: Utensils, label: "Your diet plan" },
-        { url: "/patient/reminders", icon: Clock, label: "Set a reminder" },
-        { url: "/patient/records", icon: FileText, label: "Health records" },
-        { url: "/patient/assistant", icon: Sparkles, label: "Ask Nutronics" },
+        { url: "/patient/diet", icon: Utensils, label: "Your diet plan", code: "01" },
+        { url: "/patient/reminders", icon: Clock, label: "Set a reminder", code: "02" },
+        { url: "/patient/records", icon: FileText, label: "Health records", code: "03" },
+        { url: "/patient/assistant", icon: Sparkles, label: "Ask Nutronics", code: "04" },
       ].map((x) => (
         <Link to={x.url} className="quick-link" key={x.url}>
-          <x.icon size={19} />
-          <span>{x.label}</span>
-          <ArrowRight size={15} />
+          <span className="nx-ql-icon">
+            <x.icon size={18} aria-hidden="true" />
+          </span>
+          <span className="nx-ql-copy">
+            <small className="nx-mono-idx">{x.code}</small>
+            <span>{x.label}</span>
+          </span>
+          <ArrowRight size={15} aria-hidden="true" />
         </Link>
       ))}
     </div>

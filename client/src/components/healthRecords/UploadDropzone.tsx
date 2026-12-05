@@ -168,10 +168,10 @@ export function UploadDropzone({
             inputRef.current?.click();
           }
         }}
-        className={`relative rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B] ${
+        className={`relative rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
           dragging
-            ? "border-[#0F5D4B] bg-[#EBF7F2]"
-            : "border-[#CBD5E1] bg-white hover:border-[#8BC5B2] hover:bg-[#F9FBF9]"
+            ? "border-[var(--nx-accent)] bg-[var(--nx-accent-soft)]"
+            : "border-[#CBD5E1] bg-white hover:border-[var(--nx-accent-border)] hover:bg-[var(--nx-surface-subtle)]"
         }`}
         data-testid="records-dropzone"
       >
@@ -193,9 +193,9 @@ export function UploadDropzone({
           onClick={() => inputRef.current?.click()}
           className="w-full flex flex-col sm:flex-row items-center justify-center gap-2 text-sm text-slate-700 bg-transparent border-0 cursor-pointer min-h-[44px]"
         >
-          <UploadCloud size={18} className="text-[#0F5D4B] shrink-0" aria-hidden="true" />
+          <UploadCloud size={18} className="text-[var(--nx-accent)] shrink-0" aria-hidden="true" />
           <span>
-            <strong className="font-semibold text-[#0F5D4B]">Drag files here</strong>{" "}
+            <strong className="font-semibold text-[var(--nx-accent)]">Drag files here</strong>{" "}
             <span className="text-slate-500">
               or paste from clipboard · PDF, JPG, PNG, HEIC, TXT · up to 20 MB each
             </span>
@@ -227,7 +227,7 @@ export function UploadDropzone({
                     <button
                       type="button"
                       onClick={() => startUpload(t.file, t.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#EBF7F2] text-[#0F5D4B] font-semibold hover:bg-[#d7efe5] min-h-[44px]"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] font-semibold hover:bg-[var(--nx-accent-soft)] min-h-[44px]"
                     >
                       <RotateCcw size={12} aria-hidden="true" />
                       Retry
@@ -247,14 +247,14 @@ export function UploadDropzone({
               {t.status === "uploading" && (
                 <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
                   <div
-                    className="bg-[#0F5D4B] h-2 transition-all"
+                    className="bg-[var(--nx-accent)] h-2 transition-all"
                     style={{ width: `${t.progress}%` }}
                   />
                 </div>
               )}
 
               {t.status === "done" && (
-                <div className="flex items-center gap-1.5 text-[#0F5D4B] font-medium">
+                <div className="flex items-center gap-1.5 text-[var(--nx-accent)] font-medium">
                   <CheckCircle2 size={14} aria-hidden="true" />
                   Uploaded successfully
                 </div>

@@ -1,0 +1,228 @@
+// @vitest-environment happy-dom
+import React, { act } from "react";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import App from "../App";
+import { Landing } from "../pages/Landing";
+import { AuthPage } from "../components/AuthPage";
+import { DoctorPatientDetail } from "../pages/DoctorPatientDetail";
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+function mockOkJson(payload: any = {}) {
+  return {
+    ok: true,
+    status: 200,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: async () => payload,
+    text: async () => JSON.stringify(payload),
+  } as Response;
+}
+
+describe("Atelier Clinical Redesign", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    localStorage.clear();
+    document.documentElement.setAttribute("data-theme", "light");
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it("renders Landing editorial sections, interactive stage controls, and switches Light/Dark theme", async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <Landing login={vi.fn()} user={null} />
+        </MemoryRouter>,
+      );
+    });
+
+    expect(container.textContent).toContain("Feel more confident in your everyday care.");
+    expect(container.textContent).toContain("Chole & Moong Dal");
+    expect(container.textContent).toContain("1,240 kcal");
+
+    const markBtn = container.querySelector(".nx-preview-toggle") as HTMLButtonElement;
+    expect(markBtn).toBeTruthy();
+    await act(async () => {
+      markBtn.click();
+    });
+    expect(container.textContent).toContain("1,650 kcal");
+
+    const remindersTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Reminders"),
+    ) as HTMLButtonElement;
+    expect(remindersTab).toBeTruthy();
+
+    await act(async () => {
+      remindersTab.click();
+    });
+    expect(container.textContent).toContain("94%");
+    expect(container.textContent).toContain("+12% vs last week");
+
+    const themeBtn = container.querySelector('button[aria-label="Switch to dark mode"]') as HTMLButtonElement;
+    expect(themeBtn).toBeTruthy();
+    await act(async () => {
+      themeBtn.click();
+    });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(localStorage.getItem("nutronics_theme")).toBe("dark");
+  });
+
+  it("renders split-screen AuthPage with distinct role briefings for doctor", async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AuthPage
+            login={vi.fn()}
+            register={vi.fn()}
+            loginWithGoogle={vi.fn()}
+            requestOtp={vi.fn()}
+            loginWithOtp={vi.fn()}
+            portalRole="DOCTOR"
+            disclaimer="General guidance"
+          />
+        </MemoryRouter>,
+      );
+    });
+
+    expect(container.querySelector(".nx-auth-aside.is-doctor")).toBeTruthy();
+    expect(container.textContent).toContain("CLINICAL WORKSPACE");
+    expect(container.textContent).toContain("Doctor sign in");
+  });
+
+  it("renders interactive live charts on DoctorPatientDetail with time window, scale toggle, and bar readout", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        mockOkJson({
+          guidelines: [{ condition: "HYPERTENSION", maxCaloriesPerDay: 2000, maxSodiumMgPerDay: 1500 }],
+        }),
+      ),
+    );
+
+    const sample = {
+      patient: { id: "patient-1", name: "Aarav Sharma", age: 68, conditions: ["HYPERTENSION"], allergies: [] },
+      logs: Array.from({ length: 10 }, (_, i) => ({
+        date: `2026-11-${String(20 + i).padStart(2, "0")}`,
+        adherence: 80 + i,
+        systolic: 122 + (i % 4),
+        diastolic: 78,
+        glucose: 95 + i,
+      })),
+      weeklyNutrition: [
+        { day: 0, calories: 0, sugarG: 0, sodiumMg: 0, mealCount: 0 },
+        { day: 1, calories: 0, sugarG: 0, sodiumMg: 0, mealCount: 0 },
+        { day: 2, calories: 0, sugarG: 0, sodiumMg: 0, mealCount: 0 },
+        { day: 3, calories: 0, sugarG: 0, sodiumMg: 0, mealCount: 0 },
+        { day: 4, calories: 0, sugarG: 0, sodiumMg: 0, mealCount: 0 },
+        { day: 5, calories: 120, sugarG: 2, sodiumMg: 3, mealCount: 1 },
+        { day: 6, calories: 220, sugarG: 4, sodiumMg: 14, mealCount: 1 },
+      ],
+      records: [],
+      sos: [],
+    };
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <DoctorPatientDetail data={sample} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+
+    expect(container.textContent).toContain("Live patient vitals · 10 logs");
+    expect(container.textContent).toContain("Zoomed view");
+    expect(container.querySelector(".doc-area-line")).toBeTruthy();
+
+    const win7 = Array.from(container.querySelectorAll(".doc-bio-toolbar button")).find((b) =>
+      b.textContent?.trim() === "7D",
+    ) as HTMLButtonElement;
+    await act(async () => {
+      win7.click();
+    });
+    expect(container.textContent).toContain("Live patient vitals · 7 logs");
+
+    const sunBar = container.querySelector('button[aria-label="Sun: 14 mg"]') as HTMLButtonElement;
+    await act(async () => {
+      sunBar.click();
+    });
+    expect(container.textContent).toContain("14 mg · 1% of 1,500 mg limit");
+  });
+
+  it("renders Patient portal mobile dock, 1-click message notifications, and hides care-card in Admin", async () => {
+    localStorage.setItem(
+      "nutronics_user",
+      JSON.stringify({ id: "patient-1", email: "aarav@nutronics.org", name: "Aarav Sharma", role: "PATIENT" }),
+    );
+    localStorage.setItem("nutronics_token", "patient-token");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/api/auth/refresh")) {
+          return { ok: false, status: 401, json: async () => ({}) } as Response;
+        }
+        if (url.includes("/api/patient/assistant/history")) {
+          return mockOkJson({
+            messages: [{ id: "m1", question: "Can I eat mango?", trustLabel: "Doctor approved" }],
+          });
+        }
+        if (url.includes("/api/patient/dashboard")) {
+          return mockOkJson({
+            log: { water: 250 },
+            reminders: [{ id: 1, label: "Morning medicine", kind: "Medicine", time: "08:00", done: false }],
+            meals: [],
+          });
+        }
+        return mockOkJson({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/patient/home"]}>
+          <App />
+        </MemoryRouter>,
+      );
+    });
+
+    expect(container.querySelector(".nx-mobile-dock")).toBeTruthy();
+    expect(container.querySelector(".nx-dock-sos")?.textContent).toContain("SOS");
+    expect(container.querySelector(".care-card")).toBeTruthy();
+
+    const bellBtn = container.querySelector('button[aria-label="Notifications"]') as HTMLButtonElement;
+    await act(async () => {
+      bellBtn.click();
+    });
+    expect(container.textContent).toContain("Doctor approved: Can I eat mango?");
+    expect(container.textContent).toContain("Open messages");
+
+    // Admin portal should NOT show patient care-card
+    act(() => root.unmount());
+    localStorage.setItem(
+      "nutronics_user",
+      JSON.stringify({ id: "admin-1", email: "vikram.admin@nutronics.org", name: "Vikram Desai", role: "ADMIN" }),
+    );
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <MemoryRouter initialEntries={["/admin/users"]}>
+          <App />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector(".admin-shell")).toBeTruthy();
+    expect(container.querySelector(".care-card")).toBeNull();
+  });
+});

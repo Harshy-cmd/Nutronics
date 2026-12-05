@@ -3,35 +3,79 @@ import { TrustBadge } from "../components/TrustBadge";
 import { TagPill } from "../components/TagPill";
 import { CareTeamNotice } from "../components/CareTeamNotice";
 import { EmergencyCard } from "../components/EmergencyCard";
+import { BrandLockup, EditorialEmptyState, PulseDivider, PulseLoader } from "../components/BrandMark";
+import { useTheme } from "../hooks/useTheme";
 
 export function DevComponentsPreview() {
   const [lang, setLang] = useState<"en" | "hi" | "kn">("en");
+  const { theme, toggleTheme } = useTheme();
 
   return (
-    <div className="p-8 max-w-4xl mx-auto space-y-8 bg-slate-50 min-h-screen font-sans text-slate-800">
-      <header className="border-b pb-4 flex justify-between items-center">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Assistant Presentational Components Preview
+    <div className="p-8 max-w-4xl mx-auto space-y-8 min-h-screen" style={{ background: "var(--nx-canvas)", color: "var(--nx-ink)" }}>
+      <header className="border-b pb-4 flex flex-wrap justify-between items-center gap-4" style={{ borderColor: "var(--nx-border)" }}>
+        <div className="space-y-2">
+          <BrandLockup subtitle="ATELIER CLINICAL · SYSTEM CATALOG" />
+          <h1 className="text-2xl font-bold" style={{ fontFamily: "var(--nx-font-display)" }}>
+            Nutronics Design System &amp; Clinical Components
           </h1>
-          <p className="text-sm text-slate-500">
-            Dev-only catalog showcasing TrustBadge, TagPill, CareTeamNotice, and EmergencyCard.
+          <p className="text-sm" style={{ color: "var(--nx-ink-muted)" }}>
+            Dev catalog showcasing Atelier Clinical tokens, TrustBadge, TagPill, CareTeamNotice, and EmergencyCard.
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex gap-2 items-center">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="px-3 py-1.5 rounded-lg text-xs font-bold border"
+            style={{ background: "var(--nx-surface)", borderColor: "var(--nx-border)", color: "var(--nx-ink)" }}
+          >
+            Theme: {theme === "dark" ? "Dark" : "Light"}
+          </button>
           {(["en", "hi", "kn"] as const).map((l) => (
             <button
               key={l}
               onClick={() => setLang(l)}
-              className={`px-3 py-1 rounded text-xs font-bold uppercase transition-colors ${
-                lang === l ? "bg-teal-700 text-white" : "bg-white border text-slate-700"
-              }`}
+              className="px-3 py-1.5 rounded-lg text-xs font-bold uppercase transition-colors border"
+              style={
+                lang === l
+                  ? { background: "var(--nx-accent)", color: "var(--nx-on-accent)", borderColor: "var(--nx-accent)" }
+                  : { background: "var(--nx-surface)", color: "var(--nx-ink)", borderColor: "var(--nx-border)" }
+              }
             >
               {l}
             </button>
           ))}
         </div>
       </header>
+
+      <section className="p-6 rounded-2xl border space-y-4" style={{ background: "var(--nx-surface)", borderColor: "var(--nx-border)" }}>
+        <h2 className="text-lg font-bold border-b pb-2" style={{ borderColor: "var(--nx-border)", fontFamily: "var(--nx-font-display)" }}>
+          0. Atelier Clinical Tokens &amp; Pulse Signature
+        </h2>
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          {[
+            { name: "Anchor", hex: "#1D1628", bg: "var(--nx-anchor)", fg: "#FAF7F2" },
+            { name: "Canvas", hex: "#FAF7F2", bg: "var(--nx-canvas)", fg: "var(--nx-ink)" },
+            { name: "Saffron", hex: "#C25314", bg: "var(--nx-accent)", fg: "#FFFFFF" },
+            { name: "Sage (Semantic)", hex: "#1E6F50", bg: "var(--nx-success)", fg: "#FFFFFF" },
+            { name: "SOS Crimson", hex: "#C9312B", bg: "var(--nx-sos)", fg: "#FFFFFF" },
+          ].map((s) => (
+            <div key={s.name} className="rounded-xl p-3 border" style={{ background: s.bg, color: s.fg, borderColor: "var(--nx-border)" }}>
+              <div className="font-bold">{s.name}</div>
+              <div className="font-mono opacity-85">{s.hex}</div>
+            </div>
+          ))}
+        </div>
+        <PulseDivider label="SIGNATURE PULSE MOTIF" />
+        <div className="grid sm:grid-cols-2 gap-4">
+          <PulseLoader label="Loading patient care timeline…" />
+          <EditorialEmptyState
+            numeral="01"
+            title="No logs recorded yet"
+            description="Check off your first meal or water target to start your weekly rhythm."
+          />
+        </div>
+      </section>
 
       {/* 1. TrustBadge */}
       <section className="bg-white p-6 rounded-xl border shadow-sm space-y-4">

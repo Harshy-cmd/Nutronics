@@ -1,13 +1,16 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, ArrowRight, HeartPulse, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, AlertCircle, Moon, Sun } from 'lucide-react';
 import { api } from '../api';
+import { BrandLockup, NutronicsMark } from './BrandMark';
+import { useTheme } from '../hooks/useTheme';
 
 export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
   const [email, setEmail] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const { theme, toggleTheme } = useTheme();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -27,25 +30,31 @@ export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
   };
 
   return (
-    <div className="landing auth-view">
-      <header className="landing-nav">
-        <Link className="brand" to="/">
-          <span className="brand-mark">
-            <HeartPulse size={24} />
-          </span>
-          <span>
-            <b>nutronics</b>
-            <small>SMART HEALTH COMPANION</small>
-          </span>
-        </Link>
-        <Link to="/auth" className="text-button">
-          <ArrowLeft size={16} /> Back to Sign In
-        </Link>
+    <div className="landing auth-view nx-auth-shell">
+      <header className="landing-nav nx-landing-nav">
+        <div className="nx-landing-nav-inner">
+          <Link className="brand" to="/">
+            <BrandLockup subtitle="ATELIER CLINICAL" />
+          </Link>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="icon-button nx-theme-toggle"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            >
+              {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}
+            </button>
+            <Link to="/auth" className="text-button">
+              <ArrowLeft size={16} /> Back to Sign In
+            </Link>
+          </div>
+        </div>
       </header>
 
-      <main className="auth-card">
+      <main className="auth-card nx-auth-card nx-auth-single">
         <span className="card-icon">
-          <HeartPulse size={20} />
+          <NutronicsMark size={28} variant="saffron" />
         </span>
         <div className="eyebrow">RECOVERY</div>
         <h1>Reset your password</h1>
@@ -55,7 +64,7 @@ export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
         </p>
 
         {error && (
-          <div className="auth-error">
+          <div className="auth-error" role="alert">
             <AlertCircle size={16} />
             <span>{error}</span>
           </div>

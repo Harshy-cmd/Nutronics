@@ -98,7 +98,7 @@ export function TimelineView({
     QRCode.toDataURL(text, {
       width: 220,
       margin: 2,
-      color: { dark: "#0F5D4B", light: "#FFFFFF" },
+      color: { dark: "var(--nx-accent)", light: "#FFFFFF" },
     })
       .then((url) => {
         if (!cancelled) setQrDataUrl(url);
@@ -138,7 +138,7 @@ export function TimelineView({
                   return (
                     <div
                       key={r.id}
-                      className="bg-white border border-[#E2E8F0] rounded-2xl p-4 flex items-center gap-3.5 shadow-xs hover:border-[#8BC5B2] transition-colors"
+                      className="bg-white border border-[#E2E8F0] rounded-2xl p-4 flex items-center gap-3.5 shadow-xs hover:border-[var(--nx-accent-border)] transition-colors"
                       data-testid={`timeline-card-${r.id}`}
                     >
                       <span
@@ -147,7 +147,7 @@ export function TimelineView({
                         aria-hidden="true"
                       />
                       <div className="flex-1 min-w-0 space-y-1">
-                        <div className="font-bold text-sm text-[#173E39] truncate">
+                        <div className="font-bold text-sm text-[var(--nx-ink)] truncate">
                           {r.title}
                         </div>
                         <div className="text-xs text-slate-500">
@@ -156,7 +156,7 @@ export function TimelineView({
                         </div>
                         {labSummary && (
                           <div
-                            className="text-xs text-[#0F5D4B] font-medium truncate"
+                            className="text-xs text-[var(--nx-accent)] font-medium truncate"
                             data-testid={`timeline-lab-summary-${r.id}`}
                           >
                             {labSummary}
@@ -166,7 +166,7 @@ export function TimelineView({
                       <button
                         type="button"
                         onClick={() => onOpenRecord(r)}
-                        className="min-h-[40px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-[#EBF7F2] hover:border-[#8BC5B2] text-xs font-semibold text-[#173E39] shrink-0 transition-colors"
+                        className="min-h-[40px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] text-xs font-semibold text-[var(--nx-ink)] shrink-0 transition-colors"
                         data-testid={`timeline-open-${r.id}`}
                       >
                         Open
@@ -188,8 +188,8 @@ export function TimelineView({
           data-testid="insights-trend-card"
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h3 className="text-sm font-bold text-[#173E39] m-0 flex items-center gap-1.5">
-              <Activity size={15} className="text-[#0F5D4B]" aria-hidden="true" />
+            <h3 className="text-sm font-bold text-[var(--nx-ink)] m-0 flex items-center gap-1.5">
+              <Activity size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
               {activeTrend ? `${activeTrend.metric} trend` : "Lab trends"}
             </h3>
             {trends.length > 1 && (
@@ -201,7 +201,7 @@ export function TimelineView({
                     onClick={() => setSelectedMetricIdx(idx)}
                     className={`px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
                       idx === selectedMetricIdx
-                        ? "bg-[#0F5D4B] text-white border-[#0F5D4B]"
+                        ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
                         : "bg-white text-slate-600 border-slate-200"
                     }`}
                   >
@@ -221,7 +221,7 @@ export function TimelineView({
               const isLowerBetter = /hba1c|ldl|glucose|cholesterol|creatinine/i.test(
                 activeTrend.metric
               );
-              const barColors = ["#CFE2DA", "#BBD6CB", "#9CC2B3", "#67A491", "#0F5D4B"];
+              const barColors = ["#CFE2DA", "#BBD6CB", "#9CC2B3", "#67A491", "var(--nx-accent)"];
 
               return (
                 <div className="space-y-2">
@@ -230,14 +230,14 @@ export function TimelineView({
                       const heightPct = Math.max(24, Math.round((pt.value / maxVal) * 100));
                       const color =
                         idx === pts.length - 1
-                          ? "#0F5D4B"
+                          ? "var(--nx-accent)"
                           : barColors[Math.min(idx, barColors.length - 2)];
                       return (
                         <div
                           key={`${pt.recordId}-${idx}`}
                           className="flex-1 flex flex-col items-center justify-end h-full gap-1"
                         >
-                          <span className="text-[10px] font-bold text-[#173E39] tabular-nums">
+                          <span className="text-[10px] font-bold text-[var(--nx-ink)] tabular-nums">
                             {pt.value}
                             {pt.unit ? pt.unit : ""}
                           </span>
@@ -272,8 +272,8 @@ export function TimelineView({
           data-testid="insights-emergency-card"
         >
           <div className="flex items-center gap-2">
-            <HeartPulse size={16} className="text-[#0F5D4B]" aria-hidden="true" />
-            <h3 className="text-sm font-bold text-[#173E39] m-0">Emergency summary</h3>
+            <HeartPulse size={16} className="text-[var(--nx-accent)]" aria-hidden="true" />
+            <h3 className="text-sm font-bold text-[var(--nx-ink)] m-0">Emergency summary</h3>
           </div>
           {emergency ? (
             <div className="text-xs text-slate-600 space-y-1.5">
@@ -315,10 +315,10 @@ export function TimelineView({
             type="button"
             onClick={() => setQrOpen(true)}
             disabled={!emergency}
-            className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white hover:bg-[#EBF7F2] hover:border-[#8BC5B2] text-xs font-semibold text-[#173E39] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+            className="w-full min-h-[42px] rounded-xl border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] text-xs font-semibold text-[var(--nx-ink)] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
             data-testid="share-emergency-summary-button"
           >
-            <QrCode size={14} className="text-[#0F5D4B]" aria-hidden="true" />
+            <QrCode size={14} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Share summary
           </button>
         </div>
@@ -328,11 +328,11 @@ export function TimelineView({
           className="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-2.5 shadow-xs"
           data-testid="insights-attention-card"
         >
-          <h3 className="text-sm font-bold text-[#173E39] m-0 flex items-center gap-1.5">
+          <h3 className="text-sm font-bold text-[var(--nx-ink)] m-0 flex items-center gap-1.5">
             {attention.length > 0 ? (
               <AlertTriangle size={15} className="text-amber-600" aria-hidden="true" />
             ) : (
-              <CheckCircle2 size={15} className="text-[#0F5D4B]" aria-hidden="true" />
+              <CheckCircle2 size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
             )}
             Needs attention
           </h3>
@@ -364,7 +364,7 @@ export function TimelineView({
         >
           <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#173E39] m-0">
+              <h3 className="text-base font-bold text-[var(--nx-ink)] m-0">
                 Emergency health summary
               </h3>
               <button
@@ -377,7 +377,7 @@ export function TimelineView({
               </button>
             </div>
 
-            <div className="flex flex-col items-center justify-center bg-[#F9FBF9] border border-slate-200 rounded-xl p-4">
+            <div className="flex flex-col items-center justify-center bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-4">
               {qrDataUrl ? (
                 <img
                   src={qrDataUrl}
@@ -410,7 +410,7 @@ export function TimelineView({
                   notify("Could not copy summary");
                 }
               }}
-              className="w-full min-h-[44px] rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
             >
               <Copy size={14} aria-hidden="true" />
               Copy summary text

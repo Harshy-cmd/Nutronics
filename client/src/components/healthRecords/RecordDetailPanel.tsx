@@ -123,7 +123,7 @@ export function RecordDetailPanel({
         className="hidden lg:flex flex-col items-center justify-center bg-white border border-[#E2E8F0] rounded-2xl p-6 text-center min-h-[420px] text-slate-500"
         data-testid="record-detail-empty"
       >
-        <FileText size={34} className="text-[#0F5D4B]/40 mb-3" aria-hidden="true" />
+        <FileText size={34} className="text-[var(--nx-accent)]/40 mb-3" aria-hidden="true" />
         <p className="text-sm font-semibold text-slate-700 m-0">Select a health record</p>
         <p className="text-xs text-slate-500 mt-1 mb-0 max-w-[240px]">
           Choose any document from your vault to preview, edit tags, download, or share with your doctor.
@@ -219,7 +219,7 @@ export function RecordDetailPanel({
               type="button"
               aria-label="Zoom out"
               onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
-              className="p-2 rounded-lg hover:bg-slate-100 text-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B]"
+              className="p-2 rounded-lg hover:bg-slate-100 text-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
             >
               <ZoomOut size={15} aria-hidden="true" />
             </button>
@@ -230,7 +230,7 @@ export function RecordDetailPanel({
               type="button"
               aria-label="Zoom in"
               onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
-              className="p-2 rounded-lg hover:bg-slate-100 text-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B]"
+              className="p-2 rounded-lg hover:bg-slate-100 text-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
             >
               <ZoomIn size={15} aria-hidden="true" />
             </button>
@@ -238,7 +238,7 @@ export function RecordDetailPanel({
               type="button"
               aria-label="Rotate 90 degrees"
               onClick={() => setRotation((r) => (r + 90) % 360)}
-              className="p-2 rounded-lg hover:bg-slate-100 text-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B]"
+              className="p-2 rounded-lg hover:bg-slate-100 text-slate-700 min-w-[44px] min-h-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
             >
               <RotateCw size={15} aria-hidden="true" />
             </button>
@@ -248,7 +248,7 @@ export function RecordDetailPanel({
         <div className="h-56 overflow-auto flex items-center justify-center p-3 bg-[#EBF2EE]">
           {previewLoading && (
             <div className="flex items-center gap-2 text-xs text-slate-600" role="status">
-              <Loader2 size={16} className="animate-spin text-[#0F5D4B]" aria-hidden="true" />
+              <Loader2 size={16} className="animate-spin text-[var(--nx-accent)]" aria-hidden="true" />
               Loading preview…
             </div>
           )}
@@ -303,7 +303,7 @@ export function RecordDetailPanel({
         <div className="space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h3 className="text-base font-bold text-[#173E39] m-0 leading-snug">
+              <h3 className="text-base font-bold text-[var(--nx-ink)] m-0 leading-snug">
                 {record.title}
               </h3>
               <p className="text-xs text-slate-500 mt-1 mb-0">
@@ -317,7 +317,7 @@ export function RecordDetailPanel({
               <button
                 type="button"
                 onClick={() => setEditing(true)}
-                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F5D4B] hover:underline px-2.5 py-1.5 rounded-lg min-h-[44px] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B]"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--nx-accent)] hover:underline px-2.5 py-1.5 rounded-lg min-h-[44px] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
                 data-testid="edit-record-button"
               >
                 <Pencil size={12} aria-hidden="true" />
@@ -357,7 +357,7 @@ export function RecordDetailPanel({
               record.tags.map((tag) => (
                 <span
                   key={tag}
-                  className="px-2 py-0.5 rounded-full bg-[#EBF7F2] text-[#0F5D4B] font-medium text-[11px]"
+                  className="px-2 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] font-medium text-[11px]"
                 >
                   {tag}
                 </span>
@@ -446,7 +446,7 @@ export function RecordDetailPanel({
             <button
               type="submit"
               disabled={saving}
-              className="flex-1 min-h-[44px] rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="flex-1 min-h-[44px] rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <Check size={14} aria-hidden="true" />
               {saving ? "Saving…" : "Save changes"}
@@ -468,7 +468,7 @@ export function RecordDetailPanel({
           <button
             type="button"
             onClick={() => onOpenShare(record)}
-            className="w-full min-h-[44px] rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
+            className="w-full min-h-[44px] rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors"
             data-testid="detail-share-button"
           >
             <Share2 size={16} aria-hidden="true" />
@@ -529,7 +529,7 @@ export function RecordDetailPanel({
         <button
           type="button"
           onClick={() => onRestore(record)}
-          className="w-full min-h-[44px] rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+          className="w-full min-h-[44px] rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
           data-testid="detail-restore-button"
         >
           <RotateCcw size={16} aria-hidden="true" />

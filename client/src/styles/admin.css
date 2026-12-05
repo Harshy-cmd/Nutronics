@@ -4,28 +4,28 @@
    ========================================================================== */
 
 .app-shell.admin-shell {
-  --adm-bg: #f6faf8;
-  --adm-surface: #ffffff;
-  --adm-subtle: #f4f8f6;
-  --adm-border: #e5eeea;
-  --adm-border-strong: #d0dfd8;
-  --adm-ink: #132d29;
-  --adm-ink-2: #35524d;
-  --adm-muted: #6e837d;
-  --adm-teal: #157c6f;
-  --adm-teal-dark: #0e5f55;
-  --adm-teal-soft: #e7f4ef;
-  --adm-amber: #b86f12;
-  --adm-amber-bg: #fef3dc;
-  --adm-amber-border: #f5d89e;
-  --adm-coral: #c54836;
-  --adm-coral-bg: #fdf1ef;
-  --adm-coral-border: #f2c8c2;
-  --adm-blue: #27639a;
-  --adm-blue-bg: #eaf2fb;
-  --adm-purple: #6b46b2;
-  --adm-purple-bg: #f3eefc;
-  --adm-shadow: 0 1px 3px rgba(17, 45, 41, 0.04), 0 6px 18px rgba(17, 45, 41, 0.025);
+  --adm-bg: var(--nx-canvas);
+  --adm-surface: var(--nx-surface);
+  --adm-subtle: var(--nx-surface-subtle);
+  --adm-border: var(--nx-border);
+  --adm-border-strong: var(--nx-border-strong);
+  --adm-ink: var(--nx-ink);
+  --adm-ink-2: var(--nx-ink-secondary);
+  --adm-muted: var(--nx-ink-muted);
+  --adm-teal: var(--nx-accent);
+  --adm-teal-dark: var(--nx-accent-hover);
+  --adm-teal-soft: var(--nx-accent-soft);
+  --adm-amber: var(--nx-warning);
+  --adm-amber-bg: var(--nx-warning-soft);
+  --adm-amber-border: var(--nx-warning-border);
+  --adm-coral: var(--nx-sos);
+  --adm-coral-bg: var(--nx-sos-soft);
+  --adm-coral-border: var(--nx-sos-border);
+  --adm-blue: var(--nx-info);
+  --adm-blue-bg: var(--nx-info-soft);
+  --adm-purple: var(--nx-ink-secondary);
+  --adm-purple-bg: var(--nx-surface-subtle);
+  --adm-shadow: var(--nx-shadow-xs);
 
   background: var(--adm-bg);
   color: var(--adm-ink);
@@ -45,8 +45,10 @@
   height: 22px;
   padding: 0 6px;
   border-radius: 999px;
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   margin-left: auto;
   background: var(--adm-amber-bg);
   color: var(--adm-amber);
@@ -72,24 +74,24 @@
   gap: 7px;
   padding: 7px 12px;
   border-radius: 999px;
-  border: 1px solid #cce7db;
-  background: #ebf7f1;
-  color: #137664;
-  font-size: 12px;
+  border: 1px solid var(--nx-success-border);
+  background: var(--nx-success-soft);
+  color: var(--nx-success);
+  font-size: 12.5px;
   font-weight: 700;
   transition: background-color 0.15s ease, transform 0.12s ease;
 }
 
 .adm-live-sync:hover {
-  background: #dff2e9;
+  filter: brightness(0.96);
 }
 
 .adm-live-sync-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #1ea677;
-  box-shadow: 0 0 0 3px rgba(30, 166, 119, 0.18);
+  background: var(--nx-success);
+  box-shadow: 0 0 0 3px rgba(30, 111, 80, 0.18);
 }
 
 .adm-live-sync.is-syncing .adm-live-sync-dot {
@@ -148,8 +150,10 @@
   border: 1px solid var(--adm-border);
   background: var(--adm-surface);
   color: var(--adm-ink-2);
-  display: inline-grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
   position: relative;
   transition: background-color 0.15s ease, border-color 0.15s ease;
 }
@@ -168,7 +172,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #e2833c;
+  background: var(--nx-accent);
   border: 1.5px solid #fff;
 }
 
@@ -200,7 +204,7 @@
 
 .adm-notif-head h3 {
   margin: 0;
-  font: 700 14px Manrope, sans-serif;
+  font: 700 14px var(--font-display);
   color: var(--adm-ink, #132d29);
 }
 
@@ -229,7 +233,7 @@
   align-items: flex-start;
   gap: 11px;
   padding: 12px 16px;
-  border-bottom: 1px solid #f0f5f2;
+  border-bottom: 1px solid var(--adm-border);
   transition: background-color 0.12s ease;
 }
 
@@ -238,11 +242,11 @@
 }
 
 .adm-notif-item.unread {
-  background: #f5faf7;
+  background: var(--adm-subtle);
 }
 
 .adm-notif-item:hover {
-  background: #f1f7f4;
+  background: var(--adm-subtle);
 }
 
 .adm-notif-avatar {
@@ -253,8 +257,10 @@
   color: var(--adm-blue, #27639a);
   font-size: 11px;
   font-weight: 700;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   flex-shrink: 0;
   margin-top: 2px;
 }
@@ -354,7 +360,7 @@
 
 .adm-page-title {
   margin: 0;
-  font: 800 28px/1.15 Manrope, sans-serif;
+  font: 700 28px/1.15 var(--font-display);
   letter-spacing: -0.025em;
   color: var(--adm-ink);
 }
@@ -433,11 +439,13 @@ a.adm-kpi-card:hover {
 }
 
 .adm-kpi-icon {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
   flex-shrink: 0;
 }
 
@@ -459,7 +467,7 @@ a.adm-kpi-card:hover {
 }
 
 .adm-kpi-value {
-  font: 800 32px/1.1 Manrope, sans-serif;
+  font: 700 32px/1.1 var(--font-display);
   letter-spacing: -0.03em;
   color: var(--adm-ink);
   font-variant-numeric: tabular-nums;
@@ -514,8 +522,10 @@ a.adm-kpi-card:hover {
   color: var(--adm-blue);
   font-size: 10px;
   font-weight: 700;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   border: 1.5px solid #fff;
 }
 
@@ -536,7 +546,7 @@ a.adm-kpi-card:hover {
 .adm-sos-bar {
   width: 16px;
   border-radius: 4px 4px 2px 2px;
-  background: #e1e8e4;
+  background: var(--adm-border);
   min-height: 3px;
 }
 
@@ -585,7 +595,7 @@ a.adm-kpi-card:hover {
 
 .adm-card-title-wrap h2 {
   margin: 0;
-  font: 700 15.5px/1.25 Manrope, sans-serif;
+  font: 700 15.5px/1.25 var(--font-display);
   color: var(--adm-ink);
 }
 
@@ -617,7 +627,7 @@ a.adm-kpi-card:hover {
 
 .adm-select:focus {
   border-color: var(--adm-teal);
-  box-shadow: 0 0 0 3px rgba(21, 124, 111, 0.14);
+  box-shadow: 0 0 0 3px rgba(91, 15, 24, 0.14);
 }
 
 .adm-activity-summary {
@@ -644,7 +654,7 @@ a.adm-kpi-card:hover {
 
 .adm-metric-item strong {
   display: block;
-  font: 800 22px/1.2 Manrope, sans-serif;
+  font: 700 22px/1.2 var(--font-display);
   color: var(--adm-ink);
   font-variant-numeric: tabular-nums;
   margin: 3px 0;
@@ -708,14 +718,15 @@ a.adm-kpi-card:hover {
   position: absolute;
   top: 8px;
   right: 12px;
-  background: rgba(19, 45, 41, 0.94);
-  color: #fff;
+  background: var(--nx-anchor);
+  color: var(--nx-anchor-ink);
+  border: 1px solid var(--nx-border);
   border-radius: 10px;
   padding: 7px 11px;
   font-size: 11.5px;
   line-height: 1.4;
   pointer-events: none;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.16);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.2);
 }
 
 /* ---------- AI Guidance Review Donut Card ---------- */
@@ -745,7 +756,7 @@ a.adm-kpi-card:hover {
 }
 
 .adm-donut-center strong {
-  font: 800 30px/1 Manrope, sans-serif;
+  font: 700 30px/1 var(--font-display);
   color: var(--adm-ink);
   font-variant-numeric: tabular-nums;
 }
@@ -785,10 +796,10 @@ a.adm-kpi-card:hover {
   flex-shrink: 0;
 }
 
-.adm-swatch.verified { background: #147665; }
-.adm-swatch.pending { background: #d6982b; }
-.adm-swatch.rejected { background: #c54836; }
-.adm-swatch.unreviewed { background: #dfe5e2; }
+.adm-swatch.verified { background: var(--nx-success); }
+.adm-swatch.pending { background: var(--nx-warning); }
+.adm-swatch.rejected { background: var(--nx-sos); }
+.adm-swatch.unreviewed { background: var(--nx-border-strong); }
 
 .adm-donut-row b {
   font-variant-numeric: tabular-nums;
@@ -819,7 +830,7 @@ a.adm-kpi-card:hover {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #27a77b;
+  background: var(--nx-success);
 }
 
 .adm-dot.off {
@@ -843,8 +854,8 @@ a.adm-kpi-card:hover {
 }
 
 .adm-btn.primary {
-  background: var(--adm-teal);
-  color: #fff;
+  background: var(--nx-accent-fill);
+  color: var(--nx-on-accent);
   box-shadow: 0 3px 10px rgba(21, 124, 111, 0.18);
 }
 
@@ -921,17 +932,22 @@ a.adm-kpi-card:hover {
 
 .adm-summary-card.selected {
   border-color: var(--adm-teal);
-  background: #fafdfb;
+  background: var(--adm-subtle);
 }
 
 .adm-summary-card strong {
   display: block;
-  font: 800 24px/1.1 Manrope, sans-serif;
+  font: 700 24px/1.1 var(--font-display);
   color: var(--adm-ink);
   font-variant-numeric: tabular-nums;
 }
 
-.adm-summary-card span {
+.adm-summary-card > div {
+  min-width: 0;
+  flex: 1;
+}
+
+.adm-summary-card > div span {
   display: block;
   font-size: 12.5px;
   color: var(--adm-muted);
@@ -959,6 +975,8 @@ a.adm-kpi-card:hover {
 .adm-search-box svg {
   position: absolute;
   left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--adm-muted);
   pointer-events: none;
 }
@@ -977,7 +995,7 @@ a.adm-kpi-card:hover {
 
 .adm-search-box input:focus {
   border-color: var(--adm-teal);
-  box-shadow: 0 0 0 3px rgba(21, 124, 111, 0.12);
+  box-shadow: 0 0 0 3px rgba(91, 15, 24, 0.14);
 }
 
 .adm-search-kbd {
@@ -991,8 +1009,10 @@ a.adm-kpi-card:hover {
   color: var(--adm-muted);
   font-size: 11px;
   font-weight: 700;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   pointer-events: none;
 }
 
@@ -1058,7 +1078,7 @@ a.adm-kpi-card:hover {
   text-transform: uppercase;
   color: var(--adm-muted);
   border-bottom: 1px solid var(--adm-border);
-  background: #fbfdfc;
+  background: var(--adm-subtle);
 }
 
 .adm-sort-btn {
@@ -1076,7 +1096,7 @@ a.adm-kpi-card:hover {
 
 .adm-users-table td {
   padding: 14px 20px;
-  border-bottom: 1px solid #f0f5f2;
+  border-bottom: 1px solid var(--adm-border);
   font-size: 13px;
   color: var(--adm-ink-2);
   vertical-align: middle;
@@ -1087,7 +1107,7 @@ a.adm-kpi-card:hover {
 }
 
 .adm-users-table tbody tr:hover {
-  background: #fafdfb;
+  background: var(--adm-subtle);
 }
 
 .adm-person-cell {
@@ -1100,12 +1120,14 @@ a.adm-kpi-card:hover {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: #eef4f1;
+  background: var(--adm-subtle);
   color: var(--adm-ink-2);
   font-size: 12px;
   font-weight: 700;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
   flex-shrink: 0;
 }
 
@@ -1119,12 +1141,12 @@ a.adm-kpi-card:hover {
 
 .adm-you-pill {
   font-size: 9.5px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.05em;
   padding: 2px 6px;
   border-radius: 999px;
-  background: #142f2b;
-  color: #fff;
+  background: var(--nx-anchor);
+  color: var(--nx-anchor-ink);
 }
 
 .adm-person-email {
@@ -1161,7 +1183,7 @@ a.adm-kpi-card:hover {
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 600;
-  background: #f0f6f3;
+  background: var(--adm-subtle);
   color: var(--adm-ink-2);
   border: 1px solid var(--adm-border);
 }
@@ -1173,7 +1195,7 @@ a.adm-kpi-card:hover {
 }
 
 .adm-assign-btn {
-  border: 1px dashed #b9d3c8;
+  border: 1px dashed var(--nx-accent-border);
   background: var(--adm-surface);
   color: var(--adm-teal);
   font-size: 11.5px;
@@ -1208,7 +1230,7 @@ a.adm-kpi-card:hover {
   text-transform: uppercase;
   letter-spacing: 0.06em;
   padding-bottom: 4px;
-  border-bottom: 1px solid #f0f5f2;
+  border-bottom: 1px solid var(--adm-border);
 }
 
 .adm-assign-option {
@@ -1273,7 +1295,7 @@ a.adm-kpi-card:hover {
 
 .adm-drawer-head h2 {
   margin: 0;
-  font: 800 17px/1.25 Manrope, sans-serif;
+  font: 700 17px/1.25 var(--font-display);
   color: var(--adm-ink);
 }
 
@@ -1292,8 +1314,10 @@ a.adm-kpi-card:hover {
   border: 1px solid var(--adm-border);
   background: var(--adm-surface);
   color: var(--adm-muted);
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
   flex-shrink: 0;
 }
 
@@ -1342,7 +1366,7 @@ a.adm-kpi-card:hover {
 
 .adm-role-card.active {
   border-color: var(--adm-teal);
-  background: #f2faf6;
+  background: var(--adm-teal-soft);
   box-shadow: 0 0 0 1px var(--adm-teal);
 }
 
@@ -1363,6 +1387,7 @@ a.adm-kpi-card:hover {
   padding: 0 12px;
   border: 1px solid var(--adm-border-strong);
   border-radius: 10px;
+  background: var(--adm-surface);
   font-size: 13.5px;
   color: var(--adm-ink);
   outline: none;
@@ -1370,7 +1395,7 @@ a.adm-kpi-card:hover {
 
 .adm-field input:focus {
   border-color: var(--adm-teal);
-  box-shadow: 0 0 0 3px rgba(21, 124, 111, 0.14);
+  box-shadow: 0 0 0 3px rgba(91, 15, 24, 0.14);
 }
 
 .adm-info-box {
@@ -1413,7 +1438,7 @@ a.adm-kpi-card:hover {
   justify-content: space-between;
   gap: 16px;
   padding: 16px 22px;
-  border-top: 1px solid #f0f5f2;
+  border-top: 1px solid var(--adm-border);
 }
 
 .adm-setting-row.vertical {
@@ -1446,7 +1471,7 @@ a.adm-kpi-card:hover {
   font-size: 11px;
   padding: 2px 7px;
   border-radius: 6px;
-  background: #f1f5f3;
+  background: var(--adm-subtle);
   color: var(--adm-muted);
 }
 
@@ -1463,7 +1488,7 @@ a.adm-kpi-card:hover {
   height: 24px;
   border-radius: 999px;
   border: 0;
-  background: #d3deda;
+  background: var(--adm-border-strong);
   padding: 2px;
   display: inline-flex;
   align-items: center;
@@ -1534,6 +1559,7 @@ a.adm-kpi-card:hover {
   padding: 0 13px;
   border: 1px solid var(--adm-border-strong);
   border-radius: 10px;
+  background: var(--adm-surface);
   font-size: 13px;
   color: var(--adm-ink);
   outline: none;
@@ -1541,11 +1567,11 @@ a.adm-kpi-card:hover {
 
 .adm-banner-input:focus {
   border-color: var(--adm-teal);
-  box-shadow: 0 0 0 3px rgba(21, 124, 111, 0.12);
+  box-shadow: 0 0 0 3px rgba(91, 15, 24, 0.14);
 }
 
 .adm-migrations {
-  border-top: 1px solid #f0f5f2;
+  border-top: 1px solid var(--adm-border);
   padding: 16px 22px 20px;
   display: grid;
   gap: 10px;
@@ -1584,7 +1610,7 @@ a.adm-kpi-card:hover {
   border-radius: 7px;
   background: var(--adm-teal-soft);
   color: var(--adm-teal);
-  font-family: 'DM Sans', sans-serif;
+  font-family: var(--font-body);
   font-size: 11.5px;
   font-weight: 700;
 }
@@ -1610,8 +1636,10 @@ a.adm-kpi-card:hover {
   border-radius: 9px;
   background: var(--adm-teal-soft);
   color: var(--adm-teal);
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
 }
 
 .adm-del-item {
@@ -1620,7 +1648,7 @@ a.adm-kpi-card:hover {
   justify-content: space-between;
   gap: 12px;
   padding: 12px 22px;
-  border-top: 1px solid #f0f5f2;
+  border-top: 1px solid var(--adm-border);
 }
 
 .adm-del-item b {
@@ -1640,16 +1668,16 @@ a.adm-kpi-card:hover {
 .adm-review-bar {
   height: 8px;
   border-radius: 999px;
-  background: #edf2ef;
+  background: var(--adm-border);
   overflow: hidden;
   display: flex;
   gap: 2px;
   margin-bottom: 14px;
 }
 
-.adm-review-seg.verified { background: #147665; }
-.adm-review-seg.pending { background: #d6982b; }
-.adm-review-seg.rejected { background: #c54836; }
+.adm-review-seg.verified { background: var(--nx-success); }
+.adm-review-seg.pending { background: var(--nx-warning); }
+.adm-review-seg.rejected { background: var(--nx-sos); }
 
 .adm-review-tiles {
   display: grid;
@@ -1661,7 +1689,7 @@ a.adm-kpi-card:hover {
   border: 1px solid var(--adm-border);
   border-radius: 11px;
   padding: 10px 12px;
-  background: #fbfdfc;
+  background: var(--adm-subtle);
 }
 
 .adm-review-tile span {
@@ -1674,7 +1702,7 @@ a.adm-kpi-card:hover {
 
 .adm-review-tile strong {
   display: block;
-  font: 800 20px/1.2 Manrope, sans-serif;
+  font: 700 20px/1.2 var(--font-display);
   color: var(--adm-ink);
   font-variant-numeric: tabular-nums;
   margin-top: 4px;
@@ -1783,8 +1811,10 @@ a.adm-kpi-card:hover {
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
   flex-shrink: 0;
   background: var(--adm-blue-bg);
   color: var(--adm-blue);
@@ -1855,4 +1885,85 @@ a.adm-kpi-card:hover {
   .adm-text-size-label {
     display: none;
   }
+}
+
+/* ---------- Atelier Clinical Admin Control Room Overrides & Dark Mode ---------- */
+.admin-shell .adm-page-title {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+.admin-shell .adm-btn.primary,
+.admin-shell .adm-switch.on {
+  background: var(--nx-accent-fill);
+  border-color: var(--nx-accent-fill);
+  color: var(--nx-on-accent);
+}
+[data-theme="dark"] .admin-shell .adm-seg-btn.active {
+  background: var(--nx-accent-fill);
+  border-color: var(--nx-accent-border);
+  color: var(--nx-on-accent);
+}
+.admin-shell .adm-eyebrow {
+  font-family: var(--font-body); font-variant-numeric: tabular-nums;
+  color: var(--nx-accent);
+  font-size: 12.5px;
+}
+.admin-shell .adm-notif-item {
+  border-bottom-color: var(--nx-border);
+}
+.admin-shell .adm-notif-item.unread,
+.admin-shell .adm-notif-item:hover {
+  background: var(--nx-surface-subtle);
+}
+.admin-shell .adm-maintenance-banner {
+  background: var(--nx-warning-soft);
+  border-color: var(--nx-warning-border);
+  color: var(--nx-warning);
+}
+[data-theme="dark"] .admin-shell .adm-card,
+[data-theme="dark"] .admin-shell .adm-kpi-card,
+[data-theme="dark"] .admin-shell .adm-drawer,
+[data-theme="dark"] .admin-shell .adm-modal,
+[data-theme="dark"] .admin-shell .adm-popover,
+[data-theme="dark"] .admin-shell .adm-notif-popover {
+  background: var(--nx-surface);
+  border-color: var(--nx-border);
+}
+[data-theme="dark"] .admin-shell .adm-table-row:hover,
+[data-theme="dark"] .admin-shell .adm-setting-row,
+[data-theme="dark"] .admin-shell .adm-migration-row,
+[data-theme="dark"] .admin-shell .adm-activity-row,
+[data-theme="dark"] .admin-shell .adm-summary-card,
+[data-theme="dark"] .admin-shell .adm-config-row,
+[data-theme="dark"] .admin-shell .adm-role-card {
+  background: var(--nx-surface-subtle);
+  border-color: var(--nx-border);
+}
+[data-theme="dark"] .admin-shell .adm-table-head,
+[data-theme="dark"] .admin-shell .adm-search-input,
+[data-theme="dark"] .admin-shell .adm-select,
+[data-theme="dark"] .admin-shell .adm-input,
+[data-theme="dark"] .admin-shell .adm-btn,
+[data-theme="dark"] .admin-shell .adm-filter-pill,
+[data-theme="dark"] .admin-shell .adm-pill.mint {
+  background: var(--nx-surface-subtle);
+  border-color: var(--nx-border);
+  color: var(--nx-ink);
+}
+[data-theme="dark"] .admin-shell .adm-pill.mint {
+  background: var(--nx-success-soft);
+  border-color: var(--nx-success-border);
+  color: var(--nx-success);
+}
+[data-theme="dark"] .admin-shell .adm-pill.amber {
+  background: var(--nx-warning-soft);
+  border-color: var(--nx-warning-border);
+  color: var(--nx-warning);
+}
+[data-theme="dark"] .admin-shell .adm-tooltip {
+  background: var(--nx-anchor-ink);
+  color: var(--nx-anchor);
+}
+[data-theme="dark"] .admin-shell .adm-card-foot {
+  border-top-color: var(--nx-border);
 }

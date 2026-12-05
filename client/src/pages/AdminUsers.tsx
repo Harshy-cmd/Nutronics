@@ -297,7 +297,7 @@ export function AdminUsers({
             <tbody>
               {filteredUsers.length === 0 ? (
                 <tr>
-                  <td colSpan={6} style={{ textAlign: "center", padding: "32px 16px", color: "#6e837d" }}>
+                  <td colSpan={6} style={{ textAlign: "center", padding: "32px 16px", color: "var(--nx-ink-muted)" }}>
                     No accounts match your search or filter.
                   </td>
                 </tr>
@@ -337,10 +337,10 @@ export function AdminUsers({
                       </td>
                       <td>
                         {u.role === "ADMIN" && (
-                          <span style={{ color: "#516c66" }}>Full portal access</span>
+                          <span style={{ color: "var(--nx-ink-secondary)" }}>Full portal access</span>
                         )}
                         {u.role === "DOCTOR" && (
-                          <span style={{ color: "#516c66" }}>
+                          <span style={{ color: "var(--nx-ink-secondary)" }}>
                             {assignedPatientCount} assigned patient{assignedPatientCount === 1 ? "" : "s"}
                           </span>
                         )}
@@ -368,7 +368,7 @@ export function AdminUsers({
                               <div className="adm-assign-popover" role="dialog" aria-label={`Assign doctors for ${u.name}`}>
                                 <div className="adm-assign-popover-title">Assigned doctors</div>
                                 {doctors.length === 0 ? (
-                                  <small style={{ color: "#6e837d" }}>No active doctors available.</small>
+                                  <small style={{ color: "var(--nx-ink-muted)" }}>No active doctors available.</small>
                                 ) : (
                                   doctors.map((doctor) => {
                                     const checked = assignedDoctors.some((d) => d.id === doctor.id);
@@ -535,14 +535,14 @@ export function AdminUsers({
                     required
                   />
                   {showEmailError && (
-                    <small style={{ color: "#c54836", fontSize: 11.5, marginTop: 4, display: "block" }}>
+                    <small style={{ color: "var(--nx-sos)", fontSize: 11.5, marginTop: 4, display: "block" }}>
                       Enter a valid work email address.
                     </small>
                   )}
                 </label>
 
                 <div className="adm-info-box">
-                  <MailCheck size={17} style={{ color: "#157c6f", flexShrink: 0, marginTop: 1 }} />
+                  <MailCheck size={17} style={{ color: "var(--nx-accent)", flexShrink: 0, marginTop: 1 }} />
                   <span>
                     The account is created as <b>active</b>. Assign patients from the People table
                     once they’re provisioned.

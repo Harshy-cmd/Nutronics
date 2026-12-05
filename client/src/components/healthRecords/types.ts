@@ -108,8 +108,8 @@ export const CATEGORY_META: Record<
   lab_report: {
     label: "Lab report",
     pluralLabel: "Lab reports",
-    colorClass: "bg-[#EBF7F2] text-[#0F5D4B]",
-    barHex: "#0F5D4B",
+    colorClass: "bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]",
+    barHex: "var(--nx-accent)",
   },
   prescription: {
     label: "Prescription",

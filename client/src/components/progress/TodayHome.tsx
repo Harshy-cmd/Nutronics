@@ -96,7 +96,7 @@ export function TodayHome({
           <div className="text-xs font-semibold text-slate-500">
             {formatTodayHeading(todayIso)}
           </div>
-          <h2 className="text-xl sm:text-2xl font-bold text-[#173E39] m-0 mt-0.5">
+          <h2 className="text-xl sm:text-2xl font-bold text-[var(--nx-ink)] m-0 mt-0.5">
             Today&apos;s progress
           </h2>
         </div>
@@ -106,7 +106,7 @@ export function TodayHome({
             type="button"
             onClick={onToggleWeightUnit}
             aria-label={`Switch weight unit, currently ${weightUnit}`}
-            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-[#F9FBF9] text-xs font-semibold text-slate-700 hover:border-[#8BC5B2]"
+            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-[var(--nx-surface-subtle)] text-xs font-semibold text-slate-700 hover:border-[var(--nx-accent-border)]"
             data-testid="toggle-weight-unit"
           >
             {weightUnit.toUpperCase()}
@@ -115,7 +115,7 @@ export function TodayHome({
             type="button"
             onClick={onToggleGlucoseUnit}
             aria-label={`Switch glucose unit, currently ${glucoseUnit}`}
-            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-[#F9FBF9] text-xs font-semibold text-slate-700 hover:border-[#8BC5B2]"
+            className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-[var(--nx-surface-subtle)] text-xs font-semibold text-slate-700 hover:border-[var(--nx-accent-border)]"
             data-testid="toggle-glucose-unit"
           >
             {glucoseUnit}
@@ -123,7 +123,7 @@ export function TodayHome({
           <button
             type="button"
             onClick={onOpenExport}
-            className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-[#EBF7F2] hover:border-[#8BC5B2] text-xs font-semibold text-[#0F5D4B] inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] text-xs font-semibold text-[var(--nx-accent)] inline-flex items-center gap-1.5"
             data-testid="export-doctor-button"
           >
             <FileDown size={15} aria-hidden="true" />
@@ -132,7 +132,7 @@ export function TodayHome({
           <button
             type="button"
             onClick={() => onOpenCheckIn(1)}
-            className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+            className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
             data-testid="add-checkin-button"
           >
             <Plus size={16} aria-hidden="true" />
@@ -158,7 +158,7 @@ export function TodayHome({
               cy="30"
               r={radius}
               fill="none"
-              stroke="#0F5D4B"
+              stroke="var(--nx-accent)"
               strokeWidth="5"
               strokeLinecap="round"
               strokeDasharray={circumference}
@@ -166,13 +166,13 @@ export function TodayHome({
             />
           </svg>
           <span
-            className="absolute text-xs font-bold text-[#0F5D4B] tabular-nums"
+            className="absolute text-xs font-bold text-[var(--nx-accent)] tabular-nums"
             data-testid="today-ring-count"
           >
             {doneCount}/{totalItems}
           </span>
         </div>
-        <p className="text-xs sm:text-sm text-[#173E39] font-medium m-0 leading-relaxed">
+        <p className="text-xs sm:text-sm text-[var(--nx-ink)] font-medium m-0 leading-relaxed">
           {guidanceText}
         </p>
       </div>
@@ -185,16 +185,16 @@ export function TodayHome({
           onClick={() => onOpenCheckIn(1)}
           className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
             todayEntry?.weight != null
-              ? "bg-white border border-slate-200 hover:border-[#0F5D4B] shadow-xs"
-              : "bg-[#F9FBF9] border-2 border-dashed border-slate-300 hover:border-[#0F5D4B]"
+              ? "bg-white border border-slate-200 hover:border-[var(--nx-accent)] shadow-xs"
+              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-slate-300 hover:border-[var(--nx-accent)]"
           }`}
           data-testid="tile-weight"
         >
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-            <Scale size={15} className="text-[#0F5D4B]" aria-hidden="true" />
+            <Scale size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Weight
           </div>
-          <div className="text-base sm:text-lg font-bold text-[#173E39] tabular-nums">
+          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
             {todayEntry?.weight != null
               ? formatWeightDisplay(todayEntry.weight, weightUnit)
               : "Tap to log"}
@@ -206,7 +206,7 @@ export function TodayHome({
           className={`rounded-2xl p-4 min-h-[112px] flex flex-col justify-between gap-2 transition-all ${
             todayEntry?.water != null && todayEntry.water > 0
               ? "bg-white border border-slate-200 shadow-xs"
-              : "bg-[#F9FBF9] border-2 border-dashed border-slate-300"
+              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-slate-300"
           }`}
           data-testid="tile-water"
         >
@@ -219,7 +219,7 @@ export function TodayHome({
               <Droplets size={15} className="text-sky-600" aria-hidden="true" />
               Water
             </div>
-            <div className="text-base sm:text-lg font-bold text-[#173E39] tabular-nums">
+            <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
               {todayEntry?.water != null && todayEntry.water > 0
                 ? `${todayEntry.water} ml`
                 : "Tap to log"}
@@ -230,7 +230,7 @@ export function TodayHome({
               type="button"
               disabled={waterSaving}
               onClick={() => onQuickWater(250)}
-              className="min-h-[36px] px-2.5 rounded-full border border-slate-200 bg-white hover:bg-[#EBF7F2] text-[11px] font-semibold text-[#0F5D4B] disabled:opacity-50"
+              className="min-h-[36px] px-2.5 rounded-full border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] text-[11px] font-semibold text-[var(--nx-accent)] disabled:opacity-50"
               data-testid="quick-water-250"
             >
               +250
@@ -239,7 +239,7 @@ export function TodayHome({
               type="button"
               disabled={waterSaving}
               onClick={() => onQuickWater(500)}
-              className="min-h-[36px] px-2.5 rounded-full border border-slate-200 bg-white hover:bg-[#EBF7F2] text-[11px] font-semibold text-[#0F5D4B] disabled:opacity-50"
+              className="min-h-[36px] px-2.5 rounded-full border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] text-[11px] font-semibold text-[var(--nx-accent)] disabled:opacity-50"
               data-testid="quick-water-500"
             >
               +500
@@ -253,8 +253,8 @@ export function TodayHome({
           onClick={() => onOpenCheckIn(2)}
           className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
             todayEntry?.calories != null && todayEntry.calories > 0
-              ? "bg-white border border-slate-200 hover:border-[#0F5D4B] shadow-xs"
-              : "bg-[#F9FBF9] border-2 border-dashed border-slate-300 hover:border-[#0F5D4B]"
+              ? "bg-white border border-slate-200 hover:border-[var(--nx-accent)] shadow-xs"
+              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-slate-300 hover:border-[var(--nx-accent)]"
           }`}
           data-testid="tile-calories"
         >
@@ -262,7 +262,7 @@ export function TodayHome({
             <Flame size={15} className="text-amber-600" aria-hidden="true" />
             Calories
           </div>
-          <div className="text-base sm:text-lg font-bold text-[#173E39] tabular-nums">
+          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
             {todayEntry?.calories != null && todayEntry.calories > 0
               ? `${todayEntry.calories} kcal`
               : "Tap to log"}
@@ -275,8 +275,8 @@ export function TodayHome({
           onClick={() => onOpenCheckIn(3)}
           className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
             todayEntry?.systolic != null && todayEntry?.diastolic != null
-              ? "bg-white border border-slate-200 hover:border-[#0F5D4B] shadow-xs"
-              : "bg-[#F9FBF9] border-2 border-dashed border-slate-300 hover:border-[#0F5D4B]"
+              ? "bg-white border border-slate-200 hover:border-[var(--nx-accent)] shadow-xs"
+              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-slate-300 hover:border-[var(--nx-accent)]"
           }`}
           data-testid="tile-bp"
         >
@@ -284,7 +284,7 @@ export function TodayHome({
             <HeartPulse size={15} className="text-rose-600" aria-hidden="true" />
             Blood pressure
           </div>
-          <div className="text-base sm:text-lg font-bold text-[#173E39] tabular-nums">
+          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
             {todayEntry?.systolic != null && todayEntry?.diastolic != null
               ? `${todayEntry.systolic}/${todayEntry.diastolic}`
               : "Tap to log"}
@@ -297,8 +297,8 @@ export function TodayHome({
           onClick={() => onOpenCheckIn(3)}
           className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
             todayEntry?.glucose != null
-              ? "bg-white border border-slate-200 hover:border-[#0F5D4B] shadow-xs"
-              : "bg-[#F9FBF9] border-2 border-dashed border-slate-300 hover:border-[#0F5D4B]"
+              ? "bg-white border border-slate-200 hover:border-[var(--nx-accent)] shadow-xs"
+              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-slate-300 hover:border-[var(--nx-accent)]"
           }`}
           data-testid="tile-glucose"
         >
@@ -306,7 +306,7 @@ export function TodayHome({
             <Activity size={15} className="text-teal-700" aria-hidden="true" />
             Glucose
           </div>
-          <div className="text-base sm:text-lg font-bold text-[#173E39] tabular-nums">
+          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
             {todayEntry?.glucose != null
               ? formatGlucoseDisplay(todayEntry.glucose, glucoseUnit)
               : "Tap to log"}
@@ -319,16 +319,16 @@ export function TodayHome({
           onClick={onOpenPhotos}
           className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
             summary?.photoLoggedToday
-              ? "bg-white border border-slate-200 hover:border-[#0F5D4B] shadow-xs"
-              : "bg-[#F9FBF9] border-2 border-dashed border-slate-300 hover:border-[#0F5D4B]"
+              ? "bg-white border border-slate-200 hover:border-[var(--nx-accent)] shadow-xs"
+              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-slate-300 hover:border-[var(--nx-accent)]"
           }`}
           data-testid="tile-photo"
         >
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
-            <Camera size={15} className="text-[#0F5D4B]" aria-hidden="true" />
+            <Camera size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Photo
           </div>
-          <div className="text-base sm:text-lg font-bold text-[#173E39]">
+          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)]">
             {summary?.photoLoggedToday ? "Added today" : "Add"}
           </div>
         </button>

@@ -50,8 +50,8 @@ export function HistorySection({
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-[#173E39] m-0 flex items-center gap-2">
-            <CalendarDays size={18} className="text-[#0F5D4B]" aria-hidden="true" />
+          <h2 className="text-lg font-bold text-[var(--nx-ink)] m-0 flex items-center gap-2">
+            <CalendarDays size={18} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Check-in history
           </h2>
           <p className="text-xs text-slate-500 m-0 mt-0.5">
@@ -62,7 +62,7 @@ export function HistorySection({
         <button
           type="button"
           onClick={() => setMissedDatePickerOpen((v) => !v)}
-          className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-[#EBF7F2] hover:border-[#8BC5B2] text-xs font-semibold text-[#0F5D4B] inline-flex items-center gap-1.5 shrink-0"
+          className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] text-xs font-semibold text-[var(--nx-accent)] inline-flex items-center gap-1.5 shrink-0"
           data-testid="add-missed-day-button"
         >
           <Plus size={15} aria-hidden="true" />
@@ -72,7 +72,7 @@ export function HistorySection({
 
       {missedDatePickerOpen && (
         <div
-          className="bg-[#F9FBF9] border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-end gap-3"
+          className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-end gap-3"
           data-testid="missed-day-picker"
         >
           <label className="block text-xs font-semibold text-slate-700 flex-1">
@@ -92,7 +92,7 @@ export function HistorySection({
                 setMissedDatePickerOpen(false);
                 onAddMissedDay(missedDate);
               }}
-              className="min-h-[42px] px-4 rounded-xl bg-[#0F5D4B] text-white text-xs font-semibold"
+              className="min-h-[42px] px-4 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold"
               data-testid="missed-day-continue"
             >
               Open check-in
@@ -121,7 +121,7 @@ export function HistorySection({
               data-testid={`history-entry-${entry.date}`}
             >
               <div className="space-y-1 min-w-0">
-                <div className="text-sm font-bold text-[#173E39]">
+                <div className="text-sm font-bold text-[var(--nx-ink)]">
                   {formatDisplayDate(entry.date)}
                 </div>
                 <div className="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-1">
@@ -176,7 +176,7 @@ export function HistorySection({
                       type="button"
                       onClick={() => onEditDate(entry.date)}
                       aria-label={`Edit entry for ${entry.date}`}
-                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-[#EBF7F2] text-xs font-semibold text-[#0F5D4B] inline-flex items-center gap-1.5"
+                      className="min-h-[44px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] text-xs font-semibold text-[var(--nx-accent)] inline-flex items-center gap-1.5"
                       data-testid={`edit-entry-${entry.date}`}
                     >
                       <Pencil size={13} aria-hidden="true" />

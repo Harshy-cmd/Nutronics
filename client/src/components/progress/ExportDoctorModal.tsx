@@ -123,7 +123,7 @@ export function ExportDoctorModal({
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4 my-auto">
         <div className="flex items-center justify-between">
           <div>
-            <h3 className="text-base font-bold text-[#173E39] m-0">
+            <h3 className="text-base font-bold text-[var(--nx-ink)] m-0">
               Export for doctor
             </h3>
             <p className="text-xs text-slate-500 m-0 mt-0.5">
@@ -169,7 +169,7 @@ export function ExportDoctorModal({
             type="checkbox"
             checked={includeNotes}
             onChange={(e) => setIncludeNotes(e.target.checked)}
-            className="w-4 h-4 accent-[#0F5D4B]"
+            className="w-4 h-4 accent-[var(--nx-accent)]"
           />
           Include symptom chips and personal notes
         </label>
@@ -179,7 +179,7 @@ export function ExportDoctorModal({
             <div className="text-xs font-semibold text-slate-700">
               Optionally attach progress photos ({selectedPhotoIds.length} selected)
             </div>
-            <div className="max-h-32 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1 bg-[#F9FBF9]">
+            <div className="max-h-32 overflow-y-auto border border-slate-200 rounded-xl p-2 space-y-1 bg-[var(--nx-surface-subtle)]">
               {photos.map((p) => (
                 <label
                   key={p.id}
@@ -189,7 +189,7 @@ export function ExportDoctorModal({
                     type="checkbox"
                     checked={selectedPhotoIds.includes(p.id)}
                     onChange={() => togglePhoto(p.id)}
-                    className="w-4 h-4 accent-[#0F5D4B]"
+                    className="w-4 h-4 accent-[var(--nx-accent)]"
                   />
                   <span className="capitalize">
                     {p.category} · {p.photoDate}
@@ -213,7 +213,7 @@ export function ExportDoctorModal({
             type="button"
             disabled={exporting}
             onClick={() => void handleExport()}
-            className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+            className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
             data-testid="confirm-export-pdf-button"
           >
             {exporting ? (

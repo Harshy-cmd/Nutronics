@@ -386,7 +386,7 @@ export function AdminPanel({
                 {migrations.map(([key, val]) => (
                   <div className="adm-migration-row" key={key}>
                     <span className="adm-migration-name">
-                      <Database size={14} style={{ color: "#788d87" }} />
+                      <Database size={14} style={{ color: "var(--nx-ink-muted)" }} />
                       {key}
                     </span>
                     <span className="adm-done-pill">
@@ -552,7 +552,7 @@ export function AdminPanel({
 
             <div className="adm-timeline">
               {groupedAudit.length === 0 ? (
-                <div style={{ padding: "24px 8px", textAlign: "center", fontSize: 12.5, color: "#6e837d" }}>
+                <div style={{ padding: "24px 8px", textAlign: "center", fontSize: 12.5, color: "var(--nx-ink-muted)" }}>
                   No administrator activity matches this filter.
                 </div>
               ) : (

@@ -381,7 +381,7 @@ export function Progress({
       {/* Confirmation Toast with Undo */}
       {undoInfo && (
         <div
-          className="fixed bottom-5 right-5 z-50 bg-[#173E39] text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-xs"
+          className="fixed bottom-5 right-5 z-50 bg-[var(--nx-anchor)] text-[var(--nx-anchor-ink)] border border-[var(--nx-border)] px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-xs"
           role="status"
           data-testid="checkin-undo-toast"
         >
@@ -389,7 +389,7 @@ export function Progress({
           <button
             type="button"
             onClick={() => void handleUndo()}
-            className="min-h-[40px] px-3 rounded-lg bg-[#8BC5B2] text-[#0F5D4B] font-bold hover:bg-white transition-colors"
+            className="min-h-[40px] px-3 rounded-lg bg-[var(--nx-accent)] text-white font-bold hover:opacity-90 transition-opacity"
             data-testid="checkin-undo-button"
           >
             Undo

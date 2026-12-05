@@ -437,13 +437,13 @@ export function GuidedCheckInModal({
 
           <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
             <div
-              className="h-1.5 bg-[#0F5D4B] transition-all"
+              className="h-1.5 bg-[var(--nx-accent)] transition-all"
               style={{ width: `${(step / 5) * 100}%` }}
             />
           </div>
 
           {draftRestored && (
-            <div className="flex items-center justify-between text-[11px] bg-[#EBF7F2] text-[#0F5D4B] px-3 py-1.5 rounded-lg">
+            <div className="flex items-center justify-between text-[11px] bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] px-3 py-1.5 rounded-lg">
               <span>Unsaved draft restored</span>
               <button
                 type="button"
@@ -467,7 +467,7 @@ export function GuidedCheckInModal({
           {step === 1 && (
             <div className="space-y-4 text-center" data-testid="checkin-step-1">
               <div>
-                <h3 className="text-lg font-bold text-[#173E39] m-0">
+                <h3 className="text-lg font-bold text-[var(--nx-ink)] m-0">
                   What&apos;s your weight today?
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 mb-0">
@@ -497,7 +497,7 @@ export function GuidedCheckInModal({
                     value={displayedWeight}
                     onChange={(e) => handleWeightInputChange(e.target.value)}
                     placeholder="—"
-                    className="w-full text-center text-3xl font-bold text-[#173E39] border-b-2 border-slate-200 focus:border-[#0F5D4B] focus:outline-none py-1 bg-transparent tabular-nums"
+                    className="w-full text-center text-3xl font-bold text-[var(--nx-ink)] border-b-2 border-slate-200 focus:border-[var(--nx-accent)] focus:outline-none py-1 bg-transparent tabular-nums"
                     data-testid="weight-input"
                   />
                   <div className="mt-1 flex items-center justify-center gap-2">
@@ -505,7 +505,7 @@ export function GuidedCheckInModal({
                     <button
                       type="button"
                       onClick={onToggleWeightUnit}
-                      className="text-xs font-semibold text-[#0F5D4B] underline min-h-[28px]"
+                      className="text-xs font-semibold text-[var(--nx-accent)] underline min-h-[28px]"
                       data-testid="modal-toggle-weight-unit"
                     >
                       Switch to {weightUnit === "kg" ? "lb" : "kg"}
@@ -525,7 +525,7 @@ export function GuidedCheckInModal({
               </div>
 
               {deltaLabel && (
-                <div className="inline-block px-4 py-1.5 rounded-full bg-[#EBF7F2] text-[#0F5D4B] text-xs font-semibold">
+                <div className="inline-block px-4 py-1.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] text-xs font-semibold">
                   {deltaLabel}
                 </div>
               )}
@@ -535,7 +535,7 @@ export function GuidedCheckInModal({
           {/* STEP 2: WATER & CALORIES */}
           {step === 2 && (
             <div className="space-y-4" data-testid="checkin-step-2">
-              <h3 className="text-lg font-bold text-[#173E39] m-0">
+              <h3 className="text-lg font-bold text-[var(--nx-ink)] m-0">
                 Water &amp; calories
               </h3>
 
@@ -560,7 +560,7 @@ export function GuidedCheckInModal({
                       onClick={() =>
                         setWaterMl(String((Number(waterMl) || 0) + amt))
                       }
-                      className="min-h-[40px] px-3.5 rounded-full border border-slate-200 bg-[#F9FBF9] hover:bg-[#EBF7F2] text-xs font-semibold text-[#0F5D4B] inline-flex items-center gap-1"
+                      className="min-h-[40px] px-3.5 rounded-full border border-slate-200 bg-[var(--nx-surface-subtle)] hover:bg-[var(--nx-accent-soft)] text-xs font-semibold text-[var(--nx-accent)] inline-flex items-center gap-1"
                     >
                       <Droplets size={13} aria-hidden="true" />
                       +{amt} ml
@@ -587,7 +587,7 @@ export function GuidedCheckInModal({
           {/* STEP 3: BLOOD PRESSURE & GLUCOSE */}
           {step === 3 && (
             <div className="space-y-4" data-testid="checkin-step-3">
-              <h3 className="text-lg font-bold text-[#173E39] m-0">
+              <h3 className="text-lg font-bold text-[var(--nx-ink)] m-0">
                 Blood pressure &amp; fasting glucose
               </h3>
 
@@ -626,7 +626,7 @@ export function GuidedCheckInModal({
                   <button
                     type="button"
                     onClick={onToggleGlucoseUnit}
-                    className="text-xs font-semibold text-[#0F5D4B] underline min-h-[32px]"
+                    className="text-xs font-semibold text-[var(--nx-accent)] underline min-h-[32px]"
                     data-testid="modal-toggle-glucose-unit"
                   >
                     Switch to {glucoseUnit === "mg/dL" ? "mmol/L" : "mg/dL"}
@@ -650,7 +650,7 @@ export function GuidedCheckInModal({
           {/* STEP 4: SYMPTOMS & NOTE */}
           {step === 4 && (
             <div className="space-y-4" data-testid="checkin-step-4">
-              <h3 className="text-lg font-bold text-[#173E39] m-0">
+              <h3 className="text-lg font-bold text-[var(--nx-ink)] m-0">
                 How are you feeling?
               </h3>
 
@@ -665,8 +665,8 @@ export function GuidedCheckInModal({
                       onClick={() => toggleChip(chip)}
                       className={`min-h-[44px] px-3.5 rounded-xl text-xs font-semibold border transition-colors ${
                         selected
-                          ? "bg-[#0F5D4B] text-white border-[#0F5D4B]"
-                          : "bg-white text-slate-700 border-slate-200 hover:border-[#8BC5B2]"
+                          ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
+                          : "bg-white text-slate-700 border-slate-200 hover:border-[var(--nx-accent-border)]"
                       }`}
                     >
                       {chip}
@@ -687,7 +687,7 @@ export function GuidedCheckInModal({
                       className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 border ${
                         listening
                           ? "bg-red-50 border-red-200 text-red-700"
-                          : "bg-[#F9FBF9] border-slate-200 text-[#0F5D4B]"
+                          : "bg-[var(--nx-surface-subtle)] border-slate-200 text-[var(--nx-accent)]"
                       }`}
                     >
                       {listening ? <MicOff size={13} aria-hidden="true" /> : <Mic size={13} aria-hidden="true" />}
@@ -720,7 +720,7 @@ export function GuidedCheckInModal({
           {step === 5 && (
             <div className="space-y-4" data-testid="checkin-step-5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <h3 className="text-lg font-bold text-[#173E39] m-0">
+                <h3 className="text-lg font-bold text-[var(--nx-ink)] m-0">
                   Review check-in
                 </h3>
                 <label className="text-xs font-semibold text-slate-600 flex items-center gap-1.5">
@@ -736,7 +736,7 @@ export function GuidedCheckInModal({
                 </label>
               </div>
 
-              <div className="bg-[#F9FBF9] border border-slate-200 rounded-xl p-4 grid grid-cols-2 gap-3 text-xs">
+              <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-4 grid grid-cols-2 gap-3 text-xs">
                 <div>
                   <span className="text-slate-500 block">Weight</span>
                   <strong className="text-slate-800">
@@ -854,7 +854,7 @@ export function GuidedCheckInModal({
               <button
                 type="button"
                 onClick={handleNext}
-                className="w-full min-h-[48px] rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-sm font-semibold transition-colors"
+                className="w-full min-h-[48px] rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-sm font-semibold transition-colors"
                 data-testid="checkin-continue-button"
               >
                 Continue
@@ -873,7 +873,7 @@ export function GuidedCheckInModal({
               type="button"
               disabled={saving}
               onClick={() => void handleSave()}
-              className="w-full min-h-[48px] rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full min-h-[48px] rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
               data-testid="checkin-save-button"
             >
               {saving ? (

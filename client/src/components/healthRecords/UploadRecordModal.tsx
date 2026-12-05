@@ -182,7 +182,7 @@ export function UploadRecordModal({
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden my-auto">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <div>
-            <h2 className="text-base font-bold text-[#173E39] m-0">Upload health record</h2>
+            <h2 className="text-base font-bold text-[var(--nx-ink)] m-0">Upload health record</h2>
             <p className="text-xs text-slate-500 m-0 mt-0.5">
               PDF, JPG, PNG, HEIC, or TXT up to 20 MB.
             </p>
@@ -217,11 +217,11 @@ export function UploadRecordModal({
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="w-full min-h-[72px] rounded-xl border-2 border-dashed border-slate-300 hover:border-[#0F5D4B] bg-[#F9FBF9] px-4 py-3 flex items-center justify-center gap-2.5 text-sm text-slate-700"
+              className="w-full min-h-[72px] rounded-xl border-2 border-dashed border-slate-300 hover:border-[var(--nx-accent)] bg-[var(--nx-surface-subtle)] px-4 py-3 flex items-center justify-center gap-2.5 text-sm text-slate-700"
             >
-              <UploadCloud size={18} className="text-[#0F5D4B] shrink-0" aria-hidden="true" />
+              <UploadCloud size={18} className="text-[var(--nx-accent)] shrink-0" aria-hidden="true" />
               {file ? (
-                <span className="font-semibold text-[#0F5D4B]">
+                <span className="font-semibold text-[var(--nx-accent)]">
                   {file.name} ({formatBytes(file.size)})
                 </span>
               ) : (
@@ -315,7 +315,7 @@ export function UploadRecordModal({
                   type="button"
                   disabled={extracting}
                   onClick={() => void handleExtract()}
-                  className="min-h-[36px] px-3 rounded-xl bg-[#EBF7F2] text-[#0F5D4B] text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[36px] px-3 rounded-xl bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] text-xs font-semibold inline-flex items-center gap-1.5"
                   data-testid="modal-extract-button"
                 >
                   <Sparkles size={13} aria-hidden="true" />
@@ -347,7 +347,7 @@ export function UploadRecordModal({
               </div>
               <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
                 <div
-                  className="h-2 bg-[#0F5D4B] transition-all"
+                  className="h-2 bg-[var(--nx-accent)] transition-all"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -385,7 +385,7 @@ export function UploadRecordModal({
             <button
               type="submit"
               disabled={uploading || !file}
-              className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+              className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50"
               data-testid="modal-upload-submit"
             >
               {uploading ? (

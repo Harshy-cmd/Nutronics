@@ -389,12 +389,12 @@ export function PhotosSection({
       {/* Header + Actions + Privacy Menu */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-[#173E39] m-0 flex items-center gap-2">
-            <Camera size={18} className="text-[#0F5D4B]" aria-hidden="true" />
+          <h2 className="text-lg font-bold text-[var(--nx-ink)] m-0 flex items-center gap-2">
+            <Camera size={18} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Progress photos
           </h2>
           <p className="text-xs text-slate-500 m-0 mt-0.5 flex items-center gap-1">
-            <ShieldCheck size={13} className="text-[#0F5D4B]" aria-hidden="true" />
+            <ShieldCheck size={13} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Private to your account — EXIF location data is stripped automatically.
           </p>
         </div>
@@ -404,7 +404,7 @@ export function PhotosSection({
             <button
               type="button"
               onClick={openCompareModal}
-              className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-[#EBF7F2] text-xs font-semibold text-[#0F5D4B] inline-flex items-center gap-1.5"
+              className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-[var(--nx-accent-soft)] text-xs font-semibold text-[var(--nx-accent)] inline-flex items-center gap-1.5"
               data-testid="open-compare-button"
             >
               <SlidersHorizontal size={14} aria-hidden="true" />
@@ -420,13 +420,13 @@ export function PhotosSection({
             className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5"
             data-testid="take-progress-photo-button"
           >
-            <Camera size={15} className="text-[#0F5D4B]" aria-hidden="true" />
+            <Camera size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Take photo
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5"
             data-testid="upload-progress-photo-button"
           >
             <UploadCloud size={15} aria-hidden="true" />
@@ -517,8 +517,8 @@ export function PhotosSection({
         }}
         className={`rounded-xl border-2 border-dashed px-4 py-4 text-center text-xs transition-colors ${
           dragging
-            ? "border-[#0F5D4B] bg-[#EBF7F2]"
-            : "border-slate-200 bg-[#F9FBF9] text-slate-500"
+            ? "border-[var(--nx-accent)] bg-[var(--nx-accent-soft)]"
+            : "border-slate-200 bg-[var(--nx-surface-subtle)] text-slate-500"
         }`}
       >
         Drag and drop JPG, PNG, or HEIC photos here (up to 15 MB each), or use the buttons above.
@@ -542,13 +542,13 @@ export function PhotosSection({
       {/* Pre-Save Preview Queue (Category, Date, Note + Upload Progress & Retry) */}
       {queue.length > 0 && (
         <div className="space-y-3" data-testid="photo-upload-queue">
-          <div className="text-xs font-bold text-[#173E39]">
+          <div className="text-xs font-bold text-[var(--nx-ink)]">
             Ready to save ({queue.length})
           </div>
           {queue.map((item) => (
             <div
               key={item.id}
-              className="border border-slate-200 rounded-xl p-3 bg-[#F9FBF9] flex flex-col sm:flex-row gap-3 items-start"
+              className="border border-slate-200 rounded-xl p-3 bg-[var(--nx-surface-subtle)] flex flex-col sm:flex-row gap-3 items-start"
             >
               {item.previewUrl ? (
                 <img
@@ -621,7 +621,7 @@ export function PhotosSection({
                 {item.status === "uploading" && (
                   <div className="sm:col-span-3 w-full h-2 bg-slate-200 rounded-full overflow-hidden">
                     <div
-                      className="h-2 bg-[#0F5D4B] transition-all"
+                      className="h-2 bg-[var(--nx-accent)] transition-all"
                       style={{ width: `${item.progress}%` }}
                     />
                   </div>
@@ -639,7 +639,7 @@ export function PhotosSection({
                   <button
                     type="button"
                     onClick={() => uploadQueuedItem(item)}
-                    className="min-h-[40px] px-3 rounded-xl bg-[#0F5D4B] text-white text-xs font-semibold inline-flex items-center gap-1"
+                    className="min-h-[40px] px-3 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold inline-flex items-center gap-1"
                   >
                     {item.status === "error" ? (
                       <>
@@ -652,7 +652,7 @@ export function PhotosSection({
                     )}
                   </button>
                 ) : (
-                  <span className="text-xs text-[#0F5D4B] font-semibold flex items-center gap-1">
+                  <span className="text-xs text-[var(--nx-accent)] font-semibold flex items-center gap-1">
                     <Loader2 size={14} className="animate-spin" aria-hidden="true" />
                     {item.progress}%
                   </span>
@@ -683,7 +683,7 @@ export function PhotosSection({
           onClick={() => setFilterCategory("all")}
           className={`min-h-[38px] px-3 rounded-full text-xs font-semibold border ${
             filterCategory === "all"
-              ? "bg-[#0F5D4B] text-white border-[#0F5D4B]"
+              ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
               : "bg-white text-slate-700 border-slate-200"
           }`}
         >
@@ -697,7 +697,7 @@ export function PhotosSection({
             onClick={() => setFilterCategory(c.key)}
             className={`min-h-[38px] px-3 rounded-full text-xs font-semibold border ${
               filterCategory === c.key
-                ? "bg-[#0F5D4B] text-white border-[#0F5D4B]"
+                ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
                 : "bg-white text-slate-700 border-slate-200"
             }`}
           >
@@ -726,7 +726,7 @@ export function PhotosSection({
                 setConfirmDeleteOne(false);
                 setViewerPhoto(p);
               }}
-              className="group text-left border border-slate-200 rounded-xl overflow-hidden bg-[#F9FBF9] hover:border-[#0F5D4B] transition-all cursor-pointer p-0"
+              className="group text-left border border-slate-200 rounded-xl overflow-hidden bg-[var(--nx-surface-subtle)] hover:border-[var(--nx-accent)] transition-all cursor-pointer p-0"
               data-testid={`photo-card-${p.id}`}
             >
               <div className="aspect-square bg-slate-100 overflow-hidden flex items-center justify-center">
@@ -741,7 +741,7 @@ export function PhotosSection({
                 )}
               </div>
               <div className="p-2.5 space-y-0.5">
-                <div className="text-xs font-bold text-[#173E39] capitalize">
+                <div className="text-xs font-bold text-[var(--nx-ink)] capitalize">
                   {p.category} · {p.photoDate}
                 </div>
                 {p.note && (
@@ -764,7 +764,7 @@ export function PhotosSection({
         >
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-xl overflow-hidden my-auto">
             <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-[#173E39] m-0">Take progress photo</h3>
+              <h3 className="text-sm font-bold text-[var(--nx-ink)] m-0">Take progress photo</h3>
               <button
                 type="button"
                 aria-label="Close camera"
@@ -828,8 +828,8 @@ export function PhotosSection({
                         className="absolute inset-0 w-full h-full pointer-events-none opacity-45"
                         aria-hidden="true"
                       >
-                        <ellipse cx="100" cy="48" rx="22" ry="26" fill="none" stroke="#8BC5B2" strokeWidth="2" strokeDasharray="4 4" />
-                        <path d="M55 190 C55 120 70 92 100 92 C130 92 145 120 145 190" fill="none" stroke="#8BC5B2" strokeWidth="2" strokeDasharray="4 4" />
+                        <ellipse cx="100" cy="48" rx="22" ry="26" fill="none" stroke="var(--nx-accent-border)" strokeWidth="2" strokeDasharray="4 4" />
+                        <path d="M55 190 C55 120 70 92 100 92 C130 92 145 120 145 190" fill="none" stroke="var(--nx-accent-border)" strokeWidth="2" strokeDasharray="4 4" />
                       </svg>
                     )}
                     {showGrid && (
@@ -850,12 +850,12 @@ export function PhotosSection({
                   </div>
                 ) : (
                   <div className="p-5 text-center text-white space-y-3 max-w-sm" data-testid="progress-camera-fallback-notice">
-                    <AlertCircle size={28} className="text-[#8BC5B2] mx-auto" aria-hidden="true" />
+                    <AlertCircle size={28} className="text-[var(--nx-accent-border)] mx-auto" aria-hidden="true" />
                     <p className="text-xs text-emerald-50 m-0">{cameraMsg}</p>
                     <button
                       type="button"
                       onClick={() => fallbackCaptureRef.current?.click()}
-                      className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] border border-[#8BC5B2] text-white text-xs font-semibold"
+                      className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] border border-[var(--nx-accent-border)] text-white text-xs font-semibold"
                     >
                       Open device camera
                     </button>
@@ -871,7 +871,7 @@ export function PhotosSection({
                       aria-pressed={showSilhouette}
                       onClick={() => setShowSilhouette((v) => !v)}
                       className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 ${
-                        showSilhouette ? "bg-[#EBF7F2] border-[#0F5D4B] text-[#0F5D4B]" : "bg-white border-slate-200 text-slate-700"
+                        showSilhouette ? "bg-[var(--nx-accent-soft)] border-[var(--nx-accent)] text-[var(--nx-accent)]" : "bg-white border-slate-200 text-slate-700"
                       }`}
                     >
                       <User size={14} aria-hidden="true" />
@@ -882,7 +882,7 @@ export function PhotosSection({
                       aria-pressed={showGrid}
                       onClick={() => setShowGrid((v) => !v)}
                       className={`min-h-[40px] px-3 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 ${
-                        showGrid ? "bg-[#EBF7F2] border-[#0F5D4B] text-[#0F5D4B]" : "bg-white border-slate-200 text-slate-700"
+                        showGrid ? "bg-[var(--nx-accent-soft)] border-[var(--nx-accent)] text-[var(--nx-accent)]" : "bg-white border-slate-200 text-slate-700"
                       }`}
                     >
                       <Grid size={14} aria-hidden="true" />
@@ -913,7 +913,7 @@ export function PhotosSection({
                     <button
                       type="button"
                       onClick={handleSnapCamera}
-                      className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] text-white text-xs font-semibold"
+                      className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold"
                     >
                       Capture
                     </button>
@@ -935,7 +935,7 @@ export function PhotosSection({
                   <button
                     type="button"
                     onClick={handleUseSnappedPhoto}
-                    className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                   >
                     <Check size={14} aria-hidden="true" />
                     Use photo
@@ -1020,7 +1020,7 @@ export function PhotosSection({
         >
           <div className="bg-white rounded-2xl shadow-xl w-full max-w-2xl p-5 space-y-4 my-auto">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#173E39] m-0">
+              <h3 className="text-base font-bold text-[var(--nx-ink)] m-0">
                 Before &amp; after comparison
               </h3>
               <button
@@ -1085,7 +1085,7 @@ export function PhotosSection({
                 </div>
               )}
               <div
-                className="absolute top-0 bottom-0 w-0.5 bg-[#0F5D4B] pointer-events-none"
+                className="absolute top-0 bottom-0 w-0.5 bg-[var(--nx-accent)] pointer-events-none"
                 style={{ left: `${compareSplit}%` }}
                 aria-hidden="true"
               />
@@ -1099,7 +1099,7 @@ export function PhotosSection({
                 max={100}
                 value={compareSplit}
                 onChange={(e) => setCompareSplit(Number(e.target.value))}
-                className="w-full mt-1 accent-[#0F5D4B]"
+                className="w-full mt-1 accent-[var(--nx-accent)]"
                 data-testid="compare-range-slider"
               />
             </label>

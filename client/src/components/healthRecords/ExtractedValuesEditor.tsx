@@ -44,7 +44,7 @@ export function ExtractedValuesEditor({
         <button
           type="button"
           onClick={addRow}
-          className="text-xs font-semibold text-[#0F5D4B] inline-flex items-center gap-1 hover:underline min-h-[44px] px-2"
+          className="text-xs font-semibold text-[var(--nx-accent)] inline-flex items-center gap-1 hover:underline min-h-[44px] px-2"
         >
           <Plus size={13} aria-hidden="true" />
           Add value
@@ -101,7 +101,7 @@ export function ExtractedValuesEditor({
                 title={item.verified ? "Confirmed" : "Click to confirm"}
                 className={`p-2 rounded-lg border min-w-[44px] min-h-[44px] flex items-center justify-center ${
                   item.verified
-                    ? "bg-[#EBF7F2] border-[#8BC5B2] text-[#0F5D4B]"
+                    ? "bg-[var(--nx-accent-soft)] border-[var(--nx-accent-border)] text-[var(--nx-accent)]"
                     : "bg-white border-slate-200 text-slate-400"
                 }`}
               >

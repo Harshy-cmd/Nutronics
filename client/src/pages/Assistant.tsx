@@ -152,7 +152,7 @@ function groupHistoryMessages(
 }
 
 function StarterIcon({ type }: { type: StarterPromptCard["icon"] }) {
-  const cls = "w-5 h-5 text-[#0F5D4B]";
+  const cls = "w-5 h-5 text-[var(--nx-accent)]";
   switch (type) {
     case "bowl":
       return <Utensils className={cls} aria-hidden="true" />;
@@ -168,7 +168,7 @@ function StarterIcon({ type }: { type: StarterPromptCard["icon"] }) {
 function SwapComparisonCard({ data }: { data: SwapComparisonData }) {
   return (
     <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 my-2 shadow-sm">
-      <div className="font-semibold text-sm text-[#0F5D4B] mb-3">
+      <div className="font-semibold text-sm text-[var(--nx-accent)] mb-3">
         {data.title}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -183,11 +183,11 @@ function SwapComparisonCard({ data }: { data: SwapComparisonData }) {
           </ul>
         </div>
         <div className="bg-[#F0FDF4] border border-teal-200 rounded-lg p-3 space-y-1.5">
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#EBF7F2] text-[#0F5D4B]">
-            <Star size={11} className="fill-[#0F5D4B]" aria-hidden="true" />
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
+            <Star size={11} className="fill-[var(--nx-accent)]" aria-hidden="true" />
             Recommended
           </span>
-          <div className="text-xs font-semibold text-[#0F5D4B]">
+          <div className="text-xs font-semibold text-[var(--nx-accent)]">
             {data.recommendedLabel}
           </div>
           <ul className="text-xs text-slate-700 space-y-1 list-disc list-inside m-0 p-0">
@@ -431,7 +431,7 @@ export function Assistant({
 
       {/* Main Chat Window Workspace */}
       <section
-        className="flex flex-col bg-[#F9FBF9] border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden min-h-[680px] w-full max-w-full min-w-0"
+        className="flex flex-col bg-[var(--nx-surface-subtle)] border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden min-h-[680px] w-full max-w-full min-w-0"
         data-testid="assistant-workspace"
       >
         {/* Top Workspace Bar: History, New Chat & Consent Status */}
@@ -443,7 +443,7 @@ export function Assistant({
                 onClick={handleToggleHistory}
                 aria-expanded={historyOpen}
                 data-testid="open-history-button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[#0F5D4B] hover:bg-[#EBF7F2] hover:border-[#8BC5B2] transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[var(--nx-accent)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] transition-colors"
               >
                 <History size={14} aria-hidden="true" />
                 History
@@ -452,7 +452,7 @@ export function Assistant({
                 type="button"
                 onClick={handleNewChat}
                 data-testid="new-chat-button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[#0F5D4B] hover:bg-[#EBF7F2] hover:border-[#8BC5B2] transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[var(--nx-accent)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] transition-colors"
               >
                 <Plus size={14} aria-hidden="true" />
                 New chat
@@ -467,7 +467,7 @@ export function Assistant({
             {/* Consent Granted Status Strip with Revocation Option */}
             {consent.isGranted && (
               <div className="consent-status-strip flex items-center gap-2 text-xs flex-wrap">
-                <span className="inline-flex items-center gap-1.5 text-[#0F5D4B] font-medium bg-[#EBF7F2] px-2.5 py-1 rounded-full">
+                <span className="inline-flex items-center gap-1.5 text-[var(--nx-accent)] font-medium bg-[var(--nx-accent-soft)] px-2.5 py-1 rounded-full">
                   <ShieldCheck size={14} aria-hidden="true" />
                   <span>{strings.consentBadgeGranted}</span>
                 </span>
@@ -519,16 +519,16 @@ export function Assistant({
           {/* Dismissible Soft Mint Alert Banner */}
           {!bannerDismissed && (
             <div
-              className="bg-[#EBF7F2] border-l-4 border-[#0F5D4B] rounded-lg p-3 text-sm flex items-start gap-3"
+              className="bg-[var(--nx-accent-soft)] border-l-4 border-[var(--nx-accent)] rounded-lg p-3 text-sm flex items-start gap-3"
               role="note"
               data-testid="assistant-top-banner"
             >
               <Sparkles
                 size={18}
-                className="text-[#0F5D4B] shrink-0 mt-0.5"
+                className="text-[var(--nx-accent)] shrink-0 mt-0.5"
                 aria-hidden="true"
               />
-              <p className="text-xs sm:text-sm text-[#0F5D4B] m-0 flex-1 leading-relaxed">
+              <p className="text-xs sm:text-sm text-[var(--nx-accent)] m-0 flex-1 leading-relaxed">
                 <strong className="font-semibold">
                   A little clarity, whenever you need it.
                 </strong>{" "}
@@ -542,7 +542,7 @@ export function Assistant({
                 aria-label="Dismiss banner"
                 onClick={() => setBannerDismissed(true)}
                 data-testid="dismiss-banner-button"
-                className="text-[#0F5D4B]/70 hover:text-[#0F5D4B] p-1 rounded-md transition-colors shrink-0"
+                className="text-[var(--nx-accent)]/70 hover:text-[var(--nx-accent)] p-1 rounded-md transition-colors shrink-0"
               >
                 <X size={15} aria-hidden="true" />
               </button>
@@ -569,7 +569,7 @@ export function Assistant({
               <button
                 type="button"
                 onClick={consent.openModal}
-                className="text-xs py-1.5 px-3 rounded-lg bg-[#0F5D4B] text-white hover:bg-[#0a4437] font-semibold whitespace-nowrap transition-colors"
+                className="text-xs py-1.5 px-3 rounded-lg bg-[var(--nx-accent)] text-white hover:bg-[var(--nx-accent-hover)] font-semibold whitespace-nowrap transition-colors"
               >
                 {strings.turnOnAiButton}
               </button>
@@ -644,7 +644,7 @@ export function Assistant({
                         type="button"
                         onClick={() => handleOpenHistoryGroup(group)}
                         data-testid="history-group-item"
-                        className="w-full text-left p-2.5 rounded-lg bg-[#F9FBF9] border border-slate-200 hover:border-[#0F5D4B] transition-colors flex items-center justify-between gap-2"
+                        className="w-full text-left p-2.5 rounded-lg bg-[var(--nx-surface-subtle)] border border-slate-200 hover:border-[var(--nx-accent)] transition-colors flex items-center justify-between gap-2"
                       >
                         <span className="text-xs font-medium text-slate-800 truncate">
                           {group.title}
@@ -675,20 +675,20 @@ export function Assistant({
             >
               {/* Glowing Mint Avatar Illustration */}
               <div className="relative mb-5">
-                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#EBF7F2] to-[#d2eee2] border border-[#8BC5B2]/40 shadow-sm flex items-center justify-center">
-                  <div className="w-11 h-11 rounded-2xl bg-[#0F5D4B] text-white flex items-center justify-center shadow-sm">
+                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[var(--nx-accent-soft)] to-[#d2eee2] border border-[var(--nx-accent-border)]/40 shadow-sm flex items-center justify-center">
+                  <div className="w-11 h-11 rounded-2xl bg-[var(--nx-accent)] text-white flex items-center justify-center shadow-sm">
                     <Sparkles size={22} aria-hidden="true" />
                   </div>
                 </div>
                 <span
-                  className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-white border border-[#8BC5B2]/50 flex items-center justify-center text-[#0F5D4B] shadow-xs"
+                  className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-white border border-[var(--nx-accent-border)]/50 flex items-center justify-center text-[var(--nx-accent)] shadow-xs"
                   aria-hidden="true"
                 >
                   <Sparkles size={12} />
                 </span>
               </div>
 
-              <h2 className="text-2xl sm:text-3xl font-semibold text-[#0F5D4B] tracking-tight m-0">
+              <h2 className="text-2xl sm:text-3xl font-semibold text-[var(--nx-accent)] tracking-tight m-0">
                 {firstName
                   ? `Hi ${firstName}, I'm Nutronics AI`
                   : "Hi there, I'm Nutronics AI"}
@@ -716,14 +716,14 @@ export function Assistant({
                       }}
                       className="bg-white border border-[#E2E8F0] rounded-xl p-4 hover:border-teal-500 hover:shadow-md transition-all cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed group"
                     >
-                      <div className="w-10 h-10 rounded-xl bg-[#EBF7F2] flex items-center justify-center shrink-0 group-hover:bg-[#d7efe5] transition-colors">
+                      <div className="w-10 h-10 rounded-xl bg-[var(--nx-accent-soft)] flex items-center justify-center shrink-0 group-hover:bg-[var(--nx-accent-soft)] transition-colors">
                         <StarterIcon type={card.icon} />
                       </div>
                       <div className="min-w-0 space-y-1.5">
                         <div className="text-sm font-semibold text-slate-800 leading-snug">
                           {card.title}
                         </div>
-                        <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#EBF7F2] text-[#0F5D4B]">
+                        <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
                           {card.tag}
                         </span>
                       </div>
@@ -748,7 +748,7 @@ export function Assistant({
                     {/* User Message (Right-aligned) */}
                     <div className="flex justify-end">
                       <div
-                        className="bg-[#E2F2ED] text-[#0F5D4B] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-relaxed max-w-[85%] sm:max-w-[70%] shadow-xs"
+                        className="bg-[#E2F2ED] text-[var(--nx-accent)] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-relaxed max-w-[85%] sm:max-w-[70%] shadow-xs"
                         style={{ whiteSpace: "pre-wrap" }}
                         data-testid="user-bubble"
                       >
@@ -759,7 +759,7 @@ export function Assistant({
                     {/* Pending Assistant Indicator */}
                     {m.isPending && (
                       <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-full bg-[#0F5D4B] text-white flex items-center justify-center shrink-0 mt-0.5">
+                        <div className="w-8 h-8 rounded-full bg-[var(--nx-accent)] text-white flex items-center justify-center shrink-0 mt-0.5">
                           <Sparkles size={15} aria-hidden="true" />
                         </div>
                         <div
@@ -769,7 +769,7 @@ export function Assistant({
                         >
                           <Loader2
                             size={16}
-                            className="animate-spin text-[#0F5D4B] shrink-0"
+                            className="animate-spin text-[var(--nx-accent)] shrink-0"
                             aria-hidden="true"
                           />
                           <span>{strings.assistantLoading}</span>
@@ -787,12 +787,12 @@ export function Assistant({
                     {/* Standard AI Message (Left-aligned) */}
                     {!m.isPending && m.answer && m.replyKind !== "EMERGENCY" && (
                       <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-full bg-[#0F5D4B] text-white flex items-center justify-center shrink-0 mt-1 shadow-xs">
+                        <div className="w-8 h-8 rounded-full bg-[var(--nx-accent)] text-white flex items-center justify-center shrink-0 mt-1 shadow-xs">
                           <Sparkles size={15} aria-hidden="true" />
                         </div>
                         <div className="flex-1 min-w-0 space-y-2.5">
                           <div className="text-xs text-slate-500 font-medium px-0.5">
-                            <span className="text-[#0F5D4B] font-semibold">
+                            <span className="text-[var(--nx-accent)] font-semibold">
                               Nutronics AI
                             </span>{" "}
                             • {profileLabel}
@@ -860,7 +860,7 @@ export function Assistant({
                                       void handleSend(suggestion);
                                     }
                                   }}
-                                  className="bg-white border border-[#E2E8F0] rounded-full px-3.5 py-1.5 text-xs font-medium text-[#0F5D4B] hover:bg-[#EBF7F2] hover:border-[#8BC5B2] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                  className="bg-white border border-[#E2E8F0] rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--nx-accent)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                   {suggestion}
                                 </button>
@@ -879,10 +879,10 @@ export function Assistant({
         </div>
 
         {/* Bottom Unified Chat Composer (Sticky) */}
-        <div className="px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-[#F9FBF9] via-[#F9FBF9] to-transparent">
+        <div className="px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-[var(--nx-surface-subtle)] via-[var(--nx-surface-subtle)] to-transparent">
           <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-lg p-2.5 max-w-3xl mx-auto w-full">
             {composerHint && (
-              <div className="px-2 pb-1.5 text-[11px] text-[#0F5D4B] font-medium">
+              <div className="px-2 pb-1.5 text-[11px] text-[var(--nx-accent)] font-medium">
                 {composerHint}
               </div>
             )}
@@ -898,7 +898,7 @@ export function Assistant({
                       "Meal photo scanning will be available soon — type your food name for now."
                     )
                   }
-                  className="p-2 rounded-lg text-slate-500 hover:text-[#0F5D4B] hover:bg-slate-100 transition-colors"
+                  className="p-2 rounded-lg text-slate-500 hover:text-[var(--nx-accent)] hover:bg-slate-100 transition-colors"
                 >
                   <Camera size={18} aria-hidden="true" />
                 </button>
@@ -911,7 +911,7 @@ export function Assistant({
                       "Voice input is coming soon — please type your question below."
                     )
                   }
-                  className="p-2 rounded-lg text-slate-500 hover:text-[#0F5D4B] hover:bg-slate-100 transition-colors"
+                  className="p-2 rounded-lg text-slate-500 hover:text-[var(--nx-accent)] hover:bg-slate-100 transition-colors"
                 >
                   <Mic size={18} aria-hidden="true" />
                 </button>
@@ -965,7 +965,7 @@ export function Assistant({
                   aria-label={strings.sendButtonLabel}
                   onClick={() => void handleSend()}
                   disabled={submitting || !question.trim() || consent.isBlocked}
-                  className="w-9 h-9 rounded-full bg-[#0F5D4B] hover:bg-[#0a4437] text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
+                  className="w-9 h-9 rounded-full bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
                   data-testid="send-question-button"
                 >
                   {submitting ? (

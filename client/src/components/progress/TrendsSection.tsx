@@ -217,8 +217,8 @@ export function TrendsSection({
       {/* Header + Range Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-[#173E39] m-0 flex items-center gap-2">
-            <TrendingUp size={18} className="text-[#0F5D4B]" aria-hidden="true" />
+          <h2 className="text-lg font-bold text-[var(--nx-ink)] m-0 flex items-center gap-2">
+            <TrendingUp size={18} className="text-[var(--nx-accent)]" aria-hidden="true" />
             Trends &amp; insights
           </h2>
           <p className="text-xs text-slate-500 m-0 mt-0.5">
@@ -235,8 +235,8 @@ export function TrendsSection({
               onClick={() => onChangeRange(key)}
               className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition-colors ${
                 range === key
-                  ? "bg-[#0F5D4B] text-white border-[#0F5D4B]"
-                  : "bg-white text-slate-700 border-slate-200 hover:border-[#8BC5B2]"
+                  ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
+                  : "bg-white text-slate-700 border-slate-200 hover:border-[var(--nx-accent-border)]"
               }`}
               data-testid={`range-${key}`}
             >
@@ -248,7 +248,7 @@ export function TrendsSection({
 
       {/* Custom Date Range Pickers */}
       {range === "custom" && (
-        <div className="grid grid-cols-2 gap-3 bg-[#F9FBF9] border border-slate-200 rounded-xl p-3">
+        <div className="grid grid-cols-2 gap-3 bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3">
           <label className="block text-xs font-semibold text-slate-700">
             From
             <input
@@ -283,7 +283,7 @@ export function TrendsSection({
             onClick={() => setMetric(c.key)}
             className={`min-h-[40px] px-3.5 rounded-full text-xs font-semibold border transition-colors ${
               metric === c.key
-                ? "bg-[#EBF7F2] border-[#0F5D4B] text-[#0F5D4B]"
+                ? "bg-[var(--nx-accent-soft)] border-[var(--nx-accent)] text-[var(--nx-accent)]"
                 : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
             }`}
             data-testid={`metric-chip-${c.key}`}
@@ -294,9 +294,9 @@ export function TrendsSection({
       </div>
 
       {/* Single Y-Axis Chart with Target Band */}
-      <div className="border border-slate-100 rounded-2xl p-3 sm:p-4 bg-[#FCFDFC]">
+      <div className="border border-slate-100 rounded-2xl p-3 sm:p-4 bg-[var(--nx-surface-subtle)]">
         {targetBand && (
-          <div className="text-[11px] font-medium text-[#0F5D4B] mb-2">
+          <div className="text-[11px] font-medium text-[var(--nx-accent)] mb-2">
             {targetBand.label}
           </div>
         )}
@@ -311,7 +311,7 @@ export function TrendsSection({
                   if (clickedDate) onSelectDate(clickedDate);
                 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#E7EEEB" />
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--nx-border)" />
                 <XAxis dataKey="shortDate" tick={{ fontSize: 11, fill: "#64748B" }} />
                 <YAxis
                   tick={{ fontSize: 11, fill: "#64748B" }}
@@ -327,7 +327,7 @@ export function TrendsSection({
                   <ReferenceArea
                     y1={targetBand.y1}
                     y2={targetBand.y2}
-                    fill="#EBF7F2"
+                    fill="var(--nx-accent-soft)"
                     fillOpacity={0.7}
                   />
                 )}
@@ -336,7 +336,7 @@ export function TrendsSection({
                   <Bar
                     dataKey={metric}
                     name={metric === "water" ? "Water" : "Calories"}
-                    fill="#0F5D4B"
+                    fill="var(--nx-accent)"
                     radius={[6, 6, 0, 0]}
                     cursor="pointer"
                   />
@@ -346,7 +346,7 @@ export function TrendsSection({
                       type="monotone"
                       dataKey="systolic"
                       name="Systolic"
-                      stroke="#0F5D4B"
+                      stroke="var(--nx-accent)"
                       strokeWidth={2.5}
                       dot={{ r: 4, cursor: "pointer" }}
                       connectNulls
@@ -355,7 +355,7 @@ export function TrendsSection({
                       type="monotone"
                       dataKey="diastolic"
                       name="Diastolic"
-                      stroke="#5CA893"
+                      stroke="var(--nx-info)"
                       strokeWidth={2}
                       dot={{ r: 3.5, cursor: "pointer" }}
                       connectNulls
@@ -366,7 +366,7 @@ export function TrendsSection({
                     type="monotone"
                     dataKey={metric}
                     name={metric === "weight" ? "Weight" : "Glucose"}
-                    stroke="#0F5D4B"
+                    stroke="var(--nx-accent)"
                     strokeWidth={2.5}
                     dot={{ r: 4, cursor: "pointer" }}
                     connectNulls
@@ -389,11 +389,11 @@ export function TrendsSection({
 
       {/* Summary Figures + Streak + Goal Meters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-[#F9FBF9] border border-slate-200 rounded-xl p-3.5 space-y-1">
+        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1">
           <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
             Streak
           </span>
-          <div className="text-lg font-bold text-[#173E39] flex items-center gap-1.5">
+          <div className="text-lg font-bold text-[var(--nx-ink)] flex items-center gap-1.5">
             <Flame size={16} className="text-amber-600" aria-hidden="true" />
             <span data-testid="summary-streak">
               {summary?.streakDays ?? 0} {(summary?.streakDays ?? 0) === 1 ? "day" : "days"}
@@ -402,11 +402,11 @@ export function TrendsSection({
           <span className="text-[11px] text-slate-500 block">Consecutive logged days</span>
         </div>
 
-        <div className="bg-[#F9FBF9] border border-slate-200 rounded-xl p-3.5 space-y-1">
+        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1">
           <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
             Avg weight
           </span>
-          <div className="text-lg font-bold text-[#173E39]">
+          <div className="text-lg font-bold text-[var(--nx-ink)]">
             {formatWeightDisplay(avgs?.weight ?? null, weightUnit)}
           </div>
           <span className="text-[11px] text-slate-500 block">
@@ -419,29 +419,29 @@ export function TrendsSection({
           </span>
         </div>
 
-        <div className="bg-[#F9FBF9] border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1.5">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
             <span>Water goal</span>
             <span>{waterPct}%</span>
           </div>
-          <div className="text-base font-bold text-[#173E39]">
+          <div className="text-base font-bold text-[var(--nx-ink)]">
             {avgs?.water != null ? `${Math.round(avgs.water)} ml` : "—"}
           </div>
           <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
-            <div className="h-1.5 bg-[#0F5D4B]" style={{ width: `${waterPct}%` }} />
+            <div className="h-1.5 bg-[var(--nx-accent)]" style={{ width: `${waterPct}%` }} />
           </div>
         </div>
 
-        <div className="bg-[#F9FBF9] border border-slate-200 rounded-xl p-3.5 space-y-1.5">
+        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1.5">
           <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
             <span>Calorie goal</span>
             <span>{calPct}%</span>
           </div>
-          <div className="text-base font-bold text-[#173E39]">
+          <div className="text-base font-bold text-[var(--nx-ink)]">
             {avgs?.calories != null ? `${Math.round(avgs.calories)} kcal` : "—"}
           </div>
           <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
-            <div className="h-1.5 bg-[#0F5D4B]" style={{ width: `${calPct}%` }} />
+            <div className="h-1.5 bg-[var(--nx-accent)]" style={{ width: `${calPct}%` }} />
           </div>
         </div>
       </div>
@@ -449,7 +449,7 @@ export function TrendsSection({
       {/* Plain-Language Insights + Edit Targets */}
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 bg-[#F4FAF7] border border-[#DCEEE6] rounded-xl p-4">
         <div className="space-y-1.5">
-          <div className="text-xs font-bold text-[#0F5D4B] flex items-center gap-1.5">
+          <div className="text-xs font-bold text-[var(--nx-accent)] flex items-center gap-1.5">
             <Sparkles size={14} aria-hidden="true" />
             Patterns noticed
           </div>
@@ -469,7 +469,7 @@ export function TrendsSection({
         <button
           type="button"
           onClick={openGoalEditor}
-          className="min-h-[40px] px-3.5 rounded-xl bg-white border border-slate-200 hover:border-[#0F5D4B] text-xs font-semibold text-[#0F5D4B] inline-flex items-center gap-1.5 shrink-0"
+          className="min-h-[40px] px-3.5 rounded-xl bg-white border border-slate-200 hover:border-[var(--nx-accent)] text-xs font-semibold text-[var(--nx-accent)] inline-flex items-center gap-1.5 shrink-0"
           data-testid="edit-goals-button"
         >
           <SlidersHorizontal size={13} aria-hidden="true" />
@@ -491,8 +491,8 @@ export function TrendsSection({
             className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-md p-5 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-[#173E39] m-0 flex items-center gap-1.5">
-                <Target size={16} className="text-[#0F5D4B]" aria-hidden="true" />
+              <h3 className="text-base font-bold text-[var(--nx-ink)] m-0 flex items-center gap-1.5">
+                <Target size={16} className="text-[var(--nx-accent)]" aria-hidden="true" />
                 Target ranges &amp; goals
               </h3>
               <button
@@ -576,7 +576,7 @@ export function TrendsSection({
               <button
                 type="submit"
                 disabled={savingGoals}
-                className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                 data-testid="save-goals-button"
               >
                 <Check size={14} aria-hidden="true" />

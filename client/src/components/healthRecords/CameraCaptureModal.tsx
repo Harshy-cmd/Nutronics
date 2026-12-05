@@ -463,7 +463,7 @@ export function CameraCaptureModal({
         {/* Stepper Header */}
         <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-bold text-[#173E39] m-0">
+            <h2 className="text-base font-bold text-[var(--nx-ink)] m-0">
               {step === 1 && "1. Capture"}
               {step === 2 && "2. Crop and clean"}
               {step === 3 && "3. Details and save"}
@@ -528,7 +528,7 @@ export function CameraCaptureModal({
                     />
                     {/* Document Framing Guide */}
                     <div
-                      className="pointer-events-none absolute inset-6 sm:inset-10 rounded-xl border-2 border-[#8BC5B2] shadow-[0_0_0_9999px_rgba(15,47,39,0.28)]"
+                      className="pointer-events-none absolute inset-6 sm:inset-10 rounded-xl border-2 border-[var(--nx-accent-border)] shadow-[0_0_0_9999px_rgba(15,47,39,0.28)]"
                       aria-hidden="true"
                     />
                   </>
@@ -546,7 +546,7 @@ export function CameraCaptureModal({
                     className="p-6 text-center max-w-md space-y-3 text-white"
                     data-testid="camera-fallback-notice"
                   >
-                    <AlertCircle size={30} className="text-[#8BC5B2] mx-auto" aria-hidden="true" />
+                    <AlertCircle size={30} className="text-[var(--nx-accent-border)] mx-auto" aria-hidden="true" />
                     <p className="text-xs sm:text-sm text-emerald-50 m-0 leading-relaxed">
                       {cameraErrorMsg}
                     </p>
@@ -554,7 +554,7 @@ export function CameraCaptureModal({
                       <button
                         type="button"
                         onClick={() => fallbackCaptureRef.current?.click()}
-                        className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] border border-[#8BC5B2] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                        className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] border border-[var(--nx-accent-border)] text-white text-xs font-semibold inline-flex items-center gap-1.5"
                       >
                         <Camera size={15} aria-hidden="true" />
                         Take photo (device camera)
@@ -616,7 +616,7 @@ export function CameraCaptureModal({
                     <button
                       type="button"
                       onClick={handleCaptureFrame}
-                      className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
+                      className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
                       data-testid="take-photo-button"
                     >
                       <Camera size={16} aria-hidden="true" />
@@ -631,7 +631,7 @@ export function CameraCaptureModal({
                         setActivePageIdx(0);
                         setStep(2);
                       }}
-                      className="min-h-[44px] px-4 rounded-xl bg-[#EBF7F2] border border-[#8BC5B2] text-[#0F5D4B] text-xs sm:text-sm font-bold"
+                      className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent-soft)] border border-[var(--nx-accent-border)] text-[var(--nx-accent)] text-xs sm:text-sm font-bold"
                       data-testid="next-to-crop-button"
                     >
                       Next: Crop &amp; clean ({pages.length})
@@ -685,7 +685,7 @@ export function CameraCaptureModal({
                       onClick={() => setActivePageIdx(idx)}
                       className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border ${
                         idx === activePageIdx
-                          ? "bg-[#0F5D4B] text-white border-[#0F5D4B]"
+                          ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
                           : "bg-white text-slate-700 border-slate-200"
                       }`}
                     >
@@ -731,7 +731,7 @@ export function CameraCaptureModal({
                         .map((c) => `${c.x * 100},${c.y * 100}`)
                         .join(" ")}
                       fill="rgba(139, 197, 178, 0.14)"
-                      stroke="#8BC5B2"
+                      stroke="var(--nx-accent-border)"
                       strokeWidth="1.2"
                     />
                   </svg>
@@ -750,7 +750,7 @@ export function CameraCaptureModal({
                         left: `${corner.x * 100}%`,
                         top: `${corner.y * 100}%`,
                       }}
-                      className="absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-white border-2 border-[#0F5D4B] shadow-md cursor-grab active:cursor-grabbing"
+                      className="absolute -translate-x-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-white border-2 border-[var(--nx-accent)] shadow-md cursor-grab active:cursor-grabbing"
                     />
                   ))}
                 </div>
@@ -772,7 +772,7 @@ export function CameraCaptureModal({
                       onClick={() => updateActivePage({ filter: mode })}
                       className={`min-h-[40px] px-3 rounded-xl text-xs font-semibold border ${
                         activePage.filter === mode
-                          ? "bg-[#EBF7F2] border-[#0F5D4B] text-[#0F5D4B]"
+                          ? "bg-[var(--nx-accent-soft)] border-[var(--nx-accent)] text-[var(--nx-accent)]"
                           : "bg-white border-slate-200 text-slate-700"
                       }`}
                     >
@@ -814,7 +814,7 @@ export function CameraCaptureModal({
                     type="button"
                     disabled={processingPages}
                     onClick={() => void handleFinishCropAndClean()}
-                    className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
+                    className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
                     data-testid="looks-good-button"
                   >
                     {processingPages ? (
@@ -832,7 +832,7 @@ export function CameraCaptureModal({
           {/* STEP 3: DETAILS AND SAVE */}
           {step === 3 && !savedRecord && (
             <div className="space-y-4" data-testid="camera-step-3">
-              <div className="flex items-center gap-3 bg-[#EBF7F2] border border-[#8BC5B2]/50 rounded-xl p-3">
+              <div className="flex items-center gap-3 bg-[var(--nx-accent-soft)] border border-[var(--nx-accent-border)]/50 rounded-xl p-3">
                 {pages[0]?.cleanedDataUrl && (
                   <img
                     src={pages[0].cleanedDataUrl}
@@ -840,7 +840,7 @@ export function CameraCaptureModal({
                     className="w-12 h-16 object-cover rounded border border-slate-200 bg-white shrink-0"
                   />
                 )}
-                <div className="text-xs text-[#0F5D4B]">
+                <div className="text-xs text-[var(--nx-accent)]">
                   <strong className="block text-sm">
                     {pages.length} {pages.length === 1 ? "page" : "pages"} ready
                   </strong>
@@ -920,7 +920,7 @@ export function CameraCaptureModal({
                       type="button"
                       disabled={extracting}
                       onClick={() => void handleRunExtraction()}
-                      className="min-h-[36px] px-3 rounded-xl bg-[#EBF7F2] text-[#0F5D4B] text-xs font-semibold inline-flex items-center gap-1.5"
+                      className="min-h-[36px] px-3 rounded-xl bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <Sparkles size={13} aria-hidden="true" />
                       {extracting ? "Extracting…" : "Extract lab values"}
@@ -951,7 +951,7 @@ export function CameraCaptureModal({
                   </div>
                   <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
                     <div
-                      className="h-2 bg-[#0F5D4B] transition-all"
+                      className="h-2 bg-[var(--nx-accent)] transition-all"
                       style={{ width: `${uploadProgress}%` }}
                     />
                   </div>
@@ -988,7 +988,7 @@ export function CameraCaptureModal({
                   type="button"
                   disabled={uploading || !title.trim()}
                   onClick={handleSaveCombinedPdf}
-                  className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50"
+                  className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-sm font-semibold inline-flex items-center gap-2 disabled:opacity-50"
                   data-testid="save-to-records-button"
                 >
                   {uploading ? (
@@ -1008,11 +1008,11 @@ export function CameraCaptureModal({
               className="py-8 text-center space-y-4"
               data-testid="camera-save-success"
             >
-              <div className="w-14 h-14 rounded-full bg-[#EBF7F2] text-[#0F5D4B] flex items-center justify-center mx-auto">
+              <div className="w-14 h-14 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] flex items-center justify-center mx-auto">
                 <Check size={28} aria-hidden="true" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-[#173E39] m-0">
+                <h3 className="text-lg font-bold text-[var(--nx-ink)] m-0">
                   Saved to your health records
                 </h3>
                 <p className="text-xs text-slate-500 mt-1 mb-0">
@@ -1024,7 +1024,7 @@ export function CameraCaptureModal({
                 <button
                   type="button"
                   onClick={() => onSaved(savedRecord, true)}
-                  className="min-h-[44px] px-5 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-sm font-semibold"
+                  className="min-h-[44px] px-5 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-sm font-semibold"
                   data-testid="camera-open-record-button"
                 >
                   Open record

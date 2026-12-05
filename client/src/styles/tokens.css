@@ -1,0 +1,273 @@
+/* ==========================================================================
+   Nutronics Design Tokens — Burgundy Wine, Soft Cream & Deep Black
+   - Display: Erode (Variable) | Body/UI: Sentient (Variable) | Mono: JetBrains Mono
+   - Light Mode: Soft Cream (#F8F1E7), Deep Black (#0B0B0B), Burgundy Wine (#5B0F18)
+   - Dark Mode: Deep Black (#0B0B0B), Burgundy-Black (#1A080C), Soft Cream (#F8F1E7)
+   - Semantic Sage (#1E6F50) strictly for "in range / done / verified"
+   - Signal Crimson (#C9312B) strictly for SOS & critical safety alerts
+   ========================================================================== */
+
+@font-face {
+  font-family: 'Erode';
+  src: url('/fonts/Erode-Variable.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Erode';
+  src: url('/fonts/Erode-VariableItalic.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sentient';
+  src: url('/fonts/Sentient-Variable.woff2') format('woff2');
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sentient';
+  src: url('/fonts/Sentient-VariableItalic.woff2') format('woff2');
+  font-weight: 200 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Typography */
+  --font-display: 'Erode', Georgia, 'Times New Roman', serif;
+  --font-body: 'Sentient', -apple-system, BlinkMacSystemFont, sans-serif;
+  --nx-font-display: var(--font-display);
+  --nx-font-sans: var(--font-body);
+  --nx-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --base-size: 16px;
+
+  /* Surfaces (Soft Cream Scale) */
+  --nx-canvas: #F8F1E7;
+  --nx-surface: #FFFDF9;
+  --nx-surface-subtle: #EFE6DA;
+  --nx-surface-sunken: #E4D9CA;
+  --nx-surface-elevated: #FCF8F2;
+
+  /* Borders & Rules */
+  --nx-border: #DCD0C1;
+  --nx-border-strong: #C2B29F;
+  --nx-rule: rgba(11, 11, 11, 0.1);
+
+  /* Ink & Anchor (Deep Black & Burgundy) */
+  --nx-anchor: #0B0B0B;
+  --nx-anchor-deep: #050505;
+  --nx-anchor-soft: #1F1215;
+  --nx-anchor-ink: #F8F1E7;
+  --nx-anchor-muted: #CFC3B6;
+
+  --nx-ink: #0B0B0B;
+  --nx-ink-secondary: #2B2224;
+  --nx-ink-muted: #594B4D;
+
+  /* Primary Accent (Burgundy Wine #5B0F18) */
+  --nx-accent: #5B0F18;
+  --nx-accent-fill: #5B0F18;
+  --nx-accent-hover: #430A11;
+  --nx-accent-bright: #8E1F2C;
+  --nx-accent-soft: #F5E5E7;
+  --nx-accent-border: #DEC0C4;
+  --nx-on-accent: #F8F1E7;
+
+  /* Secondary Warm Accent */
+  --nx-ochre: #8A5311;
+  --nx-ochre-soft: #FBF1DF;
+
+  /* Semantic Status (Green strictly semantic; Red strictly SOS/critical) */
+  --nx-success: #1E6F50;
+  --nx-success-soft: #E6F3EC;
+  --nx-success-border: #B5D9C6;
+
+  --nx-warning: #9A5B06;
+  --nx-warning-soft: #FDF2DC;
+  --nx-warning-border: #F0CFA0;
+
+  --nx-sos: #C9312B;
+  --nx-sos-hover: #A8231E;
+  --nx-sos-soft: #FCEAE9;
+  --nx-sos-border: #F2BBB8;
+  --nx-sos-halo: rgba(201, 49, 43, 0.22);
+
+  --nx-info: #255C8A;
+  --nx-info-soft: #EAF2FA;
+  --nx-info-border: #BDD6EE;
+
+  /* Chart Series */
+  --nx-chart-1: #5B0F18;
+  --nx-chart-2: #0B0B0B;
+  --nx-chart-3: #255C8A;
+  --nx-chart-4: #8A5311;
+  --nx-chart-5: #1E6F50;
+
+  /* Shadows */
+  --nx-shadow-xs: 0 1px 2px rgba(11, 11, 11, 0.05);
+  --nx-shadow-sm: 0 2px 6px rgba(11, 11, 11, 0.05), 0 8px 20px rgba(91, 15, 24, 0.04);
+  --nx-shadow-md: 0 4px 12px rgba(11, 11, 11, 0.07), 0 18px 38px rgba(91, 15, 24, 0.08);
+  --nx-shadow-float: 0 18px 46px rgba(11, 11, 11, 0.24);
+
+  /* Radii & Spacing */
+  --nx-radius-card: 18px;
+  --nx-radius-md: 12px;
+  --nx-radius-control: 10px;
+  --nx-radius-pill: 999px;
+
+  /* Motion */
+  --nx-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --nx-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --nx-duration-fast: 150ms;
+  --nx-duration-base: 240ms;
+  --nx-duration-slow: 380ms;
+
+  /* Legacy CSS variable bridges */
+  --ink: var(--nx-ink);
+  --muted: var(--nx-ink-muted);
+  --teal: var(--nx-accent);
+  --deep: var(--nx-anchor);
+  --mint: var(--nx-accent-soft);
+  --line: var(--nx-border);
+  --panel: var(--nx-surface);
+
+  --mint-cream: var(--nx-canvas);
+  --slate-on-mint: var(--nx-ink-muted);
+  --teal-black: var(--nx-ink);
+  --ice: var(--nx-surface-subtle);
+  --classic-teal: var(--nx-accent);
+  --deep-teal: var(--nx-anchor);
+  --palette-line: var(--nx-border);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Deep Black (#0B0B0B) + Warm Burgundy-Obsidian Surfaces */
+  --nx-canvas: #0B0B0B;
+  --nx-surface: #151213;
+  --nx-surface-subtle: #1E1719;
+  --nx-surface-sunken: #070606;
+  --nx-surface-elevated: #181315;
+
+  --nx-border: #2F2326;
+  --nx-border-strong: #4A353B;
+  --nx-rule: rgba(248, 241, 231, 0.11);
+
+  --nx-anchor: #1B090D;
+  --nx-anchor-deep: #070304;
+  --nx-anchor-soft: #2E0F16;
+  --nx-anchor-ink: #F8F1E7;
+  --nx-anchor-muted: #CFC2B6;
+
+  --nx-ink: #F8F1E7;
+  --nx-ink-secondary: #E2D6C8;
+  --nx-ink-muted: #B6A79C;
+
+  /* Burgundy Wine Dark Mode: luminous text accent + rich filled button burgundy */
+  --nx-accent: #E37C88;
+  --nx-accent-fill: #8E1B29;
+  --nx-accent-hover: #A82334;
+  --nx-accent-bright: #E8939D;
+  --nx-accent-soft: #2B1015;
+  --nx-accent-border: #5E222B;
+  --nx-on-accent: #F8F1E7;
+
+  --nx-ochre: #EAB354;
+  --nx-ochre-soft: #2B200E;
+
+  --nx-success: #56C296;
+  --nx-success-soft: #122B21;
+  --nx-success-border: #285E48;
+
+  --nx-warning: #F0B44A;
+  --nx-warning-soft: #2D210E;
+  --nx-warning-border: #694D1E;
+
+  --nx-sos: #F26D66;
+  --nx-sos-hover: #F5847E;
+  --nx-sos-soft: #361415;
+  --nx-sos-border: #782B2D;
+  --nx-sos-halo: rgba(242, 109, 102, 0.25);
+
+  --nx-info: #78B6EB;
+  --nx-info-soft: #132334;
+  --nx-info-border: #2C4E73;
+
+  --nx-chart-1: #E37C88;
+  --nx-chart-2: #F8F1E7;
+  --nx-chart-3: #78B6EB;
+  --nx-chart-4: #EAB354;
+  --nx-chart-5: #56C296;
+
+  --nx-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --nx-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.44), 0 10px 24px rgba(0, 0, 0, 0.3);
+  --nx-shadow-md: 0 6px 16px rgba(0, 0, 0, 0.52), 0 20px 42px rgba(0, 0, 0, 0.42);
+  --nx-shadow-float: 0 20px 52px rgba(0, 0, 0, 0.65);
+
+  --ink: var(--nx-ink);
+  --muted: var(--nx-ink-muted);
+  --teal: var(--nx-accent);
+  --deep: var(--nx-anchor-ink);
+  --mint: var(--nx-accent-soft);
+  --line: var(--nx-border);
+  --panel: var(--nx-surface);
+
+  --mint-cream: var(--nx-canvas);
+  --slate-on-mint: var(--nx-ink-muted);
+  --teal-black: var(--nx-ink);
+  --ice: var(--nx-surface-subtle);
+  --classic-teal: var(--nx-accent);
+  --deep-teal: var(--nx-accent);
+  --palette-line: var(--nx-border);
+}
+
+/* High-contrast accessibility mode */
+:root.high-contrast {
+  --nx-border: #594B4D;
+  --nx-border-strong: #0B0B0B;
+  --nx-ink-muted: #2B2224;
+}
+:root[data-theme="dark"].high-contrast {
+  --nx-border: #8B7A72;
+  --nx-border-strong: #F8F1E7;
+  --nx-ink-muted: #EFE5D8;
+}
+
+/* Signature Editorial Pulse Rule */
+.nx-pulse-rule {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  color: var(--nx-accent);
+}
+.nx-pulse-rule-line {
+  flex: 1;
+  height: 1px;
+  background: var(--nx-border);
+}
+
+/* Tabular numerals everywhere data lives */
+.nx-num {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

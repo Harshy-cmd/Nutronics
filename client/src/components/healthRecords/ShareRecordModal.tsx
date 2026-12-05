@@ -110,7 +110,7 @@ export function ShareRecordModal({
     QRCode.toDataURL(latestLink, {
       width: 180,
       margin: 2,
-      color: { dark: "#0F5D4B", light: "#FFFFFF" },
+      color: { dark: "var(--nx-accent)", light: "#FFFFFF" },
     })
       .then((url) => {
         if (!cancelled) setLatestQrUrl(url);
@@ -181,8 +181,8 @@ export function ShareRecordModal({
       <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-xl overflow-hidden my-auto">
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-bold text-[#173E39] m-0 flex items-center gap-2">
-              <Share2 size={16} className="text-[#0F5D4B]" aria-hidden="true" />
+            <h2 className="text-base font-bold text-[var(--nx-ink)] m-0 flex items-center gap-2">
+              <Share2 size={16} className="text-[var(--nx-accent)]" aria-hidden="true" />
               Share with doctor
             </h2>
             <p className="text-xs text-slate-500 m-0 mt-0.5 truncate max-w-md">
@@ -201,7 +201,7 @@ export function ShareRecordModal({
 
         <div className="p-5 space-y-5 max-h-[80vh] overflow-y-auto">
           {/* Create Expiring Link Form */}
-          <form onSubmit={handleCreateShare} className="space-y-3 bg-[#F9FBF9] border border-slate-200 rounded-xl p-4">
+          <form onSubmit={handleCreateShare} className="space-y-3 bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-semibold text-slate-700">
                 Who are you sharing with?
@@ -234,7 +234,7 @@ export function ShareRecordModal({
             <button
               type="submit"
               disabled={creating}
-              className="w-full min-h-[44px] rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
+              className="w-full min-h-[44px] rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 disabled:opacity-50"
               data-testid="create-share-link-button"
             >
               {creating ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Share2 size={15} aria-hidden="true" />}
@@ -245,10 +245,10 @@ export function ShareRecordModal({
           {/* Newly Generated Link + Copy + QR */}
           {latestLink && (
             <div
-              className="bg-[#EBF7F2] border border-[#8BC5B2] rounded-xl p-3.5 space-y-2.5"
+              className="bg-[var(--nx-accent-soft)] border border-[var(--nx-accent-border)] rounded-xl p-3.5 space-y-2.5"
               data-testid="generated-share-link-box"
             >
-              <div className="text-xs font-bold text-[#0F5D4B]">
+              <div className="text-xs font-bold text-[var(--nx-accent)]">
                 Share link ready — expires in {expiresInDays} {expiresInDays === 1 ? "day" : "days"}
               </div>
               <div className="flex items-center gap-2">
@@ -257,7 +257,7 @@ export function ShareRecordModal({
                   readOnly
                   value={latestLink}
                   aria-label="Generated share link"
-                  className="flex-1 px-2.5 py-2 rounded-lg border border-[#8BC5B2] bg-white text-xs text-slate-800"
+                  className="flex-1 px-2.5 py-2 rounded-lg border border-[var(--nx-accent-border)] bg-white text-xs text-slate-800"
                 />
                 <button
                   type="button"
@@ -270,7 +270,7 @@ export function ShareRecordModal({
                       notify("Copy manually from the box");
                     }
                   }}
-                  className="min-h-[44px] px-3.5 rounded-lg bg-[#0F5D4B] text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0"
+                  className="min-h-[44px] px-3.5 rounded-lg bg-[var(--nx-accent)] text-white text-xs font-semibold inline-flex items-center gap-1 shrink-0"
                   data-testid="copy-share-link-button"
                 >
                   {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
@@ -281,7 +281,7 @@ export function ShareRecordModal({
                 <button
                   type="button"
                   onClick={() => setShowQr((v) => !v)}
-                  className="text-[#0F5D4B] font-semibold inline-flex items-center gap-1 hover:underline"
+                  className="text-[var(--nx-accent)] font-semibold inline-flex items-center gap-1 hover:underline"
                 >
                   <QrCode size={13} aria-hidden="true" />
                   {showQr ? "Hide QR code" : "Show QR code for clinic visit"}
@@ -290,7 +290,7 @@ export function ShareRecordModal({
                   href={latestLink}
                   target="_blank"
                   rel="noreferrer"
-                  className="text-[#0F5D4B] font-semibold inline-flex items-center gap-1 hover:underline"
+                  className="text-[var(--nx-accent)] font-semibold inline-flex items-center gap-1 hover:underline"
                 >
                   <ExternalLink size={13} aria-hidden="true" />
                   Open preview
@@ -346,7 +346,7 @@ export function ShareRecordModal({
                   const statusClass = s.revokedAt
                     ? "bg-red-50 text-red-700 border-red-200"
                     : s.isActive
-                      ? "bg-[#EBF7F2] text-[#0F5D4B] border-[#8BC5B2]"
+                      ? "bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] border-[var(--nx-accent-border)]"
                       : "bg-slate-100 text-slate-600 border-slate-200";
 
                   return (
@@ -411,7 +411,7 @@ export function ShareRecordModal({
           </div>
 
           <div className="flex items-start gap-2 text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-3">
-            <ShieldCheck size={15} className="text-[#0F5D4B] shrink-0 mt-0.5" aria-hidden="true" />
+            <ShieldCheck size={15} className="text-[var(--nx-accent)] shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               Share links only grant read-only access to this single document and automatically expire. You can revoke any link at any time.
             </span>

@@ -202,16 +202,37 @@ export function SegmentedBar({
   );
 }
 
-/* ---------- 5. AreaChart ---------- */
+/* ---------- 5. AreaChart (Live Interactive Spline) ---------- */
 export interface AreaChartPoint {
   label: string;
   value: number;
   displayValue?: string;
 }
 
+function buildSmoothSpline(coords: Array<{ x: number; y: number }>): string {
+  if (coords.length === 0) return "";
+  if (coords.length === 1) return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+  if (coords.length === 2) {
+    return `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)} L ${coords[1].x.toFixed(1)} ${coords[1].y.toFixed(1)}`;
+  }
+  let d = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[Math.max(0, i - 1)];
+    const p1 = coords[i];
+    const p2 = coords[i + 1];
+    const p3 = coords[Math.min(coords.length - 1, i + 2)];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
 export function AreaChart({
   points,
-  color = "#1f8f6b",
+  color = "var(--nx-accent)",
   normalRange,
   rangeCaption = "Normal range shaded",
   emptyText = "No readings recorded yet",
@@ -226,6 +247,7 @@ export function AreaChart({
 }) {
   const gradId = useId();
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
 
   if (points.length === 0) {
     return (
@@ -235,13 +257,16 @@ export function AreaChart({
     );
   }
 
-  const w = 220;
-  const h = 76;
-  const padX = 6;
-  const padY = 8;
+  const w = 240;
+  const h = 92;
+  const padX = 10;
+  const padY = 12;
   const vals = points.map((p) => p.value);
-  const rangeMin = normalRange ? Math.min(normalRange[0], ...vals) : Math.min(...vals);
-  const rangeMax = normalRange ? Math.max(normalRange[1], ...vals) : Math.max(...vals);
+  const rawMin = normalRange ? Math.min(normalRange[0], ...vals) : Math.min(...vals);
+  const rawMax = normalRange ? Math.max(normalRange[1], ...vals) : Math.max(...vals);
+  const padSpan = Math.max(2, (rawMax - rawMin) * 0.08);
+  const rangeMin = rawMin - padSpan;
+  const rangeMax = rawMax + padSpan;
   const span = rangeMax - rangeMin || 1;
   const usableW = w - padX * 2;
   const usableH = h - padY * 2;
@@ -253,55 +278,88 @@ export function AreaChart({
     pt,
   }));
 
-  const linePoints = coords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(" ");
-  const areaPoints =
+  const splinePath = buildSmoothSpline(coords);
+  const areaPath =
     coords.length === 1
-      ? `${padX},${h - padY} ${padX},${coords[0].y.toFixed(1)} ${w - padX},${coords[0].y.toFixed(1)} ${w - padX},${h - padY}`
-      : `${coords[0].x.toFixed(1)},${h - padY} ${linePoints} ${coords[coords.length - 1].x.toFixed(1)},${h - padY}`;
+      ? `M ${padX} ${h - padY} L ${padX} ${coords[0].y.toFixed(1)} L ${w - padX} ${coords[0].y.toFixed(1)} L ${w - padX} ${h - padY} Z`
+      : `${splinePath} L ${coords[coords.length - 1].x.toFixed(1)} ${h - padY} L ${coords[0].x.toFixed(1)} ${h - padY} Z`;
 
   const bandTop = normalRange ? toY(normalRange[1]) : 0;
   const bandBottom = normalRange ? toY(normalRange[0]) : 0;
-  const bandHeight = normalRange ? Math.max(2, bandBottom - bandTop) : 0;
+  const bandHeight = normalRange ? Math.max(4, bandBottom - bandTop) : 0;
   const latest = coords[coords.length - 1];
-  const activeCoord = hoveredIdx !== null ? coords[hoveredIdx] : null;
+  const activeIdx = hoveredIdx ?? pinnedIdx;
+  const activeCoord = activeIdx !== null && coords[activeIdx] ? coords[activeIdx] : null;
+  const tooltipLeftPct = activeCoord ? Math.max(18, Math.min(82, (activeCoord.x / w) * 100)) : 50;
 
   return (
     <div className="doc-area-chart" onMouseLeave={() => setHoveredIdx(null)}>
       {activeCoord && (
         <div
           className="doc-area-tooltip"
-          style={{ left: `${(activeCoord.x / w) * 100}%` }}
+          style={{ left: `${tooltipLeftPct}%` }}
           role="status"
         >
-          {activeCoord.pt.label} · {activeCoord.pt.displayValue ?? activeCoord.pt.value}
+          <span>{activeCoord.pt.label}</span>
+          <b>{activeCoord.pt.displayValue ?? activeCoord.pt.value}</b>
         </div>
       )}
       <svg className="doc-area-svg" viewBox={`0 0 ${w} ${h}`} role="img" aria-label={ariaLabel}>
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={color} stopOpacity="0.26" />
+            <stop offset="0%" stopColor={color} stopOpacity="0.28" />
             <stop offset="100%" stopColor={color} stopOpacity="0.02" />
           </linearGradient>
         </defs>
+        {[0.25, 0.5, 0.75].map((ratio) => {
+          const gy = padY + usableH * ratio;
+          return (
+            <line
+              key={ratio}
+              x1={padX}
+              y1={gy}
+              x2={w - padX}
+              y2={gy}
+              stroke="var(--nx-border)"
+              strokeOpacity="0.65"
+              strokeDasharray="2 3"
+              strokeWidth="1"
+            />
+          );
+        })}
         {normalRange && (
-          <rect
-            x={padX}
-            y={bandTop}
-            width={usableW}
-            height={bandHeight}
-            rx={4}
-            fill="rgba(31, 143, 107, 0.08)"
-          />
+          <g>
+            <rect
+              x={padX}
+              y={bandTop}
+              width={usableW}
+              height={bandHeight}
+              rx={5}
+              fill="var(--nx-success)"
+              fillOpacity="0.11"
+            />
+            <line
+              x1={padX}
+              y1={bandTop}
+              x2={w - padX}
+              y2={bandTop}
+              stroke="var(--nx-success)"
+              strokeOpacity="0.35"
+              strokeDasharray="3 3"
+              strokeWidth="1"
+            />
+          </g>
         )}
-        <polygon points={areaPoints} fill={`url(#${gradId})`} />
+        <path d={areaPath} fill={`url(#${gradId})`} />
         {coords.length > 1 ? (
-          <polyline
+          <path
+            className="doc-area-line"
             fill="none"
             stroke={color}
-            strokeWidth="2.2"
+            strokeWidth="2.4"
             strokeLinecap="round"
             strokeLinejoin="round"
-            points={linePoints}
+            d={splinePath}
           />
         ) : (
           <line
@@ -310,33 +368,61 @@ export function AreaChart({
             x2={w - padX}
             y2={latest.y}
             stroke={color}
-            strokeWidth="2.2"
+            strokeWidth="2.4"
             strokeLinecap="round"
           />
         )}
+        {activeCoord && (
+          <line
+            x1={activeCoord.x}
+            y1={padY - 4}
+            x2={activeCoord.x}
+            y2={h - padY}
+            stroke={color}
+            strokeOpacity="0.45"
+            strokeDasharray="2 2"
+            strokeWidth="1.2"
+          />
+        )}
         <circle
+          className="doc-area-pulse"
           cx={latest.x}
           cy={latest.y}
-          r={4}
-          fill="#FFFFFF"
-          stroke={color}
-          strokeWidth="2.2"
+          r={7}
+          fill={color}
+          fillOpacity="0.22"
         />
-        {coords.map((c, idx) => (
-          <circle
-            key={`${c.pt.label}-${idx}`}
-            cx={c.x}
-            cy={c.y}
-            r={8}
-            fill="transparent"
-            className="cursor-pointer"
-            tabIndex={0}
-            aria-label={`${c.pt.label}: ${c.pt.displayValue ?? c.pt.value}`}
-            onMouseEnter={() => setHoveredIdx(idx)}
-            onFocus={() => setHoveredIdx(idx)}
-            onBlur={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
-          />
-        ))}
+        {coords.map((c, idx) => {
+          const isSelected = activeIdx === idx;
+          const isLast = idx === coords.length - 1;
+          return (
+            <g key={`${c.pt.label}-${idx}`}>
+              {(isSelected || isLast || coords.length <= 8) && (
+                <circle
+                  cx={c.x}
+                  cy={c.y}
+                  r={isSelected ? 4.5 : isLast ? 4 : 2.6}
+                  fill="var(--nx-surface)"
+                  stroke={color}
+                  strokeWidth={isSelected ? 2.5 : 2}
+                />
+              )}
+              <circle
+                cx={c.x}
+                cy={c.y}
+                r={9}
+                fill="transparent"
+                className="cursor-pointer"
+                tabIndex={0}
+                aria-label={`${c.pt.label}: ${c.pt.displayValue ?? c.pt.value}`}
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onFocus={() => setHoveredIdx(idx)}
+                onBlur={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
+                onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
+              />
+            </g>
+          );
+        })}
       </svg>
       <div className="doc-area-foot">
         <span>{points[0]?.label}</span>
@@ -347,7 +433,7 @@ export function AreaChart({
   );
 }
 
-/* ---------- 6. StackedBarChart ---------- */
+/* ---------- 6. StackedBarChart (Interactive Weekly Intake) ---------- */
 export interface StackedBarSegment {
   key: string;
   label: string;
@@ -384,39 +470,93 @@ export function StackedBarChart({
   onMetricChange: (key: string) => void;
   emptyText?: string;
 }) {
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
+  const [scaleMode, setScaleMode] = useState<"auto" | "limit">("auto");
+
   const hasAny = days.some((d) => d.total > 0);
-  const maxVal = Math.max(1, limit ?? 0, ...days.map((d) => d.total));
-  const limitBottomPct = limit && limit > 0 ? Math.min(96, Math.round((limit / maxVal) * 100)) : null;
+  const maxDayTotal = Math.max(1, ...days.map((d) => d.total));
+  const hasBigScaleGap = Boolean(limit && limit > 0 && maxDayTotal < limit * 0.25);
+  const effectiveScale = hasBigScaleGap ? scaleMode : "limit";
+  const maxVal = effectiveScale === "limit" && limit && limit > 0 ? Math.max(limit, maxDayTotal) : maxDayTotal;
+
+  const limitVisibleInPlot = Boolean(limit && limit > 0 && effectiveScale === "limit");
+  const limitBottomPct = limitVisibleInPlot && limit ? Math.min(96, Math.round((limit / maxVal) * 100)) : null;
   const overLimitCount = limit && limit > 0 ? days.filter((d) => d.total > limit).length : 0;
 
+  const activeDays = days.filter((d) => d.total > 0);
+  const avgVal = activeDays.length > 0 ? Math.round(activeDays.reduce((s, d) => s + d.total, 0) / activeDays.length) : 0;
+  const peakVal = activeDays.length > 0 ? Math.max(...activeDays.map((d) => d.total)) : 0;
+
+  const activeIdx = hoveredIdx ?? pinnedIdx;
+  const activeDay = activeIdx !== null && days[activeIdx] ? days[activeIdx] : null;
   const legendItems = days.find((d) => d.segments && d.segments.length > 1)?.segments ?? [];
 
   return (
     <section className="doc-card">
       <div className="doc-bar-chart-head">
         <div className="doc-card-title-block">
-          <h2>{title}</h2>
+          <div className="doc-bar-title-row">
+            <h2>{title}</h2>
+            <span className="doc-live-chip">
+              <i aria-hidden="true" /> 7-day interactive
+            </span>
+          </div>
           {subtitle && <p>{subtitle}</p>}
         </div>
-        <div className="doc-bar-toggle" role="group" aria-label="Nutrition metric">
-          {metrics.map((m) => (
+        <div className="doc-bar-controls">
+          {hasBigScaleGap && (
             <button
-              key={m.key}
               type="button"
-              aria-pressed={activeMetric === m.key}
-              className={`doc-bar-toggle-btn ${activeMetric === m.key ? "is-active" : ""}`}
-              onClick={() => onMetricChange(m.key)}
+              className="doc-scale-chip"
+              onClick={() => setScaleMode((m) => (m === "auto" ? "limit" : "auto"))}
+              title="Toggle Y-axis between zoomed data view and full daily limit view"
             >
-              {m.label}
+              {effectiveScale === "auto" ? "Zoomed view" : "Limit scale"}
             </button>
-          ))}
+          )}
+          <div className="doc-bar-toggle" role="group" aria-label="Nutrition metric">
+            {metrics.map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                aria-pressed={activeMetric === m.key}
+                className={`doc-bar-toggle-btn ${activeMetric === m.key ? "is-active" : ""}`}
+                onClick={() => onMetricChange(m.key)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {hasAny ? (
         <>
+          <div className="doc-bar-summary-strip" role="status" aria-live="polite">
+            {activeDay ? (
+              <span className="doc-bar-selected-readout">
+                <strong>{activeDay.label}</strong>
+                <span>
+                  {activeDay.total > 0
+                    ? `${activeDay.total.toLocaleString()}${unit ? ` ${unit}` : ""}`
+                    : "No meals logged"}
+                  {limit && activeDay.total > 0
+                    ? ` · ${Math.round((activeDay.total / limit) * 100)}% of ${limit.toLocaleString()} ${unit} limit`
+                    : ""}
+                </span>
+              </span>
+            ) : (
+              <span className="doc-bar-selected-hint">Hover or tap any day bar to inspect</span>
+            )}
+            <div className="doc-bar-kpis">
+              <span>Avg: <b>{avgVal.toLocaleString()} {unit}</b></span>
+              <span>Peak: <b>{peakVal.toLocaleString()} {unit}</b></span>
+            </div>
+          </div>
+
           <div className="doc-scroll-x">
-            <div className="doc-bar-plot" role="list" aria-label={title}>
+            <div className="doc-bar-plot" role="list" aria-label={title} onMouseLeave={() => setHoveredIdx(null)}>
               {limitBottomPct !== null && (
                 <div
                   className="doc-bar-limit-line"
@@ -425,24 +565,31 @@ export function StackedBarChart({
               )}
               {days.map((day, idx) => {
                 const isOver = Boolean(limit && limit > 0 && day.total > limit);
-                const totalHeightPct = day.total > 0 ? Math.max(8, Math.round((day.total / maxVal) * 100)) : 4;
+                const isSelected = activeIdx === idx;
+                const totalHeightPct = day.total > 0 ? Math.max(14, Math.round((day.total / maxVal) * 100)) : 5;
                 const segs =
                   day.segments && day.segments.length > 0
                     ? day.segments
-                    : [{ key: "total", label: title, value: day.total, color: "#1f8f6b" }];
+                    : [{ key: "total", label: title, value: day.total, color: "var(--nx-accent)" }];
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={`${day.label}-${idx}`}
-                    className="doc-bar-col"
+                    className={`doc-bar-col doc-bar-col-btn ${isSelected ? "is-selected" : ""}`}
                     role="listitem"
-                    title={`${day.label}: ${day.total.toLocaleString()}${unit ? ` ${unit}` : ""}`}
+                    aria-pressed={isSelected}
+                    aria-label={`${day.label}: ${day.total.toLocaleString()}${unit ? ` ${unit}` : ""}`}
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                    onFocus={() => setHoveredIdx(idx)}
+                    onBlur={() => setHoveredIdx((prev) => (prev === idx ? null : prev))}
+                    onClick={() => setPinnedIdx((prev) => (prev === idx ? null : idx))}
                   >
                     <span className={`doc-bar-val ${isOver ? "is-over" : ""}`}>
                       {day.total > 0 ? day.total.toLocaleString() : "—"}
                     </span>
                     <div className="doc-bar-track">
                       <div
-                        className={`doc-bar-stack ${isOver ? "is-over" : ""}`}
+                        className={`doc-bar-stack ${isOver ? "is-over" : ""} ${day.total === 0 ? "is-empty" : ""}`}
                         style={{ height: `${totalHeightPct}%` }}
                       >
                         {day.total > 0 ? (
@@ -457,12 +604,12 @@ export function StackedBarChart({
                             );
                           })
                         ) : (
-                          <span className="doc-bar-seg" style={{ height: "100%", backgroundColor: "#E9ECE6" }} />
+                          <span className="doc-bar-seg" style={{ height: "100%", backgroundColor: "var(--nx-border)" }} />
                         )}
                       </div>
                     </div>
                     <small className="doc-bar-day">{day.label}</small>
-                  </div>
+                  </button>
                 );
               })}
             </div>

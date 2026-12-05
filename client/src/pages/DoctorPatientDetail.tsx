@@ -96,6 +96,7 @@ export function DoctorPatientDetail({
   const [exportingCsv, setExportingCsv] = useState(false);
   const [downloadingRecordId, setDownloadingRecordId] = useState<number | "all" | null>(null);
   const [nutritionMetric, setNutritionMetric] = useState<NutritionMetric>("sodium");
+  const [biometricWindow, setBiometricWindow] = useState<7 | 14 | 30>(14);
   const [guidelines, setGuidelines] = useState<any[]>([]);
 
   useEffect(() => {
@@ -120,7 +121,7 @@ export function DoctorPatientDetail({
   const sosEvents: any[] = Array.isArray(data?.sos) ? data.sos : [];
   const meals: any[] = Array.isArray(data?.meals) ? data.meals : [];
 
-  const recentLogs = useMemo(() => logs.slice(-14), [logs]);
+  const recentLogs = useMemo(() => logs.slice(-biometricWindow), [logs, biometricWindow]);
 
   const adherenceLogs = useMemo(
     () =>
@@ -475,6 +476,25 @@ export function DoctorPatientDetail({
 
       <div className="doc-detail-grid">
         <div className="doc-detail-main">
+          <div className="doc-bio-toolbar">
+            <span className="doc-live-chip">
+              <i aria-hidden="true" /> Live patient vitals · {recentLogs.length} {recentLogs.length === 1 ? "log" : "logs"}
+            </span>
+            <div className="doc-bar-toggle" role="group" aria-label="Biometric window">
+              {([7, 14, 30] as const).map((win) => (
+                <button
+                  key={win}
+                  type="button"
+                  aria-pressed={biometricWindow === win}
+                  className={`doc-bar-toggle-btn ${biometricWindow === win ? "is-active" : ""}`}
+                  onClick={() => setBiometricWindow(win)}
+                >
+                  {win}D
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="doc-biometric-grid">
             <article className="doc-surface doc-bio-card">
               <div className="doc-bio-head">
@@ -493,7 +513,7 @@ export function DoctorPatientDetail({
               </div>
               <AreaChart
                 points={adherencePoints}
-                color={latestAdherence !== null && latestAdherence < 85 ? "#D98A1C" : "#1f8f6b"}
+                color={latestAdherence !== null && latestAdherence < 85 ? "var(--nx-warning)" : "var(--nx-accent)"}
                 normalRange={[85, 100]}
                 ariaLabel="Adherence trend over recent days"
               />
@@ -521,7 +541,7 @@ export function DoctorPatientDetail({
               </div>
               <AreaChart
                 points={bpPoints}
-                color="#E5533D"
+                color="var(--nx-sos)"
                 normalRange={[95, 129]}
                 ariaLabel="Systolic blood pressure trend"
               />
@@ -544,7 +564,7 @@ export function DoctorPatientDetail({
               </div>
               <AreaChart
                 points={glucosePoints}
-                color="#2B6CB0"
+                color="var(--nx-info)"
                 normalRange={[70, 140]}
                 ariaLabel="Blood glucose trend"
               />

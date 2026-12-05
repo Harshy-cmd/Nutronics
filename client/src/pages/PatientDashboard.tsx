@@ -38,9 +38,22 @@ export function PatientDashboard({
 
   const reminders = data?.reminders || [];
   const meals = data?.meals || [];
+  const remainingReminders = reminders.filter((r: any) => !r.done).length;
 
   return (
-    <>
+    <div className="nx-patient-overview">
+      <div className="page-heading nx-editorial-header">
+        <div>
+          <div className="eyebrow">01 · DAILY OVERVIEW</div>
+          <h1>A calm rhythm for today</h1>
+          <p>Your meals, reminders, and hydration tracked in one place.</p>
+        </div>
+        <div className="today-pill">
+          <span className="dot" aria-hidden="true" />
+          <span>{remainingReminders === 0 && reminders.length > 0 ? "All tasks checked off" : `${remainingReminders} scheduled today`}</span>
+        </div>
+      </div>
+
       <div className="stat-grid">
         <Stat
           label="Your care plan"
@@ -52,7 +65,7 @@ export function PatientDashboard({
         />
         <Stat
           label="Today's reminders"
-          value={`${reminders.filter((r: any) => !r.done).length} to go`}
+          value={`${remainingReminders} to go`}
           note="You've got this"
           icon={Clock}
           tint="peach"
@@ -194,6 +207,6 @@ export function PatientDashboard({
       </Card>
 
       <QuickLinks />
-    </>
+    </div>
   );
 }

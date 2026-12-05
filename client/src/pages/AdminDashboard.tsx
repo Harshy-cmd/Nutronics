@@ -168,10 +168,10 @@ export function AdminDashboard({
   // SVG Donut chart geometry
   const donutSegments = useMemo(() => {
     const raw = [
-      { key: "verified", label: "Verified", count: Number(reviewSummary.verified || 0), color: "#147665" },
-      { key: "pending", label: "Pending", count: Number(reviewSummary.pending || 0), color: "#d6982b" },
-      { key: "rejected", label: "Rejected", count: Number(reviewSummary.rejected || 0), color: "#c54836" },
-      { key: "unreviewed", label: "Unreviewed", count: Number(reviewSummary.unreviewed || 0), color: "#dfe5e2" },
+      { key: "verified", label: "Verified", count: Number(reviewSummary.verified || 0), color: "var(--nx-accent)" },
+      { key: "pending", label: "Pending", count: Number(reviewSummary.pending || 0), color: "var(--nx-warning)" },
+      { key: "rejected", label: "Rejected", count: Number(reviewSummary.rejected || 0), color: "var(--nx-sos)" },
+      { key: "unreviewed", label: "Unreviewed", count: Number(reviewSummary.unreviewed || 0), color: "var(--nx-border)" },
     ];
     const total = raw.reduce((s, x) => s + x.count, 0);
     const radius = 64;
@@ -417,8 +417,8 @@ export function AdminDashboard({
               >
                 <defs>
                   <linearGradient id="admCareBarGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#43b097" />
-                    <stop offset="100%" stopColor="#167c6f" />
+                    <stop offset="0%" stopColor="var(--nx-anchor)" />
+                    <stop offset="100%" stopColor="var(--nx-accent)" />
                   </linearGradient>
                 </defs>
 
@@ -431,7 +431,7 @@ export function AdminDashboard({
                         x2={chartW - padR}
                         y1={y}
                         y2={y}
-                        stroke={tick === 0 ? "#dce6e1" : "#edf3f0"}
+                        stroke={tick === 0 ? "var(--nx-border)" : "var(--nx-surface-subtle)"}
                         strokeDasharray={tick === 0 ? undefined : "3 3"}
                       />
                       <text
@@ -439,7 +439,7 @@ export function AdminDashboard({
                         y={y + 3.5}
                         textAnchor="end"
                         fontSize="10"
-                        fill="#7f938d"
+                        fill="var(--nx-ink-muted)"
                       >
                         {tick}
                       </text>
@@ -489,7 +489,7 @@ export function AdminDashboard({
                           textAnchor="middle"
                           fontSize="10"
                           fontWeight={isToday ? "700" : "500"}
-                          fill={isToday ? "#147665" : "#7f938d"}
+                          fill={isToday ? "var(--nx-accent)" : "var(--nx-ink-muted)"}
                         >
                           {labelText}
                         </text>
@@ -502,7 +502,7 @@ export function AdminDashboard({
                   <path
                     d={priorLinePath}
                     fill="none"
-                    stroke="#98aba5"
+                    stroke="var(--nx-ink-muted)"
                     strokeWidth="1.5"
                     strokeDasharray="3 3"
                     pointerEvents="none"
@@ -514,19 +514,19 @@ export function AdminDashboard({
                   x2={chartW - padR}
                   y1={goalY}
                   y2={goalY}
-                  stroke="#d99b38"
+                  stroke="var(--nx-warning)"
                   strokeWidth="1.4"
                   pointerEvents="none"
                 />
                 <g transform={`translate(${chartW - padR - 64}, ${goalY - 21})`} pointerEvents="none">
-                  <rect width="62" height="17" rx="5" fill="#fef3dc" stroke="#f3d69a" />
+                  <rect width="62" height="17" rx="5" fill="var(--nx-warning-soft)" stroke="var(--nx-warning-border)" />
                   <text
                     x="31"
                     y="12"
                     textAnchor="middle"
                     fontSize="9.5"
                     fontWeight="700"
-                    fill="#9b6210"
+                    fill="var(--nx-warning)"
                   >
                     Goal 80%
                   </text>
@@ -557,7 +557,7 @@ export function AdminDashboard({
                     cy="82"
                     r="64"
                     fill="none"
-                    stroke="#eef3f0"
+                    stroke="var(--nx-surface-subtle)"
                     strokeWidth="16"
                   />
                   <g transform="rotate(-90 82 82)">

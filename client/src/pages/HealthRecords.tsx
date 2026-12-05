@@ -298,7 +298,7 @@ export function HealthRecords({
       {/* Header Row */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-[#E2E8F0] rounded-2xl p-4 sm:p-5 shadow-xs">
         <div>
-          <h2 className="text-xl font-bold text-[#173E39] m-0">Health records</h2>
+          <h2 className="text-xl font-bold text-[var(--nx-ink)] m-0">Health records</h2>
           <p className="text-xs text-slate-500 mt-1 mb-0" data-testid="records-summary">
             {counts.all} {counts.all === 1 ? "document" : "documents"}
             {activeShareCount > 0 ? ` · ${activeShareCount} shared` : ""}
@@ -320,7 +320,7 @@ export function HealthRecords({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, doctor, tag"
               aria-label="Search health records"
-              className="w-full min-h-[44px] pl-9 pr-8 rounded-xl border border-slate-200 bg-[#F9FBF9] text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F5D4B]"
+              className="w-full min-h-[44px] pl-9 pr-8 rounded-xl border border-slate-200 bg-[var(--nx-surface-subtle)] text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--nx-accent)]"
               data-testid="records-search-input"
             />
             {search && (
@@ -338,7 +338,7 @@ export function HealthRecords({
           <div className="flex items-center gap-2 flex-wrap">
             {/* Vault / Timeline Toggle */}
             <div
-              className="inline-flex rounded-xl border border-slate-200 bg-[#F9FBF9] p-1"
+              className="inline-flex rounded-xl border border-slate-200 bg-[var(--nx-surface-subtle)] p-1"
               role="group"
               aria-label="Switch records view"
             >
@@ -346,10 +346,10 @@ export function HealthRecords({
                 type="button"
                 onClick={() => setViewMode("vault")}
                 aria-pressed={viewMode === "vault"}
-                className={`min-h-[44px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B] ${
+                className={`min-h-[44px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
                   viewMode === "vault"
-                    ? "bg-[#0F5D4B] text-white"
-                    : "text-slate-700 hover:text-[#0F5D4B]"
+                    ? "bg-[var(--nx-accent)] text-white"
+                    : "text-slate-700 hover:text-[var(--nx-accent)]"
                 }`}
                 data-testid="view-toggle-vault"
               >
@@ -360,10 +360,10 @@ export function HealthRecords({
                 type="button"
                 onClick={() => setViewMode("timeline")}
                 aria-pressed={viewMode === "timeline"}
-                className={`min-h-[44px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B] ${
+                className={`min-h-[44px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
                   viewMode === "timeline"
-                    ? "bg-[#0F5D4B] text-white"
-                    : "text-slate-700 hover:text-[#0F5D4B]"
+                    ? "bg-[var(--nx-accent)] text-white"
+                    : "text-slate-700 hover:text-[var(--nx-accent)]"
                 }`}
                 data-testid="view-toggle-timeline"
               >
@@ -378,14 +378,14 @@ export function HealthRecords({
               className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
               data-testid="scan-camera-button"
             >
-              <Camera size={16} className="text-[#0F5D4B]" aria-hidden="true" />
+              <Camera size={16} className="text-[var(--nx-accent)]" aria-hidden="true" />
               Scan with camera
             </button>
 
             <button
               type="button"
               onClick={() => setUploadModalOpen(true)}
-              className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] hover:bg-[#0a4437] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
+              className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
               data-testid="upload-record-button"
             >
               <Upload size={16} aria-hidden="true" />
@@ -412,10 +412,10 @@ export function HealthRecords({
                     setPage(1);
                   }}
                   aria-pressed={active}
-                  className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B] ${
+                  className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
                     active
-                      ? "bg-[#0F5D4B] text-white border-[#0F5D4B]"
-                      : "bg-white text-slate-700 border-slate-200 hover:border-[#8BC5B2] hover:bg-[#EBF7F2]/50"
+                      ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
+                      : "bg-white text-slate-700 border-slate-200 hover:border-[var(--nx-accent-border)] hover:bg-[var(--nx-accent-soft)]/50"
                   }`}
                   data-testid={`category-chip-${chip.key}`}
                 >
@@ -432,7 +432,7 @@ export function HealthRecords({
                 setPage(1);
               }}
               aria-pressed={starredOnly}
-              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B] ${
+              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
                 starredOnly
                   ? "bg-amber-100 text-amber-900 border-amber-300"
                   : "bg-white text-slate-700 border-slate-200 hover:border-amber-300"
@@ -456,7 +456,7 @@ export function HealthRecords({
                   setPage(1);
                 }}
                 aria-pressed={viewTrash}
-                className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B] ${
+                className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
                   viewTrash
                     ? "bg-red-50 text-red-800 border-red-300"
                     : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
@@ -578,7 +578,7 @@ export function HealthRecords({
                 role="status"
                 data-testid="records-loading"
               >
-                <Loader2 size={22} className="animate-spin text-[#0F5D4B]" aria-hidden="true" />
+                <Loader2 size={22} className="animate-spin text-[var(--nx-accent)]" aria-hidden="true" />
                 <span>Loading your health records…</span>
               </div>
             )}
@@ -594,7 +594,7 @@ export function HealthRecords({
                 <button
                   type="button"
                   onClick={() => void fetchRecords()}
-                  className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] text-white text-xs font-semibold"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold"
                 >
                   Retry
                 </button>
@@ -606,7 +606,7 @@ export function HealthRecords({
                 className="p-10 text-center space-y-3"
                 data-testid="records-empty"
               >
-                <FileText size={34} className="text-[#0F5D4B]/50 mx-auto" aria-hidden="true" />
+                <FileText size={34} className="text-[var(--nx-accent)]/50 mx-auto" aria-hidden="true" />
                 <div>
                   <h3 className="text-sm font-bold text-slate-800 m-0">
                     No health records yet
@@ -619,7 +619,7 @@ export function HealthRecords({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] px-4 rounded-xl bg-[#0F5D4B] text-white text-xs font-semibold"
+                    className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold"
                   >
                     Upload your first record
                   </button>
@@ -682,12 +682,12 @@ export function HealthRecords({
                               }
                             }}
                             aria-selected={isSelected}
-                            className={`border-b border-slate-100 last:border-b-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#0F5D4B] ${
-                              isSelected ? "bg-[#EBF7F2]" : "hover:bg-slate-50"
+                            className={`border-b border-slate-100 last:border-b-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--nx-accent)] ${
+                              isSelected ? "bg-[var(--nx-accent-soft)]" : "hover:bg-slate-50"
                             }`}
                             data-testid={`record-row-${r.id}`}
                           >
-                            <td className="py-3.5 px-4 font-semibold text-sm text-[#173E39]">
+                            <td className="py-3.5 px-4 font-semibold text-sm text-[var(--nx-ink)]">
                               <div className="flex items-center gap-2">
                                 <span className="truncate max-w-[200px]">{r.title}</span>
                                 {r.starred && (
@@ -698,7 +698,7 @@ export function HealthRecords({
                                   />
                                 )}
                                 {r.activeSharesCount > 0 && (
-                                  <span className="px-2 py-0.5 rounded-full bg-[#EBF7F2] text-[#0F5D4B] text-[10px] font-semibold shrink-0">
+                                  <span className="px-2 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] text-[10px] font-semibold shrink-0">
                                     Shared
                                   </span>
                                 )}
@@ -741,7 +741,7 @@ export function HealthRecords({
                                       type="button"
                                       onClick={() => void handleToggleStar(r)}
                                       aria-label={r.starred ? `Unstar ${r.title}` : `Star ${r.title}`}
-                                      className="p-2 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B]"
+                                      className="p-2 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
                                     >
                                       <Star
                                         size={15}
@@ -753,7 +753,7 @@ export function HealthRecords({
                                       type="button"
                                       onClick={() => void handleDownload(r)}
                                       aria-label={`Download ${r.title}`}
-                                      className="p-2 rounded-lg text-slate-500 hover:text-[#0F5D4B] hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B]"
+                                      className="p-2 rounded-lg text-slate-500 hover:text-[var(--nx-accent)] hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
                                     >
                                       <Download size={15} aria-hidden="true" />
                                     </button>
@@ -761,7 +761,7 @@ export function HealthRecords({
                                       type="button"
                                       onClick={() => setRowConfirmDeleteId(r.id)}
                                       aria-label={`Delete ${r.title}`}
-                                      className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F5D4B]"
+                                      className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
                                     >
                                       <Trash2 size={15} aria-hidden="true" />
                                     </button>
@@ -771,7 +771,7 @@ export function HealthRecords({
                                 <button
                                   type="button"
                                   onClick={() => void handleRestore(r)}
-                                  className="px-3 py-1.5 rounded-lg bg-[#EBF7F2] text-[#0F5D4B] text-xs font-semibold inline-flex items-center gap-1 min-h-[44px]"
+                                  className="px-3 py-1.5 rounded-lg bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] text-xs font-semibold inline-flex items-center gap-1 min-h-[44px]"
                                 >
                                   <RotateCcw size={13} aria-hidden="true" />
                                   Restore
@@ -797,7 +797,7 @@ export function HealthRecords({
                           className="text-left flex-1 min-w-0 bg-transparent border-0 p-0 cursor-pointer"
                         >
                           <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-sm text-[#173E39] truncate">
+                            <span className="font-semibold text-sm text-[var(--nx-ink)] truncate">
                               {r.title}
                             </span>
                             {r.starred && (
@@ -826,7 +826,7 @@ export function HealthRecords({
                           <button
                             type="button"
                             onClick={() => void handleRestore(r)}
-                            className="min-h-[44px] px-3 rounded-xl bg-[#EBF7F2] text-[#0F5D4B] text-xs font-semibold shrink-0"
+                            className="min-h-[44px] px-3 rounded-xl bg-[var(--nx-accent-soft)] text-[var(--nx-accent)] text-xs font-semibold shrink-0"
                           >
                             Restore
                           </button>
@@ -892,7 +892,7 @@ export function HealthRecords({
       {/* Undo Toast for Soft Delete */}
       {undoRecord && (
         <div
-          className="fixed bottom-5 right-5 z-50 bg-[#173E39] text-white px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-xs"
+          className="fixed bottom-5 right-5 z-50 bg-[var(--nx-anchor)] text-[var(--nx-anchor-ink)] border border-[var(--nx-border)] px-4 py-3 rounded-xl shadow-lg flex items-center gap-3 text-xs"
           role="status"
           data-testid="delete-undo-toast"
         >
@@ -900,7 +900,7 @@ export function HealthRecords({
           <button
             type="button"
             onClick={() => void handleRestore(undoRecord)}
-            className="px-3.5 py-2 rounded-lg bg-[#8BC5B2] text-[#0F5D4B] font-bold hover:bg-white transition-colors min-h-[44px]"
+            className="px-3.5 py-2 rounded-lg bg-[var(--nx-accent)] text-white font-bold hover:opacity-90 transition-opacity min-h-[44px]"
             data-testid="undo-delete-button"
           >
             Undo
@@ -955,7 +955,7 @@ export function HealthRecords({
 
       {/* Privacy Note & Existing Medical Disclaimer Footer */}
       <div className="pt-2 space-y-1 text-xs text-slate-500">
-        <div className="flex items-center gap-1.5 text-[#0F5D4B] font-medium">
+        <div className="flex items-center gap-1.5 text-[var(--nx-accent)] font-medium">
           <ShieldCheck size={14} aria-hidden="true" />
           <span>
             Privacy: Your health records are private and stored securely. Only you and people you explicitly share a link with can access them.
