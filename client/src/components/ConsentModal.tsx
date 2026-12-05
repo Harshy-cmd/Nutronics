@@ -124,7 +124,7 @@ export function ConsentModal({
           <X size={20} aria-hidden="true" />
         </button>
 
-        <div className="flex items-center gap-3 mb-3">
+        <div className="flex items-center gap-3 mb-3 pr-8">
           <div className="w-10 h-10 rounded-xl bg-mint flex items-center justify-center text-teal">
             <Sparkles size={20} aria-hidden="true" />
           </div>

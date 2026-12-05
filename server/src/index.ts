@@ -444,6 +444,11 @@ app.patch('/api/patient/profile', (req, res) => {
   res.json({ user: safeUser(one('SELECT * FROM users WHERE id=?', user.id)) });
 });
 
+app.get('/api/patient/contacts', (req, res) => {
+  ensurePatientStarterData(req.user!.id);
+  res.json({ contacts: rows('SELECT * FROM contacts WHERE user_id=?', req.user!.id) });
+});
+
 app.post('/api/patient/contacts', (req, res) => {
   const p = z
     .object({

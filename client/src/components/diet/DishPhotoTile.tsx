@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Utensils } from "lucide-react";
 
 const TINTS = ["tint-peach", "tint-mint", "tint-blue", "tint-sand"] as const;
 
@@ -37,7 +38,9 @@ export function DishPhotoTile({
           onError={() => setFailed(true)}
         />
       ) : (
-        <span className="diet-photo-plate" aria-hidden="true" />
+        <span className="diet-photo-plate" aria-hidden="true">
+          <Utensils size={size === "lg" ? 20 : 15} />
+        </span>
       )}
     </span>
   );

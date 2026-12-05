@@ -421,9 +421,7 @@ export function StackedBarChart({
                 <div
                   className="doc-bar-limit-line"
                   style={{ bottom: `${28 + Math.round((limitBottomPct / 100) * 128)}px` }}
-                >
-                  {limitLabel && <span className="doc-bar-limit-label">{limitLabel}</span>}
-                </div>
+                />
               )}
               {days.map((day, idx) => {
                 const isOver = Boolean(limit && limit > 0 && day.total > limit);
@@ -478,6 +476,12 @@ export function StackedBarChart({
                   {seg.label}
                 </span>
               ))}
+              {limitLabel && (
+                <span className="doc-bar-limit-label">
+                  <span className="doc-bar-limit-swatch" aria-hidden="true" />
+                  {limitLabel}
+                </span>
+              )}
             </div>
             {overLimitCount > 0 && (
               <span className="doc-bar-over-summary">

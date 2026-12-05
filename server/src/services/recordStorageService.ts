@@ -80,39 +80,53 @@ export async function uploadRecordObject(key: string, bytes: Uint8Array, content
   if (!response.ok) throw await responseError(response);
 }
 
+function readLocalRecordObject(key: string) {
+  const localPath = getLocalFilePath(key);
+  const directPath = path.join(config.uploadsPath, key);
+  const targetPath = fs.existsSync(localPath) ? localPath : fs.existsSync(directPath) ? directPath : null;
+  if (!targetPath) {
+    return null;
+  }
+  const resolvedTarget = path.resolve(targetPath);
+  const resolvedBase = path.resolve(config.uploadsPath);
+  if (!resolvedTarget.startsWith(resolvedBase + path.sep) && resolvedTarget !== resolvedBase) {
+    throw new Error(`Path traversal detected: ${key}`);
+  }
+  const ext = path.extname(targetPath).toLowerCase();
+  const mimeByExt: Record<string, string> = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.txt': 'text/plain',
+  };
+  return {
+    bytes: new Uint8Array(fs.readFileSync(targetPath)),
+    contentType: mimeByExt[ext] || 'application/octet-stream',
+  };
+}
+
 export async function downloadRecordObject(key: string) {
   if (key.includes('..') || path.isAbsolute(key)) {
     throw new Error(`Path traversal detected: ${key}`);
   }
   if (!hasSupabaseStorage()) {
-    const localPath = getLocalFilePath(key);
-    const directPath = path.join(config.uploadsPath, key);
-    const targetPath = fs.existsSync(localPath) ? localPath : fs.existsSync(directPath) ? directPath : null;
-    if (!targetPath) {
+    const localFile = readLocalRecordObject(key);
+    if (!localFile) {
       throw new Error(`File not found: ${key}`);
     }
-    const resolvedTarget = path.resolve(targetPath);
-    const resolvedBase = path.resolve(config.uploadsPath);
-    if (!resolvedTarget.startsWith(resolvedBase + path.sep) && resolvedTarget !== resolvedBase) {
-      throw new Error(`Path traversal detected: ${key}`);
-    }
-    const ext = path.extname(targetPath).toLowerCase();
-    const mimeByExt: Record<string, string> = {
-      '.pdf': 'application/pdf',
-      '.png': 'image/png',
-      '.jpg': 'image/jpeg',
-      '.jpeg': 'image/jpeg',
-      '.txt': 'text/plain',
-    };
-    return {
-      bytes: new Uint8Array(fs.readFileSync(targetPath)),
-      contentType: mimeByExt[ext] || 'application/octet-stream',
-    };
+    return localFile;
   }
   const response = await fetch(`${objectUrl(key).replace('/object/', '/object/authenticated/')}`, {
     headers: headers(),
   });
-  if (!response.ok) throw await responseError(response);
+  if (!response.ok) {
+    const localFallback = readLocalRecordObject(key);
+    if (localFallback) {
+      return localFallback;
+    }
+    throw await responseError(response);
+  }
   return {
     bytes: new Uint8Array(await response.arrayBuffer()),
     contentType: response.headers.get('content-type') || 'application/octet-stream',

@@ -306,9 +306,9 @@ export function HealthRecords({
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 lg:max-w-2xl lg:justify-end">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 lg:max-w-3xl lg:justify-end">
           {/* Search Input */}
-          <div className="relative flex-1 sm:max-w-xs">
+          <div className="relative flex-1 sm:min-w-[260px] sm:max-w-sm">
             <Search
               size={15}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
@@ -318,7 +318,7 @@ export function HealthRecords({
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, doctor, test, tag"
+              placeholder="Search name, doctor, tag"
               aria-label="Search health records"
               className="w-full min-h-[44px] pl-9 pr-8 rounded-xl border border-slate-200 bg-[#F9FBF9] text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#0F5D4B]"
               data-testid="records-search-input"
@@ -961,7 +961,7 @@ export function HealthRecords({
             Privacy: Your health records are private and stored securely. Only you and people you explicitly share a link with can access them.
           </span>
         </div>
-        <p className="m-0 text-slate-400">{DISCLAIMER}</p>
+        <p className="disclaimer m-0 text-slate-400">{DISCLAIMER}</p>
       </div>
     </div>
   );

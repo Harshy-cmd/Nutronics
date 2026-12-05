@@ -169,8 +169,7 @@ export function Progress({
       });
       await loadProgress();
       if (refresh) refresh();
-      showUndoToast(todayIso, previous, `Check-in updated for ${todayIso}.`);
-      notify(`Added +${deltaMl} ml water`);
+      showUndoToast(todayIso, previous, `Added +${deltaMl} ml water for ${todayIso}.`);
     } catch (err: any) {
       notify(err?.message || "Could not update water intake");
     } finally {
@@ -376,7 +375,6 @@ export function Progress({
           void loadProgress();
           if (refresh) refresh();
           showUndoToast(saved.date, prevSnapshot, `Check-in saved for ${saved.date}.`);
-          notify("Check-in saved successfully!");
         }}
       />
 

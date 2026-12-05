@@ -98,7 +98,12 @@ export function PatientDashboard({
                 >
                   <button
                     className="check-circle"
-                    aria-label={`Mark ${r.label} complete`}
+                    aria-label={
+                      r.done
+                        ? `Mark ${r.label} incomplete`
+                        : `Mark ${r.label} complete`
+                    }
+                    aria-pressed={Boolean(r.done)}
                     onClick={() =>
                       submit(`/patient/reminders/${r.id}`, "PATCH", {
                         done: !r.done,
@@ -141,7 +146,11 @@ export function PatientDashboard({
 
       <Card
         title="Thoughtfully planned for you"
-        subtitle="Today's meals · Doctor reviewed"
+        subtitle={
+          meals.length > 0 && meals.every((m: any) => m.status === "VERIFIED")
+            ? "Today's meals · Doctor reviewed"
+            : "Today's meals · Review status shown below"
+        }
         icon={Utensils}
       >
         {meals.length > 0 ? (

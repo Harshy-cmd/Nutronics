@@ -340,6 +340,8 @@ export function DoctorDashboard({
                         <Pill tone="sos" dot>
                           SOS · 7d
                         </Pill>
+                      ) : adherenceVal < ADHERENCE_TARGET ? (
+                        <Pill tone="amber">Below target</Pill>
                       ) : (
                         <Pill tone="stable">Stable</Pill>
                       )}

@@ -315,7 +315,7 @@ export function TrendsSection({
                 <XAxis dataKey="shortDate" tick={{ fontSize: 11, fill: "#64748B" }} />
                 <YAxis
                   tick={{ fontSize: 11, fill: "#64748B" }}
-                  width={46}
+                  width={60}
                   unit={` ${unitLabel}`}
                   domain={["auto", "auto"]}
                 />
@@ -395,7 +395,9 @@ export function TrendsSection({
           </span>
           <div className="text-lg font-bold text-[#173E39] flex items-center gap-1.5">
             <Flame size={16} className="text-amber-600" aria-hidden="true" />
-            <span data-testid="summary-streak">{summary?.streakDays ?? 0} days</span>
+            <span data-testid="summary-streak">
+              {summary?.streakDays ?? 0} {(summary?.streakDays ?? 0) === 1 ? "day" : "days"}
+            </span>
           </div>
           <span className="text-[11px] text-slate-500 block">Consecutive logged days</span>
         </div>

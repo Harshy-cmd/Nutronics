@@ -247,8 +247,11 @@ export function Assistant({
   const consent = useConsent();
 
   useEffect(() => {
-    if (messages.length > 0 && feedEndRef.current?.scrollIntoView) {
-      feedEndRef.current.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (submitting && feedEndRef.current) {
+      const container = feedEndRef.current.closest(".overflow-y-auto");
+      if (container) {
+        container.scrollTop = container.scrollHeight;
+      }
     }
   }, [messages.length, submitting]);
 
@@ -428,7 +431,7 @@ export function Assistant({
 
       {/* Main Chat Window Workspace */}
       <section
-        className="flex flex-col bg-[#F9FBF9] border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden min-h-[680px]"
+        className="flex flex-col bg-[#F9FBF9] border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden min-h-[680px] w-full max-w-full min-w-0"
         data-testid="assistant-workspace"
       >
         {/* Top Workspace Bar: History, New Chat & Consent Status */}
@@ -979,7 +982,7 @@ export function Assistant({
             </div>
           </div>
 
-          <p className="text-xs text-gray-400 text-center mt-2 mb-0">
+          <p className="disclaimer text-xs text-gray-400 text-center mt-2 mb-0">
             {DISCLAIMER}
           </p>
         </div>

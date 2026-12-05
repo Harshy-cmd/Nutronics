@@ -10,7 +10,9 @@ const CATEGORY_ICONS = {
 
 export function AdherenceOverview({ data: dashboardData }: { data: any }) {
   const { data, loading, error, isEmpty } = useAdherenceData(dashboardData);
-  const [activeDayIdx, setActiveDayIdx] = useState<number | null>(null);
+  const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
+  const [pinnedDayIdx, setPinnedDayIdx] = useState<number | null>(null);
+  const activeDayIdx = hoveredDayIdx ?? pinnedDayIdx;
 
   if (loading) {
     return (
@@ -103,11 +105,11 @@ export function AdherenceOverview({ data: dashboardData }: { data: any }) {
                   className={`adherence-bar-btn ${day.isToday ? "is-today" : ""} ${!hasData ? "is-empty" : ""} ${isSelected ? "is-active" : ""}`}
                   aria-label={ariaLabel}
                   aria-pressed={isSelected}
-                  onMouseEnter={() => setActiveDayIdx(idx)}
-                  onMouseLeave={() => setActiveDayIdx((prev) => (prev === idx ? null : prev))}
-                  onFocus={() => setActiveDayIdx(idx)}
-                  onBlur={() => setActiveDayIdx((prev) => (prev === idx ? null : prev))}
-                  onClick={() => setActiveDayIdx((prev) => (prev === idx ? null : idx))}
+                  onMouseEnter={() => setHoveredDayIdx(idx)}
+                  onMouseLeave={() => setHoveredDayIdx((prev) => (prev === idx ? null : prev))}
+                  onFocus={() => setHoveredDayIdx(idx)}
+                  onBlur={() => setHoveredDayIdx((prev) => (prev === idx ? null : prev))}
+                  onClick={() => setPinnedDayIdx((prev) => (prev === idx ? null : idx))}
                 >
                   <span className="adherence-bar-track">
                     <span

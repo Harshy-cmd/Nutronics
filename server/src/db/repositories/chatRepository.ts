@@ -33,6 +33,25 @@ export interface ReviewItem {
   resolvedAt: string | null;
 }
 
+function findMessageQueueRow(targetId: string | number): any {
+  const numericTarget = Number(targetId) || -1;
+  const byQueueId = db
+    .prepare(
+      `SELECT * FROM review_queue
+       WHERE item_type = 'MESSAGE' AND id = ?
+       LIMIT 1`,
+    )
+    .get(numericTarget) as any;
+  if (byQueueId) return byQueueId;
+  return db
+    .prepare(
+      `SELECT * FROM review_queue
+       WHERE item_type = 'MESSAGE' AND item_id = ?
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(String(targetId)) as any;
+}
+
 export const chatRepository = {
   createConversation(userId: string, title = "Nutrition Guidance"): string {
     const id = `conv-${randomUUID()}`;
@@ -526,12 +545,8 @@ export const chatRepository = {
     }
     const cleanNote = params.note ? params.note.replace(/<[^>]*>/g, "").trim() : null;
 
-    const targetRows = db.prepare(`
-      SELECT * FROM review_queue 
-      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
-    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+    let primaryRow = findMessageQueueRow(params.targetId);
 
-    let primaryRow = targetRows[0];
     let messageId: number;
     let patientId: string;
 
@@ -674,12 +689,8 @@ export const chatRepository = {
       throw err;
     }
 
-    const targetRows = db.prepare(`
-      SELECT * FROM review_queue 
-      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
-    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+    let primaryRow = findMessageQueueRow(params.targetId);
 
-    let primaryRow = targetRows[0];
     let messageId: number;
     let patientId: string;
 
@@ -778,12 +789,8 @@ export const chatRepository = {
     }
     const cleanNote = params.note ? params.note.replace(/<[^>]*>/g, "").trim() : null;
 
-    const targetRows = db.prepare(`
-      SELECT * FROM review_queue 
-      WHERE item_type = 'MESSAGE' AND (id = ? OR item_id = ?)
-    `).all(Number(params.targetId) || -1, String(params.targetId)) as any[];
+    let primaryRow = findMessageQueueRow(params.targetId);
 
-    let primaryRow = targetRows[0];
     let messageId: number;
     let patientId: string;
 

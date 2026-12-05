@@ -1,104 +1,576 @@
-import { useState } from "react";
-import { Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Heart,
+  KeyRound,
+  MailCheck,
+  Plus,
+  Search,
+  Stethoscope,
+  Users,
+  X,
+} from "lucide-react";
 import { api } from "../api";
-import { Card } from "../components/Card";
+import { getInitials, parseUtcDate } from "../components/admin/adminActivityUtils";
+
+type RoleFilter = "ALL" | "PATIENT" | "DOCTOR" | "ADMIN";
+
+function formatJoinedDate(value?: string | null): string {
+  if (!value) return "—";
+  const dt = parseUtcDate(value);
+  return dt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function formatRoleLabel(role: string): string {
+  if (role === "ADMIN") return "Admin";
+  if (role === "DOCTOR") return "Doctor";
+  if (role === "PATIENT") return "Patient";
+  return role;
+}
 
 export function AdminUsers({
   data,
+  currentUserId,
   refresh,
   notify,
 }: {
   data: any;
+  currentUserId?: string;
   refresh: () => void;
   notify: (s: string) => void;
 }) {
-  const [filter, setFilter] = useState("ALL");
+  const [filter, setFilter] = useState<RoleFilter>("ALL");
   const [search, setSearch] = useState("");
+  const [roleSortAsc, setRoleSortAsc] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [staffName, setStaffName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
-  const [staffRole, setStaffRole] = useState("DOCTOR");
+  const [staffRole, setStaffRole] = useState<"DOCTOR" | "ADMIN">("DOCTOR");
+  const [submitting, setSubmitting] = useState(false);
+  const [assignPopoverUserId, setAssignPopoverUserId] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const submit = async (path: string, method = "POST", body: any = {}) => {
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setDrawerOpen(false);
+        setAssignPopoverUserId(null);
+        return;
+      }
+      if (e.key === "/") {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    if (!assignPopoverUserId) return;
+    const onDocClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest(".adm-care-team-wrap")) {
+        setAssignPopoverUserId(null);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [assignPopoverUserId]);
+
+  const users: any[] = Array.isArray(data?.users) ? data.users : [];
+  const doctors: Array<{ id: string; name: string; email: string }> = Array.isArray(data?.doctors)
+    ? data.doctors
+    : [];
+  const assignments: Array<{ doctor_id: string; patient_id: string }> = Array.isArray(
+    data?.assignments,
+  )
+    ? data.assignments
+    : [];
+
+  const summary = useMemo(() => {
+    if (data?.summary) return data.summary;
+    return {
+      total: users.length,
+      active: users.filter((u) => Boolean(u.active)).length,
+      patientsTotal: users.filter((u) => u.role === "PATIENT").length,
+      patientsActive: users.filter((u) => u.role === "PATIENT" && Boolean(u.active)).length,
+      doctorsTotal: users.filter((u) => u.role === "DOCTOR").length,
+      doctorsActive: users.filter((u) => u.role === "DOCTOR" && Boolean(u.active)).length,
+      adminsTotal: users.filter((u) => u.role === "ADMIN").length,
+      adminsActive: users.filter((u) => u.role === "ADMIN" && Boolean(u.active)).length,
+    };
+  }, [data?.summary, users]);
+
+  const activeDoctorMap = useMemo(
+    () => new Map(doctors.map((d) => [d.id, d])),
+    [doctors],
+  );
+
+  const doctorAssignedCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const a of assignments) {
+      counts.set(a.doctor_id, (counts.get(a.doctor_id) || 0) + 1);
+    }
+    return counts;
+  }, [assignments]);
+
+  const filteredUsers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = users.filter((u) => {
+      if (filter !== "ALL" && u.role !== filter) return false;
+      if (!q) return true;
+      return `${u.name || ""} ${u.email || ""}`.toLowerCase().includes(q);
+    });
+    const order: Record<string, number> = { ADMIN: 0, DOCTOR: 1, PATIENT: 2 };
+    return [...list].sort((a, b) => {
+      const ra = order[a.role] ?? 9;
+      const rb = order[b.role] ?? 9;
+      if (ra !== rb) return roleSortAsc ? ra - rb : rb - ra;
+      return String(a.name || "").localeCompare(String(b.name || ""));
+    });
+  }, [users, filter, search, roleSortAsc]);
+
+  const submit = async (path: string, method = "POST", body: any = {}, successMsg = "Saved successfully") => {
     try {
       await api(path, { method, body: JSON.stringify(body) });
-      notify("Saved successfully");
+      notify(successMsg);
       refresh();
+      return true;
     } catch (e) {
       notify((e as Error).message);
+      return false;
+    }
+  };
+
+  const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(staffEmail.trim());
+  const showEmailError = staffEmail.trim().length > 0 && !isEmailValid;
+
+  const handleProvision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!staffName.trim() || !isEmailValid || submitting) return;
+    setSubmitting(true);
+    const ok = await submit(
+      "/admin/users",
+      "POST",
+      {
+        name: staffName.trim(),
+        email: staffEmail.trim(),
+        role: staffRole,
+      },
+      staffRole === "DOCTOR" ? "Doctor account provisioned" : "Administrator account provisioned",
+    );
+    setSubmitting(false);
+    if (ok) {
+      setStaffName("");
+      setStaffEmail("");
+      setDrawerOpen(false);
     }
   };
 
   return (
-    <>
-    <Card title="Provision staff account" subtitle="The staff member signs in with the exact provisioned email using the configured Firebase link or Google sign-in." icon={Users}>
-      <div className="form-grid">
-        <label>Staff name<input value={staffName} onChange={e => setStaffName(e.target.value)} /></label>
-        <label>Work email<input type="email" value={staffEmail} onChange={e => setStaffEmail(e.target.value)} /></label>
-        <label>Portal role<select value={staffRole} onChange={e => setStaffRole(e.target.value)}><option value="DOCTOR">Doctor</option><option value="ADMIN">Administrator</option></select></label>
-      </div>
-      <button className="button primary" disabled={!staffName.trim() || !staffEmail.trim()} onClick={async () => { await submit("/admin/users", "POST", { name: staffName.trim(), email: staffEmail.trim(), role: staffRole }); setStaffName(""); setStaffEmail(""); }}>Provision staff</button>
-    </Card>
-    <Card title="People on Nutronics" subtitle="Manage account access and assign patients to doctors" icon={Users}>
-      <div className="toolbar">
-        <input
-          placeholder="Search people"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <div className="filter-pills">
-          {["ALL", "PATIENT", "DOCTOR", "ADMIN"].map((x) => (
-            <button
-              className={filter === x ? "selected" : ""}
-              key={x}
-              onClick={() => setFilter(x)}
-            >
-              {x}
-            </button>
-          ))}
+    <div className="adm-page">
+      <div className="adm-page-header">
+        <div>
+          <div className="adm-eyebrow">PLATFORM</div>
+          <h1 className="adm-page-title">User management</h1>
+          <p className="adm-page-subtitle">
+            Provision staff, control account access and assign patients to doctors.
+          </p>
         </div>
+        <button
+          type="button"
+          className="adm-btn primary"
+          onClick={() => setDrawerOpen(true)}
+        >
+          <Plus size={16} /> Provision staff
+        </button>
       </div>
-      <div className="table">
-        {(data?.users || [])
-          .filter(
-            (u: any) =>
-              (filter === "ALL" || u.role === filter) &&
-              (!search || `${u.name} ${u.email}`.toLowerCase().includes(search.toLowerCase())),
-          )
-          .map((u: any) => (
-            <div className="table-row" key={u.id}>
-              <b>{u.name}</b>
-              <span>{u.email}</span>
-              <span>{u.role}</span>
+
+      <div className="adm-summary-grid">
+        <button
+          type="button"
+          className={`adm-summary-card ${filter === "ALL" ? "selected" : ""}`}
+          onClick={() => setFilter("ALL")}
+        >
+          <span className="adm-kpi-icon mint">
+            <Users size={18} />
+          </span>
+          <div>
+            <strong>{summary.total}</strong>
+            <span>Everyone · {summary.active} active</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className={`adm-summary-card ${filter === "PATIENT" ? "selected" : ""}`}
+          onClick={() => setFilter("PATIENT")}
+        >
+          <span className="adm-kpi-icon mint">
+            <Heart size={18} />
+          </span>
+          <div>
+            <strong>{summary.patientsTotal}</strong>
+            <span>Patients · {summary.patientsActive} active</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className={`adm-summary-card ${filter === "DOCTOR" ? "selected" : ""}`}
+          onClick={() => setFilter("DOCTOR")}
+        >
+          <span className="adm-kpi-icon blue">
+            <Stethoscope size={18} />
+          </span>
+          <div>
+            <strong>{summary.doctorsTotal}</strong>
+            <span>Doctors · {summary.doctorsActive} active</span>
+          </div>
+        </button>
+      </div>
+
+      <section className="adm-card">
+        <div className="adm-table-toolbar">
+          <div className="adm-search-box">
+            <Search size={15} />
+            <input
+              ref={searchRef}
+              type="search"
+              placeholder="Search by name or email"
+              aria-label="Search by name or email"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <span className="adm-search-kbd" aria-hidden="true">/</span>
+          </div>
+
+          <div className="adm-filter-pills" role="group" aria-label="Filter users by role">
+            {[
+              { key: "ALL" as RoleFilter, label: "All", count: summary.total },
+              { key: "PATIENT" as RoleFilter, label: "Patients", count: summary.patientsTotal },
+              { key: "DOCTOR" as RoleFilter, label: "Doctors", count: summary.doctorsTotal },
+              { key: "ADMIN" as RoleFilter, label: "Admins", count: summary.adminsTotal },
+            ].map((pill) => (
               <button
-                className="button small outline"
-                onClick={() =>
-                  submit(`/admin/users/${u.id}`, "PATCH", {
-                    active: !u.active,
-                  })
-                }
+                key={pill.key}
+                type="button"
+                className={`adm-filter-pill ${filter === pill.key ? "active" : ""}`}
+                onClick={() => setFilter(pill.key)}
               >
-                {u.active ? "Deactivate" : "Activate"}
+                {pill.label} <span>{pill.count}</span>
               </button>
-              {u.role === "PATIENT" && (
-                <div className="wide" style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "center" }}>
-                  <b>Assigned doctors</b>
-                  {(data?.doctors || []).map((doctor: any) => {
-                    const assigned = (data?.assignments || []).some((a: any) => a.patient_id === u.id && a.doctor_id === doctor.id);
-                    return <label key={doctor.id} style={{ display: "inline-flex", gap: 5, alignItems: "center", fontSize: 12 }}>
-                      <input type="checkbox" checked={assigned} onChange={(event) => {
-                        const activeDoctorIds = new Set((data?.doctors || []).map((d: any) => d.id));
-                        const ids = new Set((data?.assignments || []).filter((a: any) => a.patient_id === u.id && activeDoctorIds.has(a.doctor_id)).map((a: any) => a.doctor_id));
-                        if (event.target.checked) ids.add(doctor.id); else ids.delete(doctor.id);
-                        submit(`/admin/assignments/${u.id}`, "PUT", { doctorIds: [...ids] });
-                      }} /> {doctor.name}
-                    </label>;
-                  })}
-                </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="adm-table-scroll">
+          <table className="adm-users-table">
+            <thead>
+              <tr>
+                <th>PERSON</th>
+                <th>
+                  <button
+                    type="button"
+                    className="adm-sort-btn"
+                    onClick={() => setRoleSortAsc((v) => !v)}
+                    aria-label="Sort by role"
+                  >
+                    ROLE {roleSortAsc ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  </button>
+                </th>
+                <th>CARE TEAM</th>
+                <th>JOINED</th>
+                <th>STATUS</th>
+                <th>ACTIONS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredUsers.length === 0 ? (
+                <tr>
+                  <td colSpan={6} style={{ textAlign: "center", padding: "32px 16px", color: "#6e837d" }}>
+                    No accounts match your search or filter.
+                  </td>
+                </tr>
+              ) : (
+                filteredUsers.map((u) => {
+                  const isSelf = Boolean(currentUserId && u.id === currentUserId);
+                  const isActive = Boolean(u.active);
+                  const assignedDoctors =
+                    u.role === "PATIENT"
+                      ? assignments
+                          .filter((a) => a.patient_id === u.id && activeDoctorMap.has(a.doctor_id))
+                          .map((a) => activeDoctorMap.get(a.doctor_id)!)
+                      : [];
+                  const assignedPatientCount =
+                    u.role === "DOCTOR" ? doctorAssignedCountMap.get(u.id) || 0 : 0;
+
+                  return (
+                    <tr key={u.id}>
+                      <td>
+                        <div className="adm-person-cell">
+                          <div className="adm-person-avatar" aria-hidden="true">
+                            {getInitials(u.name)}
+                          </div>
+                          <div>
+                            <div className="adm-person-name">
+                              <span>{u.name}</span>
+                              {isSelf && <span className="adm-you-pill">YOU</span>}
+                            </div>
+                            <div className="adm-person-email">{u.email}</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`adm-role-pill ${String(u.role || "").toLowerCase()}`}>
+                          {formatRoleLabel(u.role)}
+                        </span>
+                      </td>
+                      <td>
+                        {u.role === "ADMIN" && (
+                          <span style={{ color: "#516c66" }}>Full portal access</span>
+                        )}
+                        {u.role === "DOCTOR" && (
+                          <span style={{ color: "#516c66" }}>
+                            {assignedPatientCount} assigned patient{assignedPatientCount === 1 ? "" : "s"}
+                          </span>
+                        )}
+                        {u.role === "PATIENT" && (
+                          <div className="adm-care-team-wrap">
+                            {assignedDoctors.length === 0 ? (
+                              <span className="adm-care-chip unassigned">Unassigned</span>
+                            ) : (
+                              assignedDoctors.map((doc) => (
+                                <span key={doc.id} className="adm-care-chip">
+                                  {doc.name}
+                                </span>
+                              ))
+                            )}
+                            <button
+                              type="button"
+                              className="adm-assign-btn"
+                              onClick={() =>
+                                setAssignPopoverUserId((cur) => (cur === u.id ? null : u.id))
+                              }
+                            >
+                              {assignedDoctors.length === 0 ? "+ Assign" : "Edit"}
+                            </button>
+                            {assignPopoverUserId === u.id && (
+                              <div className="adm-assign-popover" role="dialog" aria-label={`Assign doctors for ${u.name}`}>
+                                <div className="adm-assign-popover-title">Assigned doctors</div>
+                                {doctors.length === 0 ? (
+                                  <small style={{ color: "#6e837d" }}>No active doctors available.</small>
+                                ) : (
+                                  doctors.map((doctor) => {
+                                    const checked = assignedDoctors.some((d) => d.id === doctor.id);
+                                    return (
+                                      <label key={doctor.id} className="adm-assign-option">
+                                        <input
+                                          type="checkbox"
+                                          checked={checked}
+                                          onChange={(event) => {
+                                            const activeIds = new Set(doctors.map((d) => d.id));
+                                            const ids = new Set(
+                                              assignments
+                                                .filter(
+                                                  (a) =>
+                                                    a.patient_id === u.id &&
+                                                    activeIds.has(a.doctor_id),
+                                                )
+                                                .map((a) => a.doctor_id),
+                                            );
+                                            if (event.target.checked) ids.add(doctor.id);
+                                            else ids.delete(doctor.id);
+                                            submit(
+                                              `/admin/assignments/${u.id}`,
+                                              "PUT",
+                                              { doctorIds: [...ids] },
+                                              "Care team updated",
+                                            );
+                                          }}
+                                        />
+                                        <span>{doctor.name}</span>
+                                      </label>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: "nowrap" }}>{formatJoinedDate(u.created_at)}</td>
+                      <td>
+                        <span className={`adm-status-badge ${isActive ? "" : "inactive"}`}>
+                          <i className={`adm-dot ${isActive ? "" : "off"}`} />
+                          {isActive ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                      <td>
+                        {!isSelf && (
+                          <button
+                            type="button"
+                            className={`adm-btn ${isActive ? "danger-outline" : "teal-outline"}`}
+                            onClick={() =>
+                              submit(
+                                `/admin/users/${u.id}`,
+                                "PATCH",
+                                { active: !isActive },
+                                isActive ? "Account deactivated" : "Account activated",
+                              )
+                            }
+                          >
+                            {isActive ? "Deactivate" : "Activate"}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="adm-card-foot">
+          <span>
+            Showing {filteredUsers.length} of {users.length} people
+          </span>
+          <span>Care-team changes sync to the doctor portal instantly</span>
+        </div>
+      </section>
+
+      {drawerOpen && (
+        <div
+          className="adm-drawer-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDrawerOpen(false);
+          }}
+        >
+          <aside
+            className="adm-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="provision-drawer-title"
+          >
+            <div className="adm-drawer-head">
+              <span className="adm-kpi-icon mint">
+                <Plus size={18} />
+              </span>
+              <div>
+                <h2 id="provision-drawer-title">Provision staff account</h2>
+                <p>
+                  The staff member signs in with this exact email using the configured Firebase
+                  link or Google sign-in.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="adm-drawer-close"
+                aria-label="Close drawer"
+                onClick={() => setDrawerOpen(false)}
+              >
+                <X size={16} />
+              </button>
             </div>
-          ))}
-      </div>
-    </Card>
-    </>
+
+            <form onSubmit={handleProvision} style={{ display: "contents" }}>
+              <div className="adm-drawer-body">
+                <div>
+                  <span className="adm-drawer-label">Portal role</span>
+                  <div className="adm-role-cards">
+                    <button
+                      type="button"
+                      className={`adm-role-card ${staffRole === "DOCTOR" ? "active" : ""}`}
+                      onClick={() => setStaffRole("DOCTOR")}
+                    >
+                      <span className="adm-kpi-icon blue">
+                        <Stethoscope size={17} />
+                      </span>
+                      <strong>Doctor</strong>
+                      <small>Reviews AI answers and reads dossiers of assigned patients.</small>
+                    </button>
+
+                    <button
+                      type="button"
+                      className={`adm-role-card ${staffRole === "ADMIN" ? "active" : ""}`}
+                      onClick={() => setStaffRole("ADMIN")}
+                    >
+                      <span className="adm-kpi-icon purple">
+                        <KeyRound size={17} />
+                      </span>
+                      <strong>Administrator</strong>
+                      <small>Manages accounts, care teams and platform settings.</small>
+                    </button>
+                  </div>
+                </div>
+
+                <label className="adm-field">
+                  <span className="adm-drawer-label">Staff name</span>
+                  <input
+                    value={staffName}
+                    onChange={(e) => setStaffName(e.target.value)}
+                    placeholder="Dr. Ananya Rao"
+                    required
+                  />
+                </label>
+
+                <label className="adm-field">
+                  <span className="adm-drawer-label">Work email</span>
+                  <input
+                    type="email"
+                    value={staffEmail}
+                    onChange={(e) => setStaffEmail(e.target.value)}
+                    placeholder="name@nutronics.org"
+                    aria-invalid={showEmailError}
+                    required
+                  />
+                  {showEmailError && (
+                    <small style={{ color: "#c54836", fontSize: 11.5, marginTop: 4, display: "block" }}>
+                      Enter a valid work email address.
+                    </small>
+                  )}
+                </label>
+
+                <div className="adm-info-box">
+                  <MailCheck size={17} style={{ color: "#157c6f", flexShrink: 0, marginTop: 1 }} />
+                  <span>
+                    The account is created as <b>active</b>. Assign patients from the People table
+                    once they’re provisioned.
+                  </span>
+                </div>
+              </div>
+
+              <div className="adm-drawer-foot">
+                <button
+                  type="button"
+                  className="adm-btn outline"
+                  onClick={() => setDrawerOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="adm-btn primary"
+                  disabled={!staffName.trim() || !isEmailValid || submitting}
+                >
+                  <Check size={15} />
+                  {staffRole === "DOCTOR" ? "Provision doctor" : "Provision administrator"}
+                </button>
+              </div>
+            </form>
+          </aside>
+        </div>
+      )}
+    </div>
   );
 }

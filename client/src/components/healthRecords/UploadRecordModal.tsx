@@ -253,7 +253,7 @@ export function UploadRecordModal({
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as HealthRecordCategory)}
-                className="mt-1 w-full min-h-[42px] px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
+                className="mt-1 w-full h-[42px] px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
               >
                 {HEALTH_RECORD_CATEGORIES_LIST.map((c) => (
                   <option key={c} value={c}>
@@ -269,7 +269,7 @@ export function UploadRecordModal({
                 required
                 value={recordDate}
                 onChange={(e) => setRecordDate(e.target.value)}
-                className="mt-1 w-full min-h-[42px] px-3 rounded-xl border border-slate-200 text-xs text-slate-800"
+                className="mt-1 w-full h-[42px] px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
               />
             </label>
             <label className="block text-xs font-semibold text-slate-700">
@@ -279,7 +279,7 @@ export function UploadRecordModal({
                 value={doctorName}
                 onChange={(e) => setDoctorName(e.target.value)}
                 placeholder="e.g. Dr. A. Rao"
-                className="mt-1 w-full min-h-[42px] px-3 rounded-xl border border-slate-200 text-xs text-slate-800"
+                className="mt-1 w-full h-[42px] px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
               />
             </label>
             <label className="block text-xs font-semibold text-slate-700">
@@ -289,7 +289,7 @@ export function UploadRecordModal({
                 value={tagsText}
                 onChange={(e) => setTagsText(e.target.value)}
                 placeholder="routine, annual"
-                className="mt-1 w-full min-h-[42px] px-3 rounded-xl border border-slate-200 text-xs text-slate-800"
+                className="mt-1 w-full h-[42px] px-3 rounded-xl border border-slate-200 bg-white text-xs text-slate-800"
               />
             </label>
             <label className="block text-xs font-semibold text-slate-700 sm:col-span-2">
