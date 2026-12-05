@@ -33,6 +33,7 @@ import {
   ShieldIcon,
 } from "./components/doctor";
 import { api, restoreSession, setAccessToken } from "./api";
+import { DEMO_PASSWORD } from "./demoAccounts";
 import { DISCLAIMER } from "./constants";
 import type { User } from "./types";
 import { Card } from "./components/Card";
@@ -338,6 +339,8 @@ export default function App() {
     localStorage.removeItem("nutronics_token");
     localStorage.removeItem("nutronics_user");
     localStorage.removeItem("nutronics_pending_staff_email");
+    localStorage.removeItem("nutronics_pending_staff_email_DOCTOR");
+    localStorage.removeItem("nutronics_pending_staff_email_ADMIN");
     setMe(null);
     navigate("/");
   };
@@ -356,7 +359,7 @@ export default function App() {
 
   const login = async (
     email: string,
-    password = "password123",
+    password = DEMO_PASSWORD,
     portalRole?: "DOCTOR" | "ADMIN",
   ) => {
     try {
@@ -409,7 +412,7 @@ export default function App() {
 
   const requestStaffOtp = async (email: string, portalRole: "DOCTOR" | "ADMIN") => {
     if (firebaseAuthEnabled) {
-      localStorage.setItem("nutronics_pending_staff_email", email.toLowerCase());
+      localStorage.setItem(`nutronics_pending_staff_email_${portalRole}`, email.toLowerCase());
       await sendFirebaseEmailLink(email, window.location.pathname);
       return;
     }
@@ -431,7 +434,9 @@ export default function App() {
           method: "POST",
           body: JSON.stringify({ credential: firebaseToken, portalRole }),
         });
-        localStorage.removeItem("nutronics_pending_staff_email");
+        localStorage.removeItem(`nutronics_pending_staff_email_${portalRole}`);
+    localStorage.removeItem("nutronics_pending_staff_email_DOCTOR");
+    localStorage.removeItem("nutronics_pending_staff_email_ADMIN");
         finishLogin(a);
         return;
       }

@@ -5,6 +5,10 @@ import { db } from "./db/schema.js";
 import { auth, roles } from "./middleware/auth.js";
 import { chatRepository } from "./db/repositories/chatRepository.js";
 import { escapeCsvCell } from "./utils/csv.js";
+import {
+  syncGoogleIdToSupabase,
+  upsertStaffUserToSupabase,
+} from "./services/supabaseUserSync.js";
 
 const all = (sql: string, ...args: any[]) => db.prepare(sql).all(...args);
 const get = (sql: string, ...args: any[]) =>
@@ -463,10 +467,19 @@ export function attachRoutes(app: Express) {
       return res.status(409).json({ error: "An account already exists for this email" });
     }
     const id = `staff-${randomUUID()}`;
+    const passwordHash = bcrypt.hashSync(randomUUID(), 10);
     change(
       "INSERT INTO users(id,email,password,name,role,conditions,auth_provider,google_id) VALUES(?,?,?,?,?,'[]','firebase',?)",
-      id, email, bcrypt.hashSync(randomUUID(), 10), name, role, googleId
+      id, email, passwordHash, name, role, googleId
     );
+    void upsertStaffUserToSupabase({
+      id,
+      email,
+      password: passwordHash,
+      name,
+      role,
+      googleId,
+    });
     change(
       "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
       req.user!.id, "staff_provisioned", "user", id, JSON.stringify({ email, role, googleLinked: Boolean(googleId) })
@@ -502,7 +515,7 @@ export function attachRoutes(app: Express) {
       }
     }
 
-    const target = get("SELECT id FROM users WHERE id=?", req.params.id);
+    const target = get("SELECT id, email FROM users WHERE id=?", req.params.id);
     if (!target) return res.status(404).json({ error: "Account not found" });
 
     if (hasGoogleId && normalizedGoogleId !== null) {
@@ -525,6 +538,7 @@ export function attachRoutes(app: Express) {
     }
     if (hasGoogleId) {
       change("UPDATE users SET google_id=? WHERE id=?", normalizedGoogleId, req.params.id);
+      void syncGoogleIdToSupabase(String(target.email || "").toLowerCase(), normalizedGoogleId);
       change(
         "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
         req.user!.id,

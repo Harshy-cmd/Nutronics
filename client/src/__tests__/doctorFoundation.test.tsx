@@ -54,7 +54,7 @@ describe("Doctor Portal Phase 1 – Foundation", () => {
   it("renders doctor shell with Care team label, topbar search, breadcrumbs, and omits patient care-card", async () => {
     localStorage.setItem(
       "nutronics_user",
-      JSON.stringify({ id: "doctor-1", email: "doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" }),
+      JSON.stringify({ id: "doctor-1", email: "priya.doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" }),
     );
     localStorage.setItem("nutronics_token", "doc-token");
 
@@ -94,7 +94,7 @@ describe("Doctor Portal Phase 1 – Foundation", () => {
   it("does not fall back to legacy chat count for Review queue sidebar badge when pendingReviewCount is 0", async () => {
     localStorage.setItem(
       "nutronics_user",
-      JSON.stringify({ id: "doctor-1", email: "doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" }),
+      JSON.stringify({ id: "doctor-1", email: "priya.doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" }),
     );
     localStorage.setItem("nutronics_token", "doc-token");
 
@@ -134,7 +134,7 @@ describe("Doctor Portal Phase 1 – Foundation", () => {
   it("syncs Review queue badge from /doctor/dashboard when landing directly on /doctor/guidelines", async () => {
     localStorage.setItem(
       "nutronics_user",
-      JSON.stringify({ id: "doctor-1", email: "doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" }),
+      JSON.stringify({ id: "doctor-1", email: "priya.doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" }),
     );
     localStorage.setItem("nutronics_token", "doc-token");
 

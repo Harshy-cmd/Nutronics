@@ -1952,7 +1952,7 @@ async function runTests() {
   if (!existingDoc) {
     db.prepare(`
       INSERT INTO users (id, name, email, password, role, conditions, allergies)
-      VALUES ('doctor-1', 'Dr. Demo', 'doctor@nutronics.org', 'dummy_hash', 'DOCTOR', '[]', '[]')
+      VALUES ('doctor-1', 'Dr. Demo', 'priya.doctor@nutronics.org', 'dummy_hash', 'DOCTOR', '[]', '[]')
     `).run();
   }
 

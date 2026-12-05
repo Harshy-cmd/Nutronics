@@ -33,9 +33,10 @@ import { createDietRouter, type DietRouterOptions } from './routes/diet.js';
 import { getDishImageMap, getPatientDietPlan, getVerifiedDietFoods } from './services/diet/dietService.js';
 import { getPatientRemindersPayload, syncTodayReminderDailyStatus } from './services/remindersService.js';
 import { deriveDishTags, DISH_TAG_THRESHOLDS, type DishTagKey } from './config/dietThresholds.js';
-import { downloadRecordObject } from './services/recordStorageService.js';
+import { deleteRecordObject, downloadRecordObject } from './services/recordStorageService.js';
 import { escapeCsvCell } from './utils/csv.js';
 import { chatRepository } from './db/repositories/chatRepository.js';
+import { syncUsersFromSupabase } from './services/supabaseUserSync.js';
 
 fs.mkdirSync(config.uploadsPath, { recursive: true });
 
@@ -51,9 +52,17 @@ export { isAllowedOrigin };
 
 export function createApp(options?: { assistant?: AssistantRouterOptions; diet?: DietRouterOptions }) {
   const app = express();
+  app.disable('x-powered-by');
   if (config.trustProxy) {
     app.set('trust proxy', config.trustProxy);
   }
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   app.use(
     cors({
@@ -245,24 +254,42 @@ app.post('/api/patient/records', upload.single('file'), (req, res) => {
   res.status(201).json(one('SELECT id,name,category,created_at FROM records WHERE id=?', id));
 });
 
-app.get('/api/patient/records/:id/download', (req, res) => {
+app.get('/api/patient/records/:id/download', async (req, res) => {
   const rec = one(
     'SELECT * FROM records WHERE id=? AND user_id=?',
     Number(req.params.id),
     req.user!.id
   );
   if (!rec) return res.status(404).json({ error: 'Record not found' });
-  res.download(path.join(config.uploadsPath, rec.file_path), rec.name);
+  if (!rec.file_path || rec.file_path.includes('..') || path.isAbsolute(rec.file_path)) {
+    return res.status(400).json({ error: 'Invalid record file path' });
+  }
+  try {
+    const file = await downloadRecordObject(rec.file_path);
+    res.setHeader('Content-Type', file.contentType);
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename*=UTF-8''${encodeURIComponent(String(rec.name || 'record'))}`
+    );
+    res.send(Buffer.from(file.bytes));
+  } catch (err: any) {
+    if (err?.message?.includes('Path traversal')) {
+      return res.status(400).json({ error: err.message });
+    }
+    res.status(404).json({ error: 'Record file not found' });
+  }
 });
 
-app.delete('/api/patient/records/:id', (req, res) => {
+app.delete('/api/patient/records/:id', async (req, res) => {
   const rec = one(
     'SELECT * FROM records WHERE id=? AND user_id=?',
     Number(req.params.id),
     req.user!.id
   );
   if (rec) {
-    fs.rmSync(path.join(config.uploadsPath, rec.file_path), { force: true });
+    if (rec.file_path && !rec.file_path.includes('..') && !path.isAbsolute(rec.file_path)) {
+      await deleteRecordObject(rec.file_path).catch(() => {});
+    }
     run('DELETE FROM records WHERE id=?', rec.id);
   }
   res.json({ ok: true });
@@ -383,15 +410,35 @@ app.post('/api/patient/deletion-request', (req, res) => {
   res.status(202).json({ ok: true, message: 'Your request was recorded. Account and file deletion requires administrator follow-up; this request does not immediately erase data.' });
 });
 
+const profilePatchSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    age: z.coerce.number().int().min(1).max(120).optional(),
+    conditions: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    settings: z.record(z.unknown()).optional(),
+  })
+  .strict();
+
 app.patch('/api/patient/profile', (req, res) => {
+  const parsed = profilePatchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid profile update' });
+  }
   const user = one('SELECT * FROM users WHERE id=?', req.user!.id);
-  const settings = { ...JSON.parse(user.settings || '{}'), ...(req.body.settings || {}) };
+  const existingSettings = JSON.parse(user.settings || '{}');
+  const nextSettings = { ...existingSettings };
+  if (parsed.data.settings) {
+    for (const [k, v] of Object.entries(parsed.data.settings)) {
+      if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+      nextSettings[k] = v;
+    }
+  }
   run(
     'UPDATE users SET name=?,age=?,conditions=?,settings=? WHERE id=?',
-    req.body.name || user.name,
-    req.body.age || user.age,
-    JSON.stringify(req.body.conditions || JSON.parse(user.conditions)),
-    JSON.stringify(settings),
+    parsed.data.name ?? user.name,
+    parsed.data.age ?? user.age,
+    JSON.stringify(parsed.data.conditions ?? JSON.parse(user.conditions || '[]')),
+    JSON.stringify(nextSettings),
     user.id
   );
   res.json({ user: safeUser(one('SELECT * FROM users WHERE id=?', user.id)) });
@@ -427,7 +474,7 @@ app.get('/api/patient/devices', (req, res) => {
 });
 
 app.post('/api/patient/devices', (req, res) => {
-  const name = String(req.body.name || 'Health Tracker');
+  const name = String(req.body?.name || 'Health Tracker').trim().slice(0, 80) || 'Health Tracker';
   const r = run('INSERT INTO devices(user_id,name,paired) VALUES(?,?,0)', req.user!.id, name);
   res.status(201).json(one('SELECT * FROM devices WHERE id=?', r.lastInsertRowid));
 });
@@ -483,8 +530,13 @@ app.patch('/api/patient/notifications/:id', (req, res) => {
 app.post('/api/patient/sos', (req, res) => {
   run('INSERT INTO sos(user_id) VALUES(?)', req.user!.id);
   run(
-    "INSERT INTO notifications(user_id,message) SELECT id,? FROM users WHERE role='DOCTOR'",
-    'SOS alert dispatched by ' + req.user!.name
+    `INSERT INTO notifications(user_id,message)
+     SELECT u.id, ?
+     FROM users u
+     JOIN doctor_patient_assignments dpa ON dpa.doctor_id = u.id
+     WHERE dpa.patient_id = ? AND u.role = 'DOCTOR' AND u.active = 1`,
+    'SOS alert dispatched by ' + req.user!.name,
+    req.user!.id
   );
   res.json({
     recorded: true,
@@ -619,6 +671,9 @@ app.use(errorHandler);
 export const app = createApp();
 
 if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
+  void syncUsersFromSupabase().catch((err) => {
+    console.warn('[supabaseUserSync] Startup sync failed:', (err as Error).message);
+  });
   app.listen(config.port, config.host, () =>
     console.log(`Nutronics API listening on http://${config.host}:${config.port}`)
   );

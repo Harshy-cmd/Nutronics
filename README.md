@@ -179,15 +179,15 @@ graph LR
 <a id="demo-accounts"></a>
 ## 🔑 Demo Accounts
 
-When `VITE_SHOW_DEMO=true` in `.env`, instant demo buttons appear on the login screen. All demo accounts use password: **`password123`**.
+When `VITE_SHOW_DEMO=true` in `.env`, instant demo buttons appear on the login screen. All demo accounts use password: **`Nutronics#2026`** (overridable via `SEED_DEMO_PASSWORD` / `VITE_DEMO_PASSWORD`).
 
 | Role | Email | Clinical Focus |
 |---|---|---|
-| **Patient** | `patient@nutronics.org` | Aarav Sharma (68) — Type 2 Diabetes & Hypertension |
-| **Patient** | `meera@nutronics.org` | Meera Nair (72) — Chronic Kidney Disease (Stage 3) |
-| **Patient** | `kabir@nutronics.org` | Kabir Verma (58) — Cardiovascular Health & Obesity |
-| **Doctor** | `doctor@nutronics.org` | Dr. Priya Menon — Internal Medicine & Clinical Nutrition |
-| **Admin** | `admin@nutronics.org` | Vikram Desai — Systems Administrator |
+| **Patient** | `aarav.demo@nutronics.org` | Aarav Sharma (68) — Type 2 Diabetes & Hypertension |
+| **Patient** | `meera.demo@nutronics.org` | Meera Nair (72) — Chronic Kidney Disease (Stage 3) |
+| **Patient** | `kabir.demo@nutronics.org` | Kabir Verma (58) — Cardiovascular Health & Obesity |
+| **Doctor** | `priya.doctor@nutronics.org` | Dr. Priya Menon — Internal Medicine & Clinical Nutrition |
+| **Admin** | `vikram.admin@nutronics.org` | Vikram Desai — Systems Administrator |
 
 ---
 

@@ -12,6 +12,7 @@ import { db } from '../db/schema.js';
 import { ensurePatientStarterData } from '../services/starterDataService.js';
 import { auth } from '../middleware/auth.js';
 import { getUnverifiedFirebaseClaims, verifyFirebaseIdToken } from '../services/firebaseToken.js';
+import { syncGoogleIdToSupabase, syncUserFromSupabaseByEmail } from '../services/supabaseUserSync.js';
 
 export const authRouter = Router();
 
@@ -21,6 +22,17 @@ const googleClient = new OAuth2Client(config.googleClientId);
 const rows = (sql: string, ...args: any[]) => db.prepare(sql).all(...args);
 const one = (sql: string, ...args: any[]) => db.prepare(sql).get(...args) as any;
 const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args);
+
+async function findUserByEmailWithSync(emailLower: string) {
+  let user = one('SELECT * FROM users WHERE email=?', emailLower);
+  if (!user) {
+    const synced = await syncUserFromSupabaseByEmail(emailLower);
+    if (synced) {
+      user = one('SELECT * FROM users WHERE email=?', emailLower);
+    }
+  }
+  return user;
+}
 
 export function safeUser(u: any) {
   return {
@@ -188,9 +200,11 @@ const resetPasswordLimiter = rateLimit({
 
 const staffRoleSchema = z.enum(['DOCTOR', 'ADMIN']);
 const DEMO_EMAILS = [
-  'patient@nutronics.org',
-  'doctor@nutronics.org',
-  'admin@nutronics.org',
+  'aarav.demo@nutronics.org',
+  'meera.demo@nutronics.org',
+  'kabir.demo@nutronics.org',
+  'priya.doctor@nutronics.org',
+  'vikram.admin@nutronics.org',
 ];
 
 const isProductionDemoEmail = (email: string) =>
@@ -201,7 +215,7 @@ function codeHash(userId: string, code: string) {
 }
 
 // POST /api/auth/login
-authRouter.post('/login', loginLimiter, (req: Request, res: Response) => {
+authRouter.post('/login', loginLimiter, async (req: Request, res: Response) => {
   const parsed = z
     .object({
       email: z.string().trim().email('Enter a valid email address'),
@@ -221,10 +235,7 @@ authRouter.post('/login', loginLimiter, (req: Request, res: Response) => {
     return res.status(403).json({ error: 'Demo accounts are disabled in production' });
   }
 
-  const user = one('SELECT * FROM users WHERE email=?', emailLower);
-  if (parsed.data.portalRole && user?.role !== parsed.data.portalRole) {
-    return res.status(403).json({ error: 'This account does not have access to that portal.' });
-  }
+  const user = await findUserByEmailWithSync(emailLower);
 
   let passwordValid = false;
   try {
@@ -236,6 +247,11 @@ authRouter.post('/login', loginLimiter, (req: Request, res: Response) => {
 
   if (!user || !user.active || !passwordValid) {
     return res.status(401).json({ error: 'Email or password is incorrect' });
+  }
+
+  // Enforce portal role only after credential verification to prevent email enumeration
+  if (parsed.data.portalRole && user.role !== parsed.data.portalRole) {
+    return res.status(403).json({ error: 'This account does not have access to that portal.' });
   }
 
   const accessToken = createAccessToken(user.id);
@@ -259,7 +275,7 @@ authRouter.post('/otp/request', otpRequestLimiter, async (req: Request, res: Res
   const email = parsed.data.email.toLowerCase();
   const genericResponse = { message: 'If an eligible account exists, a sign-in code has been sent.' };
   if (isProductionDemoEmail(email)) return res.json(genericResponse);
-  const user = one('SELECT id,email,role,active FROM users WHERE email=?', email);
+  const user = await findUserByEmailWithSync(email);
   if (!user || !user.active || user.role !== parsed.data.portalRole) return res.json(genericResponse);
 
   const code = String(randomInt(100000, 1000000));
@@ -286,7 +302,7 @@ authRouter.post('/otp/request', otpRequestLimiter, async (req: Request, res: Res
 });
 
 // POST /api/auth/otp/verify
-authRouter.post('/otp/verify', otpVerifyLimiter, (req: Request, res: Response) => {
+authRouter.post('/otp/verify', otpVerifyLimiter, async (req: Request, res: Response) => {
   const parsed = z.object({
     email: z.string().trim().email(),
     code: z.string().regex(/^\d{6}$/),
@@ -295,7 +311,8 @@ authRouter.post('/otp/verify', otpVerifyLimiter, (req: Request, res: Response) =
   if (!parsed.success) return res.status(400).json({ error: 'Enter a valid email and 6-digit code.' });
 
   const email = parsed.data.email.toLowerCase();
-  const user = one('SELECT * FROM users WHERE email=? AND active=1', email);
+  const matched = await findUserByEmailWithSync(email);
+  const user = matched && matched.active ? matched : null;
   if (!user || user.role !== parsed.data.portalRole || isProductionDemoEmail(email)) {
     return res.status(401).json({ error: 'The code is invalid or expired.' });
   }
@@ -323,12 +340,12 @@ authRouter.post('/otp/verify', otpVerifyLimiter, (req: Request, res: Response) =
 });
 
 // POST /api/auth/register
-authRouter.post('/register', registerLimiter, (req: Request, res: Response) => {
+authRouter.post('/register', registerLimiter, async (req: Request, res: Response) => {
   const parsed = z
     .object({
-      name: z.string().trim().min(2, 'Name must be at least 2 characters'),
+      name: z.string().trim().min(2, 'Name must be at least 2 characters').max(120),
       email: z.string().trim().email('Enter a valid email address'),
-      password: z.string().min(8, 'Password must be at least 8 characters'),
+      password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password must be 128 characters or fewer'),
       age: z.coerce.number().int().min(18).max(120).optional().default(30),
       conditions: z.array(z.string()).optional().default([]),
       privacyConsent: z.boolean().optional(),
@@ -341,7 +358,7 @@ authRouter.post('/register', registerLimiter, (req: Request, res: Response) => {
 
   const emailLower = parsed.data.email.toLowerCase();
 
-  const existing = one('SELECT id FROM users WHERE email=?', emailLower);
+  const existing = await findUserByEmailWithSync(emailLower);
   if (existing) {
     return res.status(400).json({
       error: 'Unable to register with that email. If you already have an account, please sign in.',
@@ -440,22 +457,47 @@ authRouter.post('/google', async (req: Request, res: Response) => {
   }
 
   const emailLower = payload.email.toLowerCase();
-  let user = one('SELECT * FROM users WHERE email=?', emailLower);
+  let user = await findUserByEmailWithSync(emailLower);
 
   if (parsed.data.portalRole) {
-    if (
-      !user ||
-      user.role !== parsed.data.portalRole ||
-      !payload.sub ||
-      !user.google_id ||
-      user.google_id !== payload.sub
-    ) {
+    if (!user || user.role !== parsed.data.portalRole || !payload.sub) {
       return res.status(403).json({
         error: 'Google sign-in is not authorized for this staff account.',
       });
     }
-    if (!user.active) {
-      return res.status(401).json({ error: 'Account unavailable or deactivated' });
+    if (user.google_id) {
+      if (user.google_id !== payload.sub) {
+        return res.status(403).json({
+          error: 'Google sign-in is not authorized for this staff account.',
+        });
+      }
+      if (!user.active) {
+        return res.status(401).json({ error: 'Account unavailable or deactivated' });
+      }
+    } else {
+      if (!user.active) {
+        return res.status(401).json({ error: 'Account unavailable or deactivated' });
+      }
+      const canBindOnFirstSignIn =
+        user.auth_provider === 'firebase' || user.auth_provider === 'google';
+      if (!canBindOnFirstSignIn) {
+        return res.status(403).json({
+          error: 'Google sign-in is not authorized for this staff account.',
+        });
+      }
+      const duplicate = one(
+        'SELECT id FROM users WHERE google_id=? AND id<>?',
+        payload.sub,
+        user.id
+      );
+      if (duplicate) {
+        return res.status(403).json({
+          error: 'Google sign-in is not authorized for this staff account.',
+        });
+      }
+      run('UPDATE users SET google_id=? WHERE id=?', payload.sub, user.id);
+      user = one('SELECT * FROM users WHERE id=?', user.id);
+      void syncGoogleIdToSupabase(emailLower, payload.sub);
     }
   } else {
     if (user) {
@@ -468,13 +510,24 @@ authRouter.post('/google', async (req: Request, res: Response) => {
             'Google sign-in is not permitted for clinical or administrative accounts from this page. Please use the staff portal.',
         });
       }
-      if (!user.google_id && !firebaseIdentity) {
-        run(
-          'UPDATE users SET google_id=?, auth_provider=CASE WHEN auth_provider="local" THEN "google" ELSE auth_provider END WHERE id=?',
-          payload.sub,
-          user.id
-        );
-        user = one('SELECT * FROM users WHERE id=?', user.id);
+      if (!user.google_id && payload.sub) {
+        const duplicate = one('SELECT id FROM users WHERE google_id=? AND id<>?', payload.sub, user.id);
+        if (!duplicate) {
+          const nextProvider =
+            user.auth_provider === 'local'
+              ? firebaseIdentity
+                ? 'firebase'
+                : 'google'
+              : user.auth_provider;
+          run(
+            'UPDATE users SET google_id=?, auth_provider=? WHERE id=?',
+            payload.sub,
+            nextProvider,
+            user.id
+          );
+          user = one('SELECT * FROM users WHERE id=?', user.id);
+          void syncGoogleIdToSupabase(emailLower, payload.sub);
+        }
       }
     } else {
       const id = `user-${randomUUID()}`;
@@ -602,7 +655,8 @@ authRouter.post('/forgot-password', forgotPasswordLimiter, async (req: Request, 
     message: 'If an account exists with that email, password reset instructions have been sent.',
   };
 
-  const user = one('SELECT * FROM users WHERE email=? AND active=1', emailLower);
+  const matched = await findUserByEmailWithSync(emailLower);
+  const user = matched && matched.active ? matched : null;
   if (!user) {
     return res.json(genericResponse);
   }
@@ -631,7 +685,7 @@ authRouter.post('/reset-password', resetPasswordLimiter, (req: Request, res: Res
   const parsed = z
     .object({
       token: z.string().min(1, 'Reset token is required'),
-      password: z.string().min(8, 'Password must be at least 8 characters'),
+      password: z.string().min(8, 'Password must be at least 8 characters').max(128, 'Password must be 128 characters or fewer'),
     })
     .safeParse(req.body);
 

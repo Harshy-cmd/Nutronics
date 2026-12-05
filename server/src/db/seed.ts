@@ -13,10 +13,12 @@ const read = (name: string) =>
     fs.readFileSync(path.join(dataDir, `${name}.json`), "utf8"),
   ) as any[];
 const foods = read("foods");
+const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || "Nutronics#2026";
+
 const accounts = [
   [
     "patient-1",
-    "patient@nutronics.org",
+    "aarav.demo@nutronics.org",
     "Aarav Sharma",
     "PATIENT",
     68,
@@ -28,7 +30,7 @@ const accounts = [
   ],
   [
     "patient-2",
-    "meera@nutronics.org",
+    "meera.demo@nutronics.org",
     "Meera Nair",
     "PATIENT",
     72,
@@ -40,7 +42,7 @@ const accounts = [
   ],
   [
     "patient-3",
-    "kabir@nutronics.org",
+    "kabir.demo@nutronics.org",
     "Kabir Verma",
     "PATIENT",
     58,
@@ -50,18 +52,31 @@ const accounts = [
     [],
     { maxSodiumMg: 1500, maxCaloriesPerDay: 1800 },
   ],
-  ["doctor-1", "doctor@nutronics.org", "Dr. Priya Menon", "DOCTOR", null, [], [], [], [], {}],
-  ["admin-1", "admin@nutronics.org", "Vikram Desai", "ADMIN", null, [], [], [], [], {}],
+  ["doctor-1", "priya.doctor@nutronics.org", "Dr. Priya Menon", "DOCTOR", null, [], [], [], [], {}],
+  ["admin-1", "vikram.admin@nutronics.org", "Vikram Desai", "ADMIN", null, [], [], [], [], {}],
 ] as const;
 
 const insertUser = db.prepare(
-  "INSERT OR REPLACE INTO users(id,email,password,name,role,age,conditions,allergies,dietary_restrictions,preferences,clinical_limits) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+  `INSERT INTO users(id,email,password,name,role,age,conditions,allergies,dietary_restrictions,preferences,clinical_limits,active)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,1)
+   ON CONFLICT(id) DO UPDATE SET
+     email=excluded.email,
+     password=excluded.password,
+     name=excluded.name,
+     role=excluded.role,
+     age=excluded.age,
+     conditions=excluded.conditions,
+     allergies=excluded.allergies,
+     dietary_restrictions=excluded.dietary_restrictions,
+     preferences=excluded.preferences,
+     clinical_limits=excluded.clinical_limits,
+     active=1`,
 );
 for (const [id, email, name, role, age, conditions, allergies, restrictions, preferences, limits] of accounts)
   insertUser.run(
     id,
     email,
-    bcrypt.hashSync("password123", 10),
+    bcrypt.hashSync(DEMO_PASSWORD, 10),
     name,
     role,
     age,
@@ -72,7 +87,7 @@ for (const [id, email, name, role, age, conditions, allergies, restrictions, pre
     JSON.stringify(limits || {}),
   );
 
-// Seed doctor-patient assignments so doctor@nutronics.org sees all demo patients
+// Seed doctor-patient assignments so priya.doctor@nutronics.org sees all demo patients
 const addAssignment = db.prepare(
   "INSERT OR IGNORE INTO doctor_patient_assignments(doctor_id, patient_id) VALUES(?,?)"
 );

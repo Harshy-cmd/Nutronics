@@ -64,6 +64,12 @@ async function runTestSuite() {
 
   const { db, runAdditiveMigrationsStep6, runAdditiveMigrationsAkshay } = await import("../src/db/schema.js");
   const { config } = await import("../src/config.js");
+  // Keep scratch test hermetic against local uploadsPath and offline OTP even when .env configures Supabase/SMTP
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  (config as any).smtpHost = "";
+  (config as any).smtpUser = "";
+  (config as any).smtpPass = "";
   const { authRouter } = await import("../src/routes/auth.js");
   const { attachRoutes } = await import("../src/routes.js");
   const { auth, roles } = await import("../src/middleware/auth.js");
@@ -637,6 +643,95 @@ async function runTestSuite() {
       }),
     });
     tracked.equal(resProvisionedAdminLogin.status, 200, "Provisioned ADMIN with matching googleId logs in (200)");
+
+    // 10. Staff provisioned with auth_provider='firebase' and google_id NULL binds on first verified Google/Firebase sign-in
+    const unlinkedFirebaseDocEmail = "firebase.unlinked.doc@example.com";
+    const resProvisionFirebaseDoc = await fetch(`${baseUrl}/api/admin/users`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenAdmin}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: unlinkedFirebaseDocEmail,
+        name: "Dr. Firebase Unlinked",
+        role: "DOCTOR",
+      }),
+    });
+    tracked.equal(resProvisionFirebaseDoc.status, 201, "Admin provisions firebase staff without googleId (201)");
+    const resFirebaseFirstLogin = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedFirebaseDocEmail, "sub-firebase-first-1"),
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resFirebaseFirstLogin.status, 200, "Unlinked firebase staff binds google_id on first sign-in (200)");
+    const boundFirebaseRow = db.prepare("SELECT google_id FROM users WHERE email=?").get(unlinkedFirebaseDocEmail) as any;
+    tracked.equal(boundFirebaseRow.google_id, "sub-firebase-first-1", "First sign-in persists google_id for firebase staff");
+    const resFirebaseWrongSub = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(unlinkedFirebaseDocEmail, "sub-firebase-attacker"),
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resFirebaseWrongSub.status, 403, "Bound firebase staff rejects mismatched sub (403)");
+
+    // 11. Inactive unlinked firebase staff returns 401 and does not bind google_id
+    const inactiveFirebaseDocEmail = "firebase.inactive.doc@example.com";
+    db.prepare(
+      "INSERT OR REPLACE INTO users(id, email, password, name, role, active, conditions, google_id, auth_provider) VALUES('doc-fb-inact', ?, 'hash', 'Dr. Inactive FB', 'DOCTOR', 0, '[]', NULL, 'firebase')"
+    ).run(inactiveFirebaseDocEmail);
+    const resInactiveFirebaseLogin = await fetch(`${baseUrl}/api/auth/google`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        credential: makeStaffFirebaseToken(inactiveFirebaseDocEmail, "sub-inactive-fb-1"),
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resInactiveFirebaseLogin.status, 401, "Inactive unlinked firebase staff returns 401");
+    const inactiveFirebaseRow = db.prepare("SELECT google_id FROM users WHERE email=?").get(inactiveFirebaseDocEmail) as any;
+    tracked.equal(inactiveFirebaseRow.google_id, null, "Inactive unlinked firebase staff does not bind google_id");
+
+    // 12. Staff password login: unknown email returns 401 (no email enumeration), valid wrong-role returns 403
+    const resUnknownDocPortal = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "nonexistent.staff@example.com",
+        password: "SomePassword123!",
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resUnknownDocPortal.status, 401, "Unknown email on staff portal returns 401 instead of 403 enumeration");
+
+    const resWrongPortalValidCreds = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: "aarav.demo@nutronics.org",
+        password: process.env.SEED_DEMO_PASSWORD || "Nutronics#2026",
+        portalRole: "DOCTOR",
+      }),
+    });
+    tracked.equal(resWrongPortalValidCreds.status, 403, "Valid credentials for wrong portal role return 403");
+
+    // 13. SOS alert notifies ONLY assigned active doctors, never unassigned doctors
+    db.prepare("DELETE FROM notifications WHERE user_id IN (?, ?)").run(doc1Id, doc2Id);
+    const resSos = await fetch(`${baseUrl}/api/patient/sos`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenPat1}`, "Content-Type": "application/json" },
+      body: "{}",
+    });
+    tracked.equal(resSos.status, 200, "Patient SOS succeeds with 200");
+    tracked.equal(resSos.headers.get("x-content-type-options"), "nosniff", "Security header X-Content-Type-Options=nosniff set");
+    tracked.equal(resSos.headers.get("x-frame-options"), "DENY", "Security header X-Frame-Options=DENY set");
+    tracked.equal(resSos.headers.get("x-powered-by"), null, "X-Powered-By header disabled");
+    const doc1SosNotifs = db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND message LIKE 'SOS alert%'").get(doc1Id) as any;
+    const doc2SosNotifs = db.prepare("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND message LIKE 'SOS alert%'").get(doc2Id) as any;
+    tracked.equal(doc1SosNotifs.n, 1, "Assigned active doctor receives SOS notification");
+    tracked.equal(doc2SosNotifs.n, 0, "Unassigned doctor does NOT receive SOS notification");
 
     // --- SECTION 9: Staff OTP Dev-Only Logging ---
     console.log("\n--- SECTION 9: Staff OTP Dev-Only Logging ---");

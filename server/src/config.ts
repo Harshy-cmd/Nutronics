@@ -40,7 +40,10 @@ export const config = {
     serverDir,
     process.env.DATABASE_PATH || "data/nutronics.sqlite",
   ),
-  uploadsPath: path.resolve(serverDir, "uploads"),
+  uploadsPath: path.resolve(
+    serverDir,
+    process.env.UPLOADS_PATH?.trim() || "uploads",
+  ),
   healthRecordsStoragePath: path.resolve(serverDir, "storage", "health_records"),
   progressPhotosStoragePath: path.resolve(serverDir, "storage", "progress_photos"),
   dishImagesPath: path.resolve(serverDir, "storage", "dish_images"),

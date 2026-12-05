@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import type { User } from "../types";
+import { DEMO_ACCOUNTS } from "../demoAccounts";
 
 export function Landing({
   login,
@@ -80,13 +81,13 @@ export function Landing({
               <>
                 <button
                   className="button primary"
-                  onClick={() => void startDemo("patient@nutronics.org")}
+                  onClick={() => void startDemo(DEMO_ACCOUNTS.patient)}
                 >
                   Explore as a patient <ArrowRight size={17} />
                 </button>
                 <button
                   className="text-button"
-                  onClick={() => void startDemo("doctor@nutronics.org")}
+                  onClick={() => void startDemo(DEMO_ACCOUNTS.doctor)}
                 >
                   Doctor sign in <ChevronRight size={16} />
                 </button>
@@ -209,13 +210,13 @@ export function Landing({
           <span>
             <Sparkles size={17} /> Try the local demo with one click
           </span>
-          <button onClick={() => void startDemo("patient@nutronics.org")}>
+          <button onClick={() => void startDemo(DEMO_ACCOUNTS.patient)}>
             Patient <ArrowRight size={15} />
           </button>
-          <button onClick={() => void startDemo("doctor@nutronics.org")}>
+          <button onClick={() => void startDemo(DEMO_ACCOUNTS.doctor)}>
             Doctor <ArrowRight size={15} />
           </button>
-          <button onClick={() => void startDemo("admin@nutronics.org")}>
+          <button onClick={() => void startDemo(DEMO_ACCOUNTS.admin)}>
             Admin <ArrowRight size={15} />
           </button>
         </div>

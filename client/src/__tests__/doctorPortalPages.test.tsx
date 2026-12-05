@@ -433,7 +433,7 @@ describe("Doctor Portal Redesigned Pages", () => {
   it("displays pending Review queue count badge in Doctor sidebar via App", async () => {
     localStorage.setItem(
       "nutronics_user",
-      JSON.stringify({ id: "doctor-1", email: "doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" })
+      JSON.stringify({ id: "doctor-1", email: "priya.doctor@nutronics.org", name: "Dr. Priya Menon", role: "DOCTOR" })
     );
     localStorage.setItem("nutronics_token", "doc-token");
 

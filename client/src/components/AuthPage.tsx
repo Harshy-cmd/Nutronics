@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Eye, EyeOff, HeartPulse, AlertCircle } from 'lucide-react';
 import { GoogleAuthButton } from './GoogleAuthButton';
 import { firebaseAuthEnabled } from '../auth/firebaseAuth';
+import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../demoAccounts';
 
 interface AuthPageProps {
   login: (email: string, password?: string, portalRole?: 'DOCTOR' | 'ADMIN') => Promise<void>;
@@ -38,9 +39,11 @@ export function AuthPage({
   });
   const completingLink = useRef(false);
 
+  const pendingStaffEmailKey = portalRole ? `nutronics_pending_staff_email_${portalRole}` : null;
+
   // Form states
   const [email, setEmail] = useState(() =>
-    portalRole ? localStorage.getItem('nutronics_pending_staff_email') || '' : ''
+    pendingStaffEmailKey ? localStorage.getItem(pendingStaffEmailKey) || '' : ''
   );
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -93,7 +96,9 @@ export function AuthPage({
     setNotice('');
     setSubmitting(true);
     try {
-      localStorage.setItem('nutronics_pending_staff_email', email.trim().toLowerCase());
+      if (pendingStaffEmailKey) {
+        localStorage.setItem(pendingStaffEmailKey, email.trim().toLowerCase());
+      }
       await requestOtp(email.trim(), portalRole);
       setOtpSent(true);
       setNotice(firebaseAuthEnabled
@@ -115,7 +120,9 @@ export function AuthPage({
       await loginWithOtp(email.trim(), emailLinkCode, portalRole);
       window.history.replaceState({}, document.title, window.location.pathname);
       setEmailLinkCode('');
-      localStorage.removeItem('nutronics_pending_staff_email');
+      if (pendingStaffEmailKey) {
+        localStorage.removeItem(pendingStaffEmailKey);
+      }
     } catch (err: any) {
       setError(err.message || 'The code is invalid or expired.');
     } finally {
@@ -126,7 +133,8 @@ export function AuthPage({
   useEffect(() => {
     if (
       !firebaseAuthEnabled || !portalRole || !emailLinkCode || !email.trim() ||
-      email.trim().toLowerCase() !== localStorage.getItem('nutronics_pending_staff_email') ||
+      !pendingStaffEmailKey ||
+      email.trim().toLowerCase() !== localStorage.getItem(pendingStaffEmailKey) ||
       completingLink.current
     ) return;
 
@@ -137,7 +145,9 @@ export function AuthPage({
     void loginWithOtp(email.trim(), emailLinkCode, portalRole)
       .then(() => {
         window.history.replaceState({}, document.title, window.location.pathname);
-        localStorage.removeItem('nutronics_pending_staff_email');
+        if (pendingStaffEmailKey) {
+          localStorage.removeItem(pendingStaffEmailKey);
+        }
         setEmailLinkCode('');
       })
       .catch((err: any) => setError(err.message || 'The sign-in link is invalid or expired.'))
@@ -145,7 +155,7 @@ export function AuthPage({
         setSubmitting(false);
         completingLink.current = false;
       });
-  }, [email, emailLinkCode, loginWithOtp, portalRole]);
+  }, [email, emailLinkCode, loginWithOtp, pendingStaffEmailKey, portalRole]);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -354,7 +364,7 @@ export function AuthPage({
             )}
             {firebaseAuthEnabled && emailLinkCode && (
               <div className="auth-notice" role="status">
-                Opened a sign-in link. {email === localStorage.getItem('nutronics_pending_staff_email')
+                Opened a sign-in link. {pendingStaffEmailKey && email.trim().toLowerCase() === localStorage.getItem(pendingStaffEmailKey)
                   ? 'Completing sign-in…'
                   : 'Enter the same email address that received the link, then continue.'}
               </div>
@@ -499,19 +509,19 @@ export function AuthPage({
             <b>Quick demo access</b>
             <button
               type="button"
-              onClick={() => login('patient@nutronics.org', 'password123')}
+              onClick={() => login(DEMO_ACCOUNTS.patient, DEMO_PASSWORD)}
             >
               Patient demo
             </button>
             <button
               type="button"
-              onClick={() => login('doctor@nutronics.org', 'password123')}
+              onClick={() => login(DEMO_ACCOUNTS.doctor, DEMO_PASSWORD)}
             >
               Doctor demo
             </button>
             <button
               type="button"
-              onClick={() => login('admin@nutronics.org', 'password123')}
+              onClick={() => login(DEMO_ACCOUNTS.admin, DEMO_PASSWORD)}
             >
               Admin demo
             </button>
