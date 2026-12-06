@@ -96,7 +96,7 @@ export function ResetPasswordPage({ disclaimer }: { disclaimer: string }) {
 
       <main className="auth-card nx-auth-card nx-auth-single">
         <span className="card-icon">
-          <NutronicsMark size={28} variant="saffron" />
+          <NutronicsMark size={44} />
         </span>
         <div className="eyebrow">NEW PASSWORD</div>
         <h1>Create a new password</h1>

@@ -54,7 +54,7 @@ export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
 
       <main className="auth-card nx-auth-card nx-auth-single">
         <span className="card-icon">
-          <NutronicsMark size={28} variant="saffron" />
+          <NutronicsMark size={44} />
         </span>
         <div className="eyebrow">RECOVERY</div>
         <h1>Reset your password</h1>

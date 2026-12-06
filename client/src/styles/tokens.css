@@ -82,6 +82,8 @@
   --nx-accent-soft: #F5E5E7;
   --nx-accent-border: #DEC0C4;
   --nx-on-accent: #F8F1E7;
+  --nx-brand-stroke: #5B0F18;
+  --nx-brand-dot: #F47D84;
 
   /* Secondary Warm Accent */
   --nx-ochre: #8A5311;
@@ -182,6 +184,8 @@
   --nx-accent-soft: #2B1015;
   --nx-accent-border: #5E222B;
   --nx-on-accent: #F8F1E7;
+  --nx-brand-stroke: #F8F1E7;
+  --nx-brand-dot: #F08A9B;
 
   --nx-ochre: #EAB354;
   --nx-ochre-soft: #2B200E;

@@ -302,7 +302,7 @@ export function AuthPage({
 
         <main className="auth-card nx-auth-card">
           <span className="card-icon">
-            <NutronicsMark size={28} variant="saffron" />
+            <NutronicsMark size={44} />
           </span>
           <div className="eyebrow">
             {portalRole ? `${portalRole} PORTAL` : tab === 'signin' ? 'WELCOME BACK' : 'GET STARTED'}

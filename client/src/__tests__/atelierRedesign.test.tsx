@@ -39,7 +39,7 @@ describe("Atelier Clinical Redesign", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders Landing editorial sections, interactive stage controls, and switches Light/Dark theme", async () => {
+  it("renders Landing editorial sections, interactive preview controls, FAQ accordion, and switches Light/Dark theme", async () => {
     await act(async () => {
       root.render(
         <MemoryRouter>
@@ -48,16 +48,17 @@ describe("Atelier Clinical Redesign", () => {
       );
     });
 
-    expect(container.textContent).toContain("Feel more confident in your everyday care.");
-    expect(container.textContent).toContain("Chole & Moong Dal");
+    expect(container.textContent).toContain("Nutrition guidance your doctor stands behind.");
+    expect(container.textContent).toContain("Breakfast · Chole & moong dal");
     expect(container.textContent).toContain("1,240 kcal");
 
-    const markBtn = container.querySelector(".nx-preview-toggle") as HTMLButtonElement;
+    const markBtn = container.querySelector(".nx-l-eaten-btn") as HTMLButtonElement;
     expect(markBtn).toBeTruthy();
     await act(async () => {
       markBtn.click();
     });
     expect(container.textContent).toContain("1,650 kcal");
+    expect(markBtn.textContent).toBe("Eaten");
 
     const remindersTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
       el.textContent?.includes("Reminders"),
@@ -67,8 +68,17 @@ describe("Atelier Clinical Redesign", () => {
     await act(async () => {
       remindersTab.click();
     });
-    expect(container.textContent).toContain("94%");
-    expect(container.textContent).toContain("+12% vs last week");
+    expect(container.textContent).toContain("Morning medicines");
+    expect(container.textContent).toContain("5 / 8");
+
+    const aiTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("AI + Doctor"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      aiTab.click();
+    });
+    expect(container.textContent).toContain("Trusted · reviewed by Dr. Priya Menon");
+    expect(container.textContent).toContain("Pending review");
 
     const themeBtn = container.querySelector('button[aria-label="Switch to dark mode"]') as HTMLButtonElement;
     expect(themeBtn).toBeTruthy();

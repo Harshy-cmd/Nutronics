@@ -79,19 +79,16 @@
 }
 
 .doc-shell .brand-mark {
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  background: radial-gradient(circle at 25% 20%, var(--doc-accent-bright), var(--doc-emerald));
-  box-shadow: 0 6px 14px rgba(91, 15, 24, 0.22);
+  background: transparent;
+  box-shadow: none;
 }
 
 .doc-shell .brand b {
-  font-family: var(--doc-font);
-  font-weight: 700;
-  font-size: 19px;
-  letter-spacing: -0.03em;
-  color: var(--doc-ink);
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 21px;
+  letter-spacing: -0.015em;
+  color: var(--nx-brand-stroke, var(--doc-ink));
 }
 
 .doc-shell .workspace-label {
