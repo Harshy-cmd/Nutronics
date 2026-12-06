@@ -69,7 +69,7 @@ export function KpiCard({
   onClick,
 }: {
   label: string;
-  value: string | number;
+  value: ReactNode;
   meta?: string;
   tone?: "default" | "sos" | "warn";
   dot?: boolean;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useInRouterContext, useLocation } from "react-router-dom";
 import {
   AdherenceRing,
+  AlertIcon,
   ArrowIcon,
   EmptyState,
   KpiCard,
@@ -11,6 +12,14 @@ import {
   UsersIcon,
   getConditionTone,
 } from "../components/doctor";
+import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
+import {
+  AnimatedContent,
+  BlurText,
+  CountUp,
+  DotGridBackground,
+  StarBorder,
+} from "@/components/motion";
 
 type PatientFilter = "ALL" | "SOS" | "LOW_ADHERENCE";
 
@@ -51,9 +60,11 @@ function formatConditionLabel(condition: string): string {
 export function DoctorDashboard({
   data,
   doctorName,
+  refresh,
 }: {
   data: any;
   doctorName?: string;
+  refresh?: () => void;
 }) {
   const inRouter = useInRouterContext();
   const location = inRouter ? useLocation() : null;
@@ -149,20 +160,99 @@ export function DoctorDashboard({
       ?.scrollIntoView({ behavior: "smooth" });
   };
 
+  if (!data) {
+    return (
+      <div className="doc-page doc-dashboard-root">
+        <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="doctor-dashboard-skeleton"
+        >
+          <span className="sr-only">Loading doctor clinical dashboard…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-4 w-56" />
+            <div className="nx-skeleton-block h-9 w-72 max-w-full" />
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-2">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="nx-skeleton-block h-24 w-full" />
+              ))}
+            </div>
+          </div>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-6 w-44" />
+            <div className="nx-skeleton-block h-14 w-full" />
+            <div className="nx-skeleton-block h-14 w-full" />
+            <div className="nx-skeleton-block h-14 w-full" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (data?.error) {
+    return (
+      <div className="doc-page doc-dashboard-root">
+        <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+        <div className="doc-surface" role="alert" data-testid="doctor-dashboard-error">
+          <EmptyState
+            icon={<AlertIcon size={22} />}
+            title="Could not load clinical roster"
+            description={String(data.error)}
+            action={
+              refresh ? (
+                <button type="button" className="doc-btn-primary" onClick={refresh}>
+                  Retry
+                </button>
+              ) : undefined
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const filterItems: JellyRadioItem[] = [
+    { value: "ALL", label: `All (${patients.length})`, testId: "doc-filter-all" },
+    { value: "SOS", label: `SOS (${sosPatients.length})`, testId: "doc-filter-sos" },
+    {
+      value: "LOW_ADHERENCE",
+      label: `Below target (${belowTargetCount})`,
+      testId: "doc-filter-low",
+    },
+  ];
+
+  const sosKpiCard = (
+    <KpiCard
+      label="Active SOS alerts"
+      value={<CountUp to={sosCount} duration={0.4} />}
+      meta={sosMeta}
+      tone={sosCount > 0 ? "sos" : "default"}
+      dot={sosCount > 0}
+      onClick={() => {
+        setFilter((prev) => (prev === "SOS" ? "ALL" : "SOS"));
+        scrollToRoster();
+      }}
+    />
+  );
+
   return (
-    <div className="doc-page">
+    <div className="doc-page doc-dashboard-root">
+      <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+
       <section className="doc-hero" aria-label="Doctor clinical summary">
         <div className="doc-hero-top">
           <p className="doc-hero-eyebrow">
             {formatHeroDate()} · {statusSegment}
           </p>
-          <h1 className="doc-hero-title">{greeting}</h1>
+          <BlurText as="h1" text={greeting} className="doc-hero-title" />
         </div>
 
         <div className="doc-hero-kpis">
           <KpiCard
             label="Patients in your care"
-            value={patients.length}
+            value={<CountUp to={patients.length} duration={0.4} />}
             meta={adherenceMeta}
             onClick={() => {
               setFilter("ALL");
@@ -172,79 +262,70 @@ export function DoctorDashboard({
 
           <KpiCard
             label="Awaiting review"
-            value={pendingReviewCount}
+            value={<CountUp to={pendingReviewCount} duration={0.4} />}
             meta={reviewMeta}
             tone={pendingReviewCount > 0 ? "warn" : "default"}
             to="/doctor/verification"
           />
 
-          <KpiCard
-            label="Active SOS alerts"
-            value={sosCount}
-            meta={sosMeta}
-            tone={sosCount > 0 ? "sos" : "default"}
-            dot={sosCount > 0}
-            onClick={() => {
-              setFilter((prev) => (prev === "SOS" ? "ALL" : "SOS"));
-              scrollToRoster();
-            }}
-          />
+          {sosCount > 0 ? (
+            <StarBorder
+              as="div"
+              radius={14}
+              backgroundColor="transparent"
+              borderColor="rgba(255, 180, 166, 0.45)"
+              color="#FFB4A6"
+              trailColor="#FFFFFF"
+              className="!p-0 w-full"
+            >
+              {sosKpiCard}
+            </StarBorder>
+          ) : (
+            sosKpiCard
+          )}
         </div>
       </section>
 
-      <section
-        className="doc-surface doc-roster-card"
-        id="doc-patients-card"
-        aria-labelledby="doc-patients-heading"
-      >
-        <div className="doc-roster-head">
-          <h2 id="doc-patients-heading">Your patients</h2>
+      <AnimatedContent direction="vertical" distance={10} duration={0.2}>
+        <section
+          className="doc-surface doc-roster-card"
+          id="doc-patients-card"
+          aria-labelledby="doc-patients-heading"
+        >
+          <div className="doc-roster-head">
+            <h2 id="doc-patients-heading">Your patients</h2>
 
-          <div className="doc-roster-controls">
-            <div className="doc-roster-search">
-              <span className="doc-roster-search-icon" aria-hidden="true">
-                <SearchIcon size={14} />
-              </span>
-              <input
-                type="search"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search patients..."
-                aria-label="Search patients"
-                className="doc-roster-search-input"
+            <div className="doc-roster-controls">
+              <div className="doc-roster-search">
+                <span className="doc-roster-search-icon" aria-hidden="true">
+                  <SearchIcon size={14} />
+                </span>
+                <input
+                  type="search"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search patients..."
+                  aria-label="Search patients"
+                  className="doc-roster-search-input"
+                />
+              </div>
+
+              <JellyRadio
+                items={filterItems}
+                value={filter}
+                onChange={(val) => setFilter(val as PatientFilter)}
+                chipColor="var(--doc-surface-subtle)"
+                activeColor="var(--nx-accent-fill)"
+                textColor="var(--doc-muted)"
+                activeTextColor="var(--nx-on-accent)"
+                size="sm"
+                gap={6}
+                radius={999}
+                wrap
+                ariaLabel="Filter patients"
               />
             </div>
-
-            <div
-              className="doc-filter-group"
-              role="group"
-              aria-label="Filter patients"
-            >
-              {(
-                [
-                  { key: "ALL", label: "All", count: patients.length },
-                  { key: "SOS", label: "SOS", count: sosPatients.length },
-                  {
-                    key: "LOW_ADHERENCE",
-                    label: "Below target",
-                    count: belowTargetCount,
-                  },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  aria-pressed={filter === item.key}
-                  className={`doc-filter-pill ${filter === item.key ? "active" : ""}`}
-                  onClick={() => setFilter(item.key)}
-                >
-                  <span>{item.label}</span>
-                  <span className="doc-filter-count">{item.count}</span>
-                </button>
-              ))}
-            </div>
           </div>
-        </div>
 
         {filteredPatients.length > 0 ? (
           <div className="doc-scroll-x">
@@ -419,7 +500,8 @@ export function DoctorDashboard({
             }
           />
         )}
-      </section>
+        </section>
+      </AnimatedContent>
     </div>
   );
 }

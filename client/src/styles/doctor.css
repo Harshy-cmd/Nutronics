@@ -1442,6 +1442,20 @@
   min-width: 0;
 }
 
+.doc-dashboard-root {
+  position: relative;
+}
+
+.doc-dashboard-root > :not(.nx-dotgrid-layer) {
+  position: relative;
+  z-index: 1;
+}
+
+.doc-hero-kpis .doc-kpi-card {
+  width: 100%;
+  height: 100%;
+}
+
 .doc-hero {
   background:
     radial-gradient(circle at 84% 18%, rgba(91, 15, 24, 0.55), transparent 52%),

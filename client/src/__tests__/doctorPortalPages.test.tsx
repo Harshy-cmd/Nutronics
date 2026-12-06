@@ -95,9 +95,7 @@ describe("Doctor Portal Redesigned Pages", () => {
     expect(container.querySelectorAll(".doc-seg-target")).toHaveLength(2);
 
     // Filter by SOS -> shows only Meera Nair
-    const sosBtn = Array.from(container.querySelectorAll(".doc-filter-pill")).find(
-      (b) => b.textContent?.includes("SOS")
-    ) as HTMLButtonElement;
+    const sosBtn = container.querySelector('[data-testid="doc-filter-sos"]') as HTMLButtonElement;
     await act(async () => {
       sosBtn.click();
     });
@@ -105,9 +103,7 @@ describe("Doctor Portal Redesigned Pages", () => {
     expect(container.textContent).toContain("Meera Nair");
 
     // Filter by Below target (<85%) -> shows only Meera Nair
-    const belowBtn = Array.from(container.querySelectorAll(".doc-filter-pill")).find(
-      (b) => b.textContent?.includes("Below target")
-    ) as HTMLButtonElement;
+    const belowBtn = container.querySelector('[data-testid="doc-filter-low"]') as HTMLButtonElement;
     await act(async () => {
       belowBtn.click();
     });
@@ -115,9 +111,7 @@ describe("Doctor Portal Redesigned Pages", () => {
     expect(container.textContent).toContain("Meera Nair");
 
     // Switch back to All and search Aarav
-    const allBtn = Array.from(container.querySelectorAll(".doc-filter-pill")).find(
-      (b) => b.textContent?.includes("All")
-    ) as HTMLButtonElement;
+    const allBtn = container.querySelector('[data-testid="doc-filter-all"]') as HTMLButtonElement;
     await act(async () => {
       allBtn.click();
     });

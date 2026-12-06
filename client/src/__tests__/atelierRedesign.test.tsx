@@ -8,6 +8,8 @@ import { Landing } from "../pages/Landing";
 import { AuthPage } from "../components/AuthPage";
 import { ForgotPasswordPage } from "../components/ForgotPasswordPage";
 import { ResetPasswordPage } from "../components/ResetPasswordPage";
+import { DoctorDashboard } from "../pages/DoctorDashboard";
+import { DoctorGuidelines } from "../pages/DoctorGuidelines";
 import { DoctorPatientDetail } from "../pages/DoctorPatientDetail";
 import { Assistant } from "../pages/Assistant";
 import { DietPlan } from "../pages/DietPlan";
@@ -570,5 +572,70 @@ describe("Atelier Clinical Redesign", () => {
       );
     });
     expect(container.querySelector('[data-testid="profile-loading"]')).toBeTruthy();
+  });
+
+  it("renders Doctor portal skeletons, error recovery states, and JellyRadio window toggle", async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <DoctorDashboard data={null} doctorName="Dr. Priya Menon" />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="doctor-dashboard-skeleton"]')).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <DoctorDashboard data={{ error: "Roster unavailable" }} doctorName="Dr. Priya Menon" />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="doctor-dashboard-error"]')).toBeTruthy();
+    expect(container.textContent).toContain("Roster unavailable");
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <DoctorGuidelines data={null} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="doctor-guidelines-skeleton"]')).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <DoctorGuidelines data={{ error: "Guidelines offline" }} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="doctor-guidelines-error"]')).toBeTruthy();
+    expect(container.textContent).toContain("Guidelines offline");
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <DoctorPatientDetail
+            data={{
+              patient: { id: "p1", name: "Aarav Sharma", age: 68, conditions: ["DIABETES"] },
+              logs: [],
+              records: [],
+              sos: [],
+              meals: [],
+            }}
+            notify={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+    });
+    const win7 = container.querySelector('[data-testid="doc-window-7"]') as HTMLButtonElement;
+    expect(win7).toBeTruthy();
+    expect(win7.getAttribute("role")).toBe("radio");
+    expect(win7.getAttribute("data-on")).toBe("false");
+    await act(async () => {
+      win7.click();
+    });
+    expect(win7.getAttribute("data-on")).toBe("true");
   });
 });
