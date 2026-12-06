@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, WifiOff, X } from "lucide-react";
+import { AlertCircle, Check, WifiOff, X } from "lucide-react";
 import { api } from "../api";
 import { TodayHome } from "../components/progress/TodayHome";
 import { GuidedCheckInModal } from "../components/progress/GuidedCheckInModal";
@@ -88,6 +88,7 @@ export function Progress({
     previous: ProgressEntry | null;
     label: string;
   } | null>(null);
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const photosAnchorRef = useRef<HTMLDivElement>(null);
 
@@ -238,31 +239,51 @@ export function Progress({
     <div className="space-y-5" data-testid="progress-page">
       {isOffline && (
         <div
-          className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-center gap-2.5 text-xs text-amber-900"
+          className="bg-[var(--nx-warning-soft)] border border-[var(--nx-warning-border)] rounded-2xl p-3.5 flex items-center gap-2.5 text-xs text-[var(--nx-warning)]"
           role="status"
           data-testid="progress-offline-banner"
         >
-          <WifiOff size={16} className="text-amber-700 shrink-0" aria-hidden="true" />
+          <WifiOff size={16} className="text-[var(--nx-warning)] shrink-0" aria-hidden="true" />
           <span>
             You appear to be offline — any open check-in drafts are saved locally on this device until your connection returns.
           </span>
         </div>
       )}
 
+      {successNotice && (
+        <div
+          className="nx-inline-feedback is-success"
+          role="status"
+          data-testid="progress-success-banner"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Check size={16} aria-hidden="true" />
+            <span>{successNotice}</span>
+          </span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setSuccessNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {error && (
         <div
-          className="bg-red-50 border border-red-200 rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-red-900"
+          className="bg-[var(--nx-sos-soft)] border border-[var(--nx-sos-border)] rounded-2xl p-4 flex items-center justify-between gap-3 text-xs text-[var(--nx-sos)]"
           role="alert"
           data-testid="progress-error"
         >
           <div className="flex items-center gap-2">
-            <AlertCircle size={16} className="text-red-600 shrink-0" aria-hidden="true" />
+            <AlertCircle size={16} className="text-[var(--nx-sos)] shrink-0" aria-hidden="true" />
             <span>{error}</span>
           </div>
           <button
             type="button"
             onClick={() => void loadProgress()}
-            className="min-h-[40px] px-3.5 rounded-xl bg-white border border-red-200 font-semibold text-red-700"
+            className="min-h-[40px] px-3.5 rounded-xl bg-[var(--nx-surface)] border border-[var(--nx-sos-border)] font-semibold text-[var(--nx-sos)]"
           >
             Retry
           </button>
@@ -372,6 +393,7 @@ export function Progress({
         onClose={() => setCheckInOpen(false)}
         onSaved={(saved, prevSnapshot) => {
           setCheckInOpen(false);
+          setSuccessNotice(`Check-in saved for ${saved.date}.`);
           void loadProgress();
           if (refresh) refresh();
           showUndoToast(saved.date, prevSnapshot, `Check-in saved for ${saved.date}.`);

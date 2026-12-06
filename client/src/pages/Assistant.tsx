@@ -33,6 +33,13 @@ import {
   type ReviewState,
   type TrustLabel,
 } from "../types";
+import {
+  AnimatedContent,
+  BlurText,
+  ClickSpark,
+  GlassSurface,
+  SpotlightCard,
+} from "@/components/motion";
 
 export interface SwapComparisonData {
   title: string;
@@ -229,6 +236,7 @@ export function Assistant({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyGroups, setHistoryGroups] = useState<HistoryConversationGroup[]>([]);
   const [viewingHistory, setViewingHistory] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const feedEndRef = useRef<HTMLDivElement>(null);
@@ -289,6 +297,7 @@ export function Assistant({
     setHistoryOpen(false);
     setQuestion("");
     setSuggestions(STARTER_SUGGESTIONS);
+    setStatusFeedback("Started a fresh conversation.");
     setAnnouncement("Started a new chat");
     setTimeout(() => {
       inputRef.current?.focus();
@@ -498,6 +507,7 @@ export function Assistant({
         consentData={consent.consentData}
         onAgree={async () => {
           await consent.grantConsent();
+          setStatusFeedback("AI personalized answers enabled.");
         }}
         onDecline={consent.declineConsent}
         loading={consent.loading}
@@ -668,92 +678,115 @@ export function Assistant({
             </div>
           )}
 
+          {statusFeedback && (
+            <div
+              className="nx-inline-feedback is-success !mb-0"
+              role="status"
+              data-testid="assistant-status-feedback"
+            >
+              <span>{statusFeedback}</span>
+              <button
+                type="button"
+                onClick={() => setStatusFeedback(null)}
+                className="text-xs underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Lazy History Drawer / Panel */}
           {historyOpen && (
-            <div
-              className="p-3.5 rounded-xl border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] shadow-sm space-y-2"
-              data-testid="history-panel"
-            >
-              <div className="flex items-center justify-between">
-                <b className="text-xs text-[var(--nx-ink)]">Past conversations</b>
-                <button
-                  type="button"
-                  aria-label="Close history"
-                  onClick={() => setHistoryOpen(false)}
-                  className="text-[var(--nx-ink-muted)] hover:text-[var(--nx-ink)] p-1 rounded"
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </div>
-
-              {historyLoading && (
-                <div className="flex items-center gap-2 text-xs text-[var(--nx-ink-muted)] py-2">
-                  <LatticeLoader
-                    label="Loading past chats"
-                    status="working"
-                    pattern="orbit"
-                    grid={3}
-                    shape="round"
-                    color="var(--nx-accent)"
-                    cellSize={4}
-                    gap={2}
-                    fontSize={12}
-                    showTimer={false}
-                  />
-                </div>
-              )}
-
-              {!historyLoading && historyError && (
-                <div
-                  className="flex items-center justify-between gap-2 text-xs text-[var(--nx-sos)] bg-[var(--nx-sos-soft)] border border-[var(--nx-sos-border)] rounded-lg p-2"
-                  role="alert"
-                >
-                  <span>{historyError}</span>
+            <GlassSurface blur={10} backgroundOpacity={0.92} borderRadius={14}>
+              <div
+                className="p-3.5 space-y-2"
+                data-testid="history-panel"
+              >
+                <div className="flex items-center justify-between">
+                  <b className="text-xs text-[var(--nx-ink)]">Past conversations</b>
                   <button
                     type="button"
-                    onClick={() => void fetchHistoryOnDemand()}
-                    className="underline font-semibold"
+                    aria-label="Close history"
+                    onClick={() => setHistoryOpen(false)}
+                    className="text-[var(--nx-ink-muted)] hover:text-[var(--nx-ink)] p-1 rounded"
                   >
-                    Retry
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </div>
-              )}
 
-              {!historyLoading && !historyError && historyGroups.length === 0 && (
-                <p
-                  className="text-xs text-[var(--nx-ink-muted)] py-2 m-0"
-                  data-testid="history-empty"
-                >
-                  No past chats yet
-                </p>
-              )}
-
-              {!historyLoading && !historyError && historyGroups.length > 0 && (
-                <div className="space-y-2 max-h-56 overflow-y-auto">
-                  {historyGroups.map((group) => (
-                    <div key={group.id} className="space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--nx-ink-muted)] px-1">
-                        {group.dateLabel}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenHistoryGroup(group)}
-                        data-testid="history-group-item"
-                        className="w-full text-left p-2.5 rounded-lg bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] transition-colors flex items-center justify-between gap-2"
-                      >
-                        <span className="text-xs font-medium text-[var(--nx-ink)] truncate">
-                          {group.title}
-                        </span>
-                        <span className="text-[11px] text-[var(--nx-ink-muted)] shrink-0">
-                          {group.messages.length}{" "}
-                          {group.messages.length === 1 ? "turn" : "turns"}
-                        </span>
-                      </button>
+                {historyLoading && (
+                  <div className="space-y-2 py-2" data-testid="history-skeleton">
+                    <div className="flex items-center gap-2 text-xs text-[var(--nx-ink-muted)]">
+                      <LatticeLoader
+                        label="Loading past chats"
+                        status="working"
+                        pattern="orbit"
+                        grid={3}
+                        shape="round"
+                        color="var(--nx-accent)"
+                        cellSize={4}
+                        gap={2}
+                        fontSize={12}
+                        showTimer={false}
+                      />
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <div className="nx-skeleton-block h-8 w-full" />
+                    <div className="nx-skeleton-block h-8 w-4/5" />
+                  </div>
+                )}
+
+                {!historyLoading && historyError && (
+                  <div
+                    className="flex items-center justify-between gap-2 text-xs text-[var(--nx-sos)] bg-[var(--nx-sos-soft)] border border-[var(--nx-sos-border)] rounded-lg p-2"
+                    role="alert"
+                  >
+                    <span>{historyError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void fetchHistoryOnDemand()}
+                      className="underline font-semibold"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {!historyLoading && !historyError && historyGroups.length === 0 && (
+                  <p
+                    className="text-xs text-[var(--nx-ink-muted)] py-2 m-0"
+                    data-testid="history-empty"
+                  >
+                    No past chats yet
+                  </p>
+                )}
+
+                {!historyLoading && !historyError && historyGroups.length > 0 && (
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {historyGroups.map((group) => (
+                      <div key={group.id} className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--nx-ink-muted)] px-1">
+                          {group.dateLabel}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenHistoryGroup(group)}
+                          data-testid="history-group-item"
+                          className="w-full text-left p-2.5 rounded-lg bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] transition-colors flex items-center justify-between gap-2"
+                        >
+                          <span className="text-xs font-medium text-[var(--nx-ink)] truncate">
+                            {group.title}
+                          </span>
+                          <span className="text-[11px] text-[var(--nx-ink-muted)] shrink-0">
+                            {group.messages.length}{" "}
+                            {group.messages.length === 1 ? "turn" : "turns"}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </GlassSurface>
           )}
         </div>
 
@@ -783,46 +816,59 @@ export function Assistant({
                 </span>
               </div>
 
-              <h2 className="text-2xl sm:text-3xl font-semibold text-[var(--nx-accent)] tracking-tight m-0">
-                {firstName
-                  ? `Hi ${firstName}, I'm Nutronics AI`
-                  : "Hi there, I'm Nutronics AI"}
-              </h2>
-              <p className="text-gray-500 text-sm max-w-xl mx-auto mt-2.5 mb-8 leading-relaxed">
+              <BlurText
+                as="h2"
+                text={
+                  firstName
+                    ? `Hi ${firstName}, I'm Nutronics AI`
+                    : "Hi there, I'm Nutronics AI"
+                }
+                className="text-2xl sm:text-3xl font-semibold text-[var(--nx-accent)] tracking-tight m-0 justify-center"
+              />
+              <p className="text-[var(--nx-ink-muted)] text-sm max-w-xl mx-auto mt-2.5 mb-8 leading-relaxed">
                 Ask about Indian foods, portion sizes, diabetes or
                 kidney-friendly swaps, hydration, and meal timing.
               </p>
 
               {/* Quick-Starter Prompt Cards (2x2 Grid) */}
               <div className="w-full" data-testid="suggestion-chips">
-                <div className="text-xs tracking-wider uppercase text-gray-400 font-semibold mb-3">
+                <div className="text-xs tracking-wider uppercase text-[var(--nx-ink-muted)] font-semibold mb-3">
                   Try asking about:
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-                  {WELCOME_STARTER_CARDS.map((card) => (
-                    <button
+                  {WELCOME_STARTER_CARDS.map((card, idx) => (
+                    <AnimatedContent
                       key={card.id}
-                      type="button"
-                      disabled={submitting || consent.isBlocked}
-                      onClick={() => {
-                        if (!submitting && !consent.isBlocked) {
-                          void handleSend(card.prompt);
-                        }
-                      }}
-                      className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-xl p-4 hover:border-[var(--nx-accent)] hover:shadow-md transition-all cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed group"
+                      direction="vertical"
+                      distance={10}
+                      delay={idx * 0.04}
+                      duration={0.22}
                     >
-                      <div className="w-10 h-10 rounded-xl bg-[var(--nx-accent-soft)] flex items-center justify-center shrink-0 group-hover:bg-[var(--nx-accent-soft)] transition-colors">
-                        <StarterIcon type={card.icon} />
-                      </div>
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="text-sm font-semibold text-slate-800 leading-snug">
-                          {card.title}
-                        </div>
-                        <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
-                          {card.tag}
-                        </span>
-                      </div>
-                    </button>
+                      <SpotlightCard className="!p-0 !rounded-xl">
+                        <button
+                          type="button"
+                          disabled={submitting || consent.isBlocked}
+                          onClick={() => {
+                            if (!submitting && !consent.isBlocked) {
+                              void handleSend(card.prompt);
+                            }
+                          }}
+                          className="w-full bg-transparent border-0 rounded-xl p-4 hover:bg-[var(--nx-accent-soft)]/30 transition-all cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed group"
+                        >
+                          <div className="w-10 h-10 rounded-xl bg-[var(--nx-accent-soft)] flex items-center justify-center shrink-0 transition-colors">
+                            <StarterIcon type={card.icon} />
+                          </div>
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="text-sm font-semibold text-[var(--nx-ink)] leading-snug">
+                              {card.title}
+                            </div>
+                            <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
+                              {card.tag}
+                            </span>
+                          </div>
+                        </button>
+                      </SpotlightCard>
+                    </AnimatedContent>
                   ))}
                 </div>
               </div>
@@ -891,7 +937,7 @@ export function Assistant({
                           <Sparkles size={15} aria-hidden="true" />
                         </div>
                         <div className="flex-1 min-w-0 space-y-2.5">
-                          <div className="text-xs text-slate-500 font-medium px-0.5">
+                          <div className="text-xs text-[var(--nx-ink-muted)] font-medium px-0.5">
                             <span className="text-[var(--nx-accent)] font-semibold">
                               Nutronics AI
                             </span>{" "}
@@ -908,6 +954,18 @@ export function Assistant({
                             >
                               {m.answer}
                             </div>
+
+                            {m.isError && (
+                              <button
+                                type="button"
+                                disabled={submitting || consent.isBlocked}
+                                onClick={() => void handleSend(m.question)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-[var(--nx-accent-border)] bg-[var(--nx-accent-soft)] text-xs font-semibold text-[var(--nx-accent)]"
+                                data-testid="assistant-retry-button"
+                              >
+                                Retry question
+                              </button>
+                            )}
 
                             {m.swapComparison && (
                               <SwapComparisonCard data={m.swapComparison} />
@@ -1060,24 +1118,26 @@ export function Assistant({
                 >
                   {question.length} / 2000
                 </span>
-                <button
-                  type="button"
-                  aria-label={strings.sendButtonLabel}
-                  onClick={() => void handleSend()}
-                  disabled={submitting || !question.trim() || consent.isBlocked}
-                  className="w-9 h-9 rounded-full bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-[var(--nx-on-accent)] flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
-                  data-testid="send-question-button"
-                >
-                  {submitting ? (
-                    <Loader2
-                      size={16}
-                      className="animate-spin"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <ArrowRight size={16} aria-hidden="true" />
-                  )}
-                </button>
+                <ClickSpark>
+                  <button
+                    type="button"
+                    aria-label={strings.sendButtonLabel}
+                    onClick={() => void handleSend()}
+                    disabled={submitting || !question.trim() || consent.isBlocked}
+                    className="w-9 h-9 rounded-full bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-[var(--nx-on-accent)] flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
+                    data-testid="send-question-button"
+                  >
+                    {submitting ? (
+                      <Loader2
+                        size={16}
+                        className="animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ArrowRight size={16} aria-hidden="true" />
+                    )}
+                  </button>
+                </ClickSpark>
               </div>
             </div>
           </div>

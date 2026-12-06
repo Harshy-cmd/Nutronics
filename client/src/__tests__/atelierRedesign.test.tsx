@@ -10,7 +10,11 @@ import { ForgotPasswordPage } from "../components/ForgotPasswordPage";
 import { ResetPasswordPage } from "../components/ResetPasswordPage";
 import { DoctorPatientDetail } from "../pages/DoctorPatientDetail";
 import { Assistant } from "../pages/Assistant";
+import { DietPlan } from "../pages/DietPlan";
 import { HealthRecords } from "../pages/HealthRecords";
+import { PatientDashboard } from "../pages/PatientDashboard";
+import { Profile } from "../pages/Profile";
+import { Reminders } from "../pages/Reminders";
 import {
   AnimatedContent,
   AuroraBackground,
@@ -515,5 +519,56 @@ describe("Atelier Clinical Redesign", () => {
     });
     expect(container.textContent).toContain("Create a new password");
     expect(container.textContent).toContain("missing a valid token");
+  });
+
+  it("renders Patient portal skeletons and error/empty recovery states across screens", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockRejectedValue(new Error("Network offline")),
+    );
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <PatientDashboard data={null} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="patient-home-skeleton"]')).toBeTruthy();
+
+    act(() => root.unmount());
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <MemoryRouter>
+          <DietPlan data={null} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="diet-skeleton"]')).toBeTruthy();
+
+    act(() => root.unmount());
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <MemoryRouter>
+          <Reminders data={null} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(container.querySelector('[data-testid="reminders-error"]')).toBeTruthy();
+    expect(container.textContent).toContain("Could not load your reminders");
+
+    act(() => root.unmount());
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <MemoryRouter>
+          <Profile data={null} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="profile-loading"]')).toBeTruthy();
   });
 });

@@ -35,6 +35,7 @@ import { UploadRecordModal } from "../components/healthRecords/UploadRecordModal
 import { TimelineView } from "../components/healthRecords/TimelineView";
 import { ShareRecordModal } from "../components/healthRecords/ShareRecordModal";
 import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
+import { AnimatedContent, BlurText, ClickSpark } from "@/components/motion";
 
 export function HealthRecords({
   refresh,
@@ -96,6 +97,7 @@ export function HealthRecords({
   const [viewMode, setViewMode] = useState<"vault" | "timeline">("vault");
   const [insights, setInsights] = useState<HealthRecordInsights | null>(null);
   const [insightsLoading, setInsightsLoading] = useState(false);
+  const [successNotice, setSuccessNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -240,6 +242,7 @@ export function HealthRecords({
     try {
       await api(`/patient/health-records/${r.id}/restore`, { method: "POST" });
       setUndoRecord(null);
+      setSuccessNotice(`Restored "${r.title}" to your vault.`);
       notify("Record restored");
       await fetchRecords(r.id);
       if (refresh) refresh();
@@ -346,7 +349,11 @@ export function HealthRecords({
       <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-bold text-[var(--nx-ink)] m-0">Health records</h2>
+            <BlurText
+              as="h2"
+              text="Health records"
+              className="text-xl font-bold text-[var(--nx-ink)] m-0"
+            />
             <p className="text-xs text-[var(--nx-ink-muted)] mt-1 mb-0" data-testid="records-summary">
               {counts.all} {counts.all === 1 ? "document" : "documents"}
               {activeShareCount > 0 ? ` · ${activeShareCount} shared` : ""}
@@ -365,15 +372,17 @@ export function HealthRecords({
               <span>Scan with camera</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => setUploadModalOpen(true)}
-              className="jelly-btn jelly-btn--primary"
-              data-testid="upload-record-button"
-            >
-              <Upload size={15} aria-hidden="true" />
-              <span>Upload record</span>
-            </button>
+            <ClickSpark>
+              <button
+                type="button"
+                onClick={() => setUploadModalOpen(true)}
+                className="jelly-btn jelly-btn--primary"
+                data-testid="upload-record-button"
+              >
+                <Upload size={15} aria-hidden="true" />
+                <span>Upload record</span>
+              </button>
+            </ClickSpark>
           </div>
         </div>
 
@@ -530,6 +539,23 @@ export function HealthRecords({
         )}
       </div>
 
+      {successNotice && (
+        <div
+          className="nx-inline-feedback is-success !mb-0"
+          role="status"
+          data-testid="records-success-banner"
+        >
+          <span>{successNotice}</span>
+          <button
+            type="button"
+            className="text-xs underline"
+            onClick={() => setSuccessNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Main Workspace: Timeline View OR Vault Split Grid */}
       {viewMode === "timeline" ? (
         <TimelineView
@@ -549,6 +575,7 @@ export function HealthRecords({
           <UploadDropzone
             fileInputRef={fileInputRef}
             onUploaded={(newId) => {
+              setSuccessNotice("Health record uploaded to your vault.");
               notify("Record uploaded");
               void fetchRecords(newId);
               if (refresh) refresh();
@@ -559,12 +586,14 @@ export function HealthRecords({
           <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl overflow-hidden shadow-xs">
             {loading && (
               <div
-                className="p-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500"
+                className="p-6 space-y-3"
                 role="status"
                 data-testid="records-loading"
               >
-                <Loader2 size={22} className="animate-spin text-[var(--nx-accent)]" aria-hidden="true" />
-                <span>Loading your health records…</span>
+                <span className="sr-only">Loading your health records…</span>
+                <div className="nx-skeleton-block h-8 w-full" />
+                <div className="nx-skeleton-block h-12 w-full" />
+                <div className="nx-skeleton-block h-12 w-full" />
               </div>
             )}
 
@@ -574,12 +603,12 @@ export function HealthRecords({
                 role="alert"
                 data-testid="records-error"
               >
-                <AlertCircle size={26} className="text-red-600 mx-auto" aria-hidden="true" />
-                <p className="text-sm font-semibold text-slate-800 m-0">{error}</p>
+                <AlertCircle size={26} className="text-[var(--nx-sos)] mx-auto" aria-hidden="true" />
+                <p className="text-sm font-semibold text-[var(--nx-ink)] m-0">{error}</p>
                 <button
                   type="button"
                   onClick={() => void fetchRecords()}
-                  className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold"
+                  className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] text-[var(--nx-on-accent)] text-xs font-semibold"
                 >
                   Retry
                 </button>
@@ -587,54 +616,60 @@ export function HealthRecords({
             )}
 
             {!loading && !error && records.length === 0 && !hasActiveFilters && (
-              <div
-                className="p-10 text-center space-y-3"
-                data-testid="records-empty"
-              >
-                <FileText size={34} className="text-[var(--nx-accent)]/50 mx-auto" aria-hidden="true" />
-                <div>
-                  <h3 className="text-sm font-bold text-slate-800 m-0">
-                    No health records yet
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1 mb-0">
-                    Upload lab reports, prescriptions, scans, or vaccine certificates to keep everything in one safe place.
-                  </p>
+              <AnimatedContent direction="vertical" distance={10} duration={0.25}>
+                <div
+                  className="p-10 text-center space-y-3"
+                  data-testid="records-empty"
+                >
+                  <FileText size={34} className="text-[var(--nx-accent)]/50 mx-auto" aria-hidden="true" />
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--nx-ink)] m-0">
+                      No health records yet
+                    </h3>
+                    <p className="text-xs text-[var(--nx-ink-muted)] mt-1 mb-0">
+                      Upload lab reports, prescriptions, scans, or vaccine certificates to keep everything in one safe place.
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <ClickSpark>
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] text-[var(--nx-on-accent)] text-xs font-semibold"
+                      >
+                        Upload your first record
+                      </button>
+                    </ClickSpark>
+                  </div>
                 </div>
-                <div className="flex items-center justify-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] text-white text-xs font-semibold"
-                  >
-                    Upload your first record
-                  </button>
-                </div>
-              </div>
+              </AnimatedContent>
             )}
 
             {!loading && !error && records.length === 0 && hasActiveFilters && (
-              <div
-                className="p-10 text-center space-y-3"
-                data-testid="records-no-results"
-              >
-                <Search size={28} className="text-slate-400 mx-auto" aria-hidden="true" />
-                <div>
-                  <h3 className="text-sm font-bold text-slate-800 m-0">
-                    No matching records found
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-1 mb-0">
-                    Try adjusting your search or clearing active filters.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={clearAllFilters}
-                  className="min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50"
-                  data-testid="clear-filters-button"
+              <AnimatedContent direction="vertical" distance={10} duration={0.25}>
+                <div
+                  className="p-10 text-center space-y-3"
+                  data-testid="records-no-results"
                 >
-                  Clear all filters
-                </button>
-              </div>
+                  <Search size={28} className="text-[var(--nx-ink-muted)] mx-auto" aria-hidden="true" />
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--nx-ink)] m-0">
+                      No matching records found
+                    </h3>
+                    <p className="text-xs text-[var(--nx-ink-muted)] mt-1 mb-0">
+                      Try adjusting your search or clearing active filters.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="min-h-[44px] px-4 rounded-xl border border-[var(--nx-border)] bg-[var(--nx-surface)] text-[var(--nx-ink)] text-xs font-semibold hover:bg-[var(--nx-surface-subtle)]"
+                    data-testid="clear-filters-button"
+                  >
+                    Clear all filters
+                  </button>
+                </div>
+              </AnimatedContent>
             )}
 
             {!loading && !error && records.length > 0 && (
@@ -643,7 +678,7 @@ export function HealthRecords({
                 <div className="hidden md:block overflow-x-auto">
                   <table className="w-full border-collapse text-left" data-testid="records-table">
                     <thead>
-                      <tr className="border-b border-slate-100 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      <tr className="border-b border-[var(--nx-border)] text-[11px] font-bold uppercase tracking-wider text-[var(--nx-ink-muted)]">
                         <th className="py-3 px-4">Name</th>
                         <th className="py-3 px-3">Category</th>
                         <th className="py-3 px-3">Date</th>
@@ -667,8 +702,8 @@ export function HealthRecords({
                               }
                             }}
                             aria-selected={isSelected}
-                            className={`border-b border-slate-100 last:border-b-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--nx-accent)] ${
-                              isSelected ? "bg-[var(--nx-accent-soft)]" : "hover:bg-slate-50"
+                            className={`border-b border-[var(--nx-border)] last:border-b-0 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--nx-accent)] ${
+                              isSelected ? "bg-[var(--nx-accent-soft)]" : "hover:bg-[var(--nx-surface-subtle)]"
                             }`}
                             data-testid={`record-row-${r.id}`}
                           >
@@ -689,13 +724,13 @@ export function HealthRecords({
                                 )}
                               </div>
                             </td>
-                            <td className="py-3.5 px-3 text-xs text-slate-600">
+                            <td className="py-3.5 px-3 text-xs text-[var(--nx-ink-secondary)]">
                               {catMeta.label}
                             </td>
-                            <td className="py-3.5 px-3 text-xs text-slate-600 whitespace-nowrap">
+                            <td className="py-3.5 px-3 text-xs text-[var(--nx-ink-secondary)] whitespace-nowrap">
                               {formatRecordDate(r.recordDate)}
                             </td>
-                            <td className="py-3.5 px-3 text-xs text-slate-600">
+                            <td className="py-3.5 px-3 text-xs text-[var(--nx-ink-secondary)]">
                               {r.doctorName || "—"}
                             </td>
                             <td
@@ -715,7 +750,7 @@ export function HealthRecords({
                                     <button
                                       type="button"
                                       onClick={() => setRowConfirmDeleteId(null)}
-                                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs min-h-[44px]"
+                                      className="px-3 py-1.5 rounded-lg border border-[var(--nx-border)] bg-[var(--nx-surface)] text-[var(--nx-ink-secondary)] text-xs min-h-[44px]"
                                     >
                                       Cancel
                                     </button>
@@ -726,7 +761,7 @@ export function HealthRecords({
                                       type="button"
                                       onClick={() => void handleToggleStar(r)}
                                       aria-label={r.starred ? `Unstar ${r.title}` : `Star ${r.title}`}
-                                      className="p-2 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
+                                      className="p-2 rounded-lg text-[var(--nx-ink-muted)] hover:text-amber-500 hover:bg-[var(--nx-surface-subtle)] min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
                                     >
                                       <Star
                                         size={15}
@@ -738,7 +773,7 @@ export function HealthRecords({
                                       type="button"
                                       onClick={() => void handleDownload(r)}
                                       aria-label={`Download ${r.title}`}
-                                      className="p-2 rounded-lg text-slate-500 hover:text-[var(--nx-accent)] hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
+                                      className="p-2 rounded-lg text-[var(--nx-ink-secondary)] hover:text-[var(--nx-accent)] hover:bg-[var(--nx-surface-subtle)] min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
                                     >
                                       <Download size={15} aria-hidden="true" />
                                     </button>
@@ -746,7 +781,7 @@ export function HealthRecords({
                                       type="button"
                                       onClick={() => setRowConfirmDeleteId(r.id)}
                                       aria-label={`Delete ${r.title}`}
-                                      className="p-2 rounded-lg text-slate-400 hover:text-red-600 hover:bg-white min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
+                                      className="p-2 rounded-lg text-[var(--nx-ink-muted)] hover:text-[var(--nx-sos)] hover:bg-[var(--nx-surface-subtle)] min-w-[44px] min-h-[44px] inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)]"
                                     >
                                       <Trash2 size={15} aria-hidden="true" />
                                     </button>
@@ -771,7 +806,7 @@ export function HealthRecords({
                 </div>
 
                 {/* Mobile Card List */}
-                <div className="md:hidden divide-y divide-slate-100" data-testid="records-mobile-cards">
+                <div className="md:hidden divide-y divide-[var(--nx-border)]" data-testid="records-mobile-cards">
                   {records.map((r) => {
                     const catMeta = CATEGORY_META[r.category] || CATEGORY_META.other;
                     return (
@@ -793,7 +828,7 @@ export function HealthRecords({
                               />
                             )}
                           </div>
-                          <div className="text-xs text-slate-500 mt-1">
+                          <div className="text-xs text-[var(--nx-ink-muted)] mt-1">
                             {catMeta.label} · {formatRecordDate(r.recordDate)}
                             {r.doctorName ? ` · ${r.doctorName}` : ""}
                           </div>
@@ -803,7 +838,7 @@ export function HealthRecords({
                             type="button"
                             onClick={() => void handleDownload(r)}
                             aria-label={`Download ${r.title}`}
-                            className="min-w-[44px] min-h-[44px] rounded-xl border border-slate-200 flex items-center justify-center text-slate-600 shrink-0"
+                            className="min-w-[44px] min-h-[44px] rounded-xl border border-[var(--nx-border)] flex items-center justify-center text-[var(--nx-ink-secondary)] shrink-0"
                           >
                             <Download size={16} aria-hidden="true" />
                           </button>
@@ -823,7 +858,7 @@ export function HealthRecords({
 
                 {/* Pagination */}
                 {totalPages > 1 && (
-                  <div className="flex items-center justify-between px-4 py-3 border-t border-slate-100 text-xs text-slate-600">
+                  <div className="flex items-center justify-between px-4 py-3 border-t border-[var(--nx-border)] text-xs text-[var(--nx-ink-secondary)]">
                     <span>
                       Page {page} of {totalPages} ({total} total)
                     </span>
@@ -833,7 +868,7 @@ export function HealthRecords({
                         disabled={page <= 1}
                         onClick={() => setPage((p) => Math.max(1, p - 1))}
                         aria-label="Previous page"
-                        className="min-w-[44px] min-h-[44px] rounded-lg border border-slate-200 flex items-center justify-center disabled:opacity-40"
+                        className="min-w-[44px] min-h-[44px] rounded-lg border border-[var(--nx-border)] flex items-center justify-center disabled:opacity-40"
                       >
                         <ChevronLeft size={15} aria-hidden="true" />
                       </button>
@@ -842,7 +877,7 @@ export function HealthRecords({
                         disabled={page >= totalPages}
                         onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                         aria-label="Next page"
-                        className="min-w-[44px] min-h-[44px] rounded-lg border border-slate-200 flex items-center justify-center disabled:opacity-40"
+                        className="min-w-[44px] min-h-[44px] rounded-lg border border-[var(--nx-border)] flex items-center justify-center disabled:opacity-40"
                       >
                         <ChevronRight size={15} aria-hidden="true" />
                       </button>
@@ -906,6 +941,7 @@ export function HealthRecords({
         isOpen={cameraOpen}
         onClose={() => setCameraOpen(false)}
         onSaved={(record, openRecord) => {
+          setSuccessNotice(`Saved "${record.title}" from camera scan.`);
           notify("Scanned PDF saved to records");
           void fetchRecords(record.id);
           if (refresh) refresh();
@@ -921,6 +957,7 @@ export function HealthRecords({
         onClose={() => setUploadModalOpen(false)}
         onUploaded={(record) => {
           setUploadModalOpen(false);
+          setSuccessNotice(`Uploaded "${record.title}" to your vault.`);
           notify("Record uploaded");
           void fetchRecords(record.id);
           if (refresh) refresh();

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   Clock,
   Droplets,
@@ -8,12 +9,14 @@ import {
   Pencil,
   Pill,
   Plus,
+  RefreshCw,
   Trash2,
   Utensils,
   X,
 } from "lucide-react";
 import { api } from "../api";
 import { DISCLAIMER } from "../constants";
+import { AnimatedContent, BlurText, ClickSpark } from "@/components/motion";
 
 export type ReminderKind = "Medicine" | "Water" | "Meal";
 export type ReminderFrequency = "Daily" | "Weekdays" | "As needed";
@@ -171,6 +174,10 @@ export function Reminders({
     Array.isArray(data?.weeklyCompletion) ? data.weeklyCompletion : []
   );
   const [loading, setLoading] = useState(!Array.isArray(data?.reminders));
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(
+    null
+  );
 
   // Modal state (Add / Edit)
   const [modalOpen, setModalOpen] = useState(false);
@@ -203,17 +210,23 @@ export function Reminders({
     api("/patient/reminders")
       .then((res) => {
         if (!active) return;
+        setLoadError(null);
         if (Array.isArray(res?.reminders)) setReminders(res.reminders);
         if (Array.isArray(res?.weeklyCompletion)) setWeekly(res.weeklyCompletion);
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!active) return;
+        if (!Array.isArray(data?.reminders)) {
+          setLoadError((err as Error)?.message || "Unable to load your reminders right now.");
+        }
+      })
       .finally(() => {
         if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [data?.weeklyCompletion]);
+  }, [data?.weeklyCompletion, data?.reminders]);
 
   // Modal focus trap + Esc close
   useEffect(() => {
@@ -273,10 +286,23 @@ export function Reminders({
   }, [openMenuId]);
 
   const reloadAll = async () => {
+    setLoadError(null);
     const fresh = await api("/patient/reminders");
     if (Array.isArray(fresh?.reminders)) setReminders(fresh.reminders);
     if (Array.isArray(fresh?.weeklyCompletion)) setWeekly(fresh.weeklyCompletion);
     refresh();
+  };
+
+  const retryLoad = async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      await reloadAll();
+    } catch (err) {
+      setLoadError((err as Error)?.message || "Unable to load your reminders right now.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const openAddModal = (presetKind: ReminderKind = "Medicine") => {
@@ -314,6 +340,7 @@ export function Reminders({
           }),
         });
         notify("Reminder updated");
+        setFeedback({ kind: "success", text: "Reminder updated" });
       } else {
         await api("/patient/reminders", {
           method: "POST",
@@ -325,11 +352,14 @@ export function Reminders({
           }),
         });
         notify("Reminder added");
+        setFeedback({ kind: "success", text: "Reminder added" });
       }
       setModalOpen(false);
       await reloadAll();
     } catch (err) {
-      notify((err as Error).message);
+      const msg = (err as Error).message;
+      setFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setSaving(false);
     }
@@ -342,10 +372,14 @@ export function Reminders({
         method: "PATCH",
         body: JSON.stringify({ done }),
       });
-      notify(done ? `${r.label} marked done` : `${r.label} marked active`);
+      const msg = done ? `${r.label} marked done` : `${r.label} marked active`;
+      setFeedback({ kind: "success", text: msg });
+      notify(msg);
       await reloadAll();
     } catch (err) {
-      notify((err as Error).message);
+      const msg = (err as Error).message;
+      setFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setBusyId(null);
     }
@@ -358,10 +392,14 @@ export function Reminders({
         method: "PATCH",
         body: JSON.stringify({ snooze: true }),
       });
-      notify(`${r.label} snoozed for 15 minutes`);
+      const msg = `${r.label} snoozed for 15 minutes`;
+      setFeedback({ kind: "success", text: msg });
+      notify(msg);
       await reloadAll();
     } catch (err) {
-      notify((err as Error).message);
+      const msg = (err as Error).message;
+      setFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setBusyId(null);
     }
@@ -372,10 +410,14 @@ export function Reminders({
     setBusyId(r.id);
     try {
       await api(`/patient/reminders/${r.id}`, { method: "DELETE" });
-      notify(`Deleted ${r.label}`);
+      const msg = `Deleted ${r.label}`;
+      setFeedback({ kind: "success", text: msg });
+      notify(msg);
       await reloadAll();
     } catch (err) {
-      notify((err as Error).message);
+      const msg = (err as Error).message;
+      setFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setBusyId(null);
     }
@@ -454,8 +496,39 @@ export function Reminders({
   if (loading && reminders.length === 0) {
     return (
       <div className="rem-page">
-        <div className="diet-loading-card" role="status" aria-live="polite">
-          Loading your reminders…
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="reminders-skeleton"
+        >
+          <span className="sr-only">Loading your reminders…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-8 w-40" />
+            <div className="nx-skeleton-block h-4 w-56" />
+          </div>
+          {[0, 1, 2].map((i) => (
+            <div className="nx-skeleton-panel" key={i}>
+              <div className="nx-skeleton-block h-5 w-48" />
+              <div className="nx-skeleton-block h-4 w-32" />
+            </div>
+          ))}
+        </div>
+        <p className="disclaimer">{DISCLAIMER}</p>
+      </div>
+    );
+  }
+
+  if (loadError && reminders.length === 0) {
+    return (
+      <div className="rem-page">
+        <div className="empty-state-card rem-empty-card" role="alert" data-testid="reminders-error">
+          <AlertCircle size={28} aria-hidden="true" />
+          <b>Could not load your reminders</b>
+          <p>{loadError}</p>
+          <button type="button" className="button primary" onClick={() => void retryLoad()}>
+            <RefreshCw size={15} aria-hidden="true" /> Retry
+          </button>
         </div>
         <p className="disclaimer">{DISCLAIMER}</p>
       </div>
@@ -466,19 +539,45 @@ export function Reminders({
     <div className="rem-page">
       <header className="rem-header">
         <div>
-          <h1 className="rem-title">Reminders</h1>
+          <BlurText as="h1" text="Reminders" className="rem-title" />
           <p className="rem-subtitle">
             {formatLongDate(now)} · {counts.done} of {counts.all} done today
           </p>
         </div>
-        <button
-          type="button"
-          className="button primary rem-add-btn"
-          onClick={() => openAddModal("Medicine")}
-        >
-          <Plus size={16} aria-hidden="true" /> Add reminder
-        </button>
+        <ClickSpark>
+          <button
+            type="button"
+            className="button primary rem-add-btn"
+            onClick={() => openAddModal("Medicine")}
+          >
+            <Plus size={16} aria-hidden="true" /> Add reminder
+          </button>
+        </ClickSpark>
       </header>
+
+      {feedback && (
+        <div
+          className={`nx-inline-feedback ${feedback.kind === "error" ? "is-error" : "is-success"}`}
+          role={feedback.kind === "error" ? "alert" : "status"}
+          data-testid="reminders-feedback"
+        >
+          <span className="inline-flex items-center gap-2">
+            {feedback.kind === "error" ? (
+              <AlertCircle size={16} aria-hidden="true" />
+            ) : (
+              <Check size={16} aria-hidden="true" />
+            )}
+            <span>{feedback.text}</span>
+          </span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setFeedback(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="rem-notice-pill" role="note">
         <Info size={15} aria-hidden="true" />
@@ -654,18 +753,22 @@ export function Reminders({
                 );
               })
             ) : (
-              <div className="empty-state-card rem-empty-card">
-                <Clock size={30} aria-hidden="true" />
-                <b>No reminders in this view</b>
-                <p>Stay on track by scheduling medication, hydration, and meal reminders.</p>
-                <button
-                  type="button"
-                  className="button primary"
-                  onClick={() => openAddModal(filter === "ALL" ? "Medicine" : filter)}
-                >
-                  <Plus size={15} aria-hidden="true" /> Add reminder
-                </button>
-              </div>
+              <AnimatedContent direction="vertical" distance={10} duration={0.25}>
+                <div className="empty-state-card rem-empty-card">
+                  <Clock size={30} aria-hidden="true" />
+                  <b>No reminders in this view</b>
+                  <p>Stay on track by scheduling medication, hydration, and meal reminders.</p>
+                  <ClickSpark>
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={() => openAddModal(filter === "ALL" ? "Medicine" : filter)}
+                    >
+                      <Plus size={15} aria-hidden="true" /> Add reminder
+                    </button>
+                  </ClickSpark>
+                </div>
+              </AnimatedContent>
             )}
           </div>
         </div>
