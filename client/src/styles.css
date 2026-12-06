@@ -4514,3 +4514,26 @@ ol.crumb {
   border: 1px solid var(--nx-accent-border);
 }
 
+
+/* ---------- React Bits Entry Layering & Opaque Form Safety ---------- */
+.nx-auth-shell {
+  position: relative;
+  overflow-x: clip;
+}
+
+.nx-auth-split,
+.nx-auth-single,
+.nx-auth-card {
+  position: relative;
+  z-index: 1;
+}
+
+.nx-auth-aside {
+  position: relative;
+  overflow: hidden;
+}
+
+.nx-auth-card,
+.nx-auth-single {
+  background: var(--nx-surface);
+}

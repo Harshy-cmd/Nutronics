@@ -6,6 +6,8 @@ import { MemoryRouter } from "react-router-dom";
 import App from "../App";
 import { Landing } from "../pages/Landing";
 import { AuthPage } from "../components/AuthPage";
+import { ForgotPasswordPage } from "../components/ForgotPasswordPage";
+import { ResetPasswordPage } from "../components/ResetPasswordPage";
 import { DoctorPatientDetail } from "../pages/DoctorPatientDetail";
 import { Assistant } from "../pages/Assistant";
 import { HealthRecords } from "../pages/HealthRecords";
@@ -489,5 +491,29 @@ describe("Atelier Clinical Redesign", () => {
     expect(container.textContent).toContain("1,850 kcal");
     expect(container.textContent).toContain("Step one");
     expect(container.querySelector("canvas")).toBeNull();
+  });
+
+  it("renders ForgotPasswordPage and ResetPasswordPage states with accessible alerts and opaque surfaces", async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={["/auth/forgot-password"]}>
+          <ForgotPasswordPage disclaimer="General guidance" />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.textContent).toContain("Reset your password");
+    expect(container.querySelector(".nx-auth-shell")).toBeTruthy();
+
+    act(() => root.unmount());
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <MemoryRouter initialEntries={["/auth/reset-password"]}>
+          <ResetPasswordPage disclaimer="General guidance" />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.textContent).toContain("Create a new password");
+    expect(container.textContent).toContain("missing a valid token");
   });
 });

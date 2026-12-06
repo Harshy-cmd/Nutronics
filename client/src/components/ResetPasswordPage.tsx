@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, AlertCircle, Eye, EyeOff, Moon, Su
 import { api } from '../api';
 import { BrandLockup, NutronicsMark } from './BrandMark';
 import { useTheme } from '../hooks/useTheme';
+import { AnimatedContent, AuroraBackground, BlurText, ClickSpark, Magnet } from '@/components/motion';
 
 export function ResetPasswordPage({ disclaimer }: { disclaimer: string }) {
   const [searchParams] = useSearchParams();
@@ -73,6 +74,7 @@ export function ResetPasswordPage({ disclaimer }: { disclaimer: string }) {
 
   return (
     <div className="landing auth-view nx-auth-shell">
+      <AuroraBackground opacity={0.22} />
       <header className="landing-nav nx-landing-nav">
         <div className="nx-landing-nav-inner">
           <Link className="brand" to="/">
@@ -95,11 +97,12 @@ export function ResetPasswordPage({ disclaimer }: { disclaimer: string }) {
       </header>
 
       <main className="auth-card nx-auth-card nx-auth-single">
+        <AnimatedContent direction="vertical" distance={10} duration={0.25}>
         <span className="card-icon">
           <NutronicsMark size={44} />
         </span>
         <div className="eyebrow">NEW PASSWORD</div>
-        <h1>Create a new password</h1>
+        <BlurText as="h1" text="Create a new password" className="justify-center" />
         <p>Choose a secure password of at least 8 characters for your account.</p>
 
         {error && (
@@ -194,18 +197,23 @@ export function ResetPasswordPage({ disclaimer }: { disclaimer: string }) {
               </div>
             </label>
 
-            <button
-              className="button primary"
-              disabled={loading}
-              style={{ width: '100%', marginTop: '8px' }}
-            >
-              {loading ? 'Updating password…' : 'Reset password'}{' '}
-              <ArrowRight size={16} />
-            </button>
+            <ClickSpark>
+              <Magnet className="w-full" innerClassName="w-full">
+                <button
+                  className="button primary"
+                  disabled={loading}
+                  style={{ width: '100%', marginTop: '8px' }}
+                >
+                  {loading ? 'Updating password…' : 'Reset password'}{' '}
+                  <ArrowRight size={16} />
+                </button>
+              </Magnet>
+            </ClickSpark>
           </form>
         )}
 
         <p className="disclaimer">{disclaimer}</p>
+        </AnimatedContent>
       </main>
     </div>
   );

@@ -12,6 +12,7 @@ export type BlurTextStaggerFrom = 'start' | 'center' | 'end' | 'random';
 export type BlurTextTrigger = 'view' | 'load' | 'hover' | 'click';
 
 type BlurTextProps = {
+  as?: 'h1' | 'h2' | 'h3' | 'p' | 'span';
   text?: string;
   delay?: number;
   className?: string;
@@ -212,6 +213,7 @@ const startPhase = (trigger: BlurTextTrigger): Phase =>
   trigger === 'load' ? 'in' : trigger === 'hover' || trigger === 'click' ? 'rest' : 'from';
 
 const BlurText = ({
+  as = 'p',
   text = '',
   delay = 200,
   className = '',
@@ -271,7 +273,7 @@ const BlurText = ({
     words.forEach((word, w) => {
       const isLast = w === words.length - 1;
       if (animateBy === 'words') {
-        list.push({ word: w, content: isLast ? word : `${word}\u00A0`, key: `word-${w}` });
+        list.push({ word: w, content: isLast ? word : `${word} `, key: `word-${w}` });
         return;
       }
       Array.from(word).forEach((char, c) => list.push({ word: w, content: char, key: `char-${w}-${c}` }));
@@ -386,9 +388,9 @@ const BlurText = ({
 
     return (
       <motion.span
-        aria-hidden="true"
+        aria-hidden={animateBy === 'letters' ? 'true' : undefined}
         key={piece.key}
-        className="inline-block will-change-[transform,filter,opacity]"
+        className="inline-block whitespace-pre will-change-[transform,filter,opacity]"
         style={style}
         initial={firstPhase === 'rest' ? false : fromSnapshot}
         animate={target}
@@ -409,16 +411,17 @@ const BlurText = ({
     };
   };
 
+  const Tag = as as any;
   return (
     <MotionConfig reducedMotion="user">
-      <p
+      <Tag
         ref={ref}
         className={`blur-text flex flex-wrap ${trigger === 'click' ? 'cursor-pointer' : ''} ${className}`}
         style={{ color }}
         onPointerEnter={trigger === 'hover' ? handleEnter : undefined}
         onClick={trigger === 'click' ? replay : undefined}
       >
-        <span className="sr-only select-none">{text}</span>
+        {animateBy === 'letters' && <span className="sr-only select-none">{text}</span>}
         {groups.map((indices, w) => (
           <span
             key={`word-${w}`}
@@ -430,7 +433,7 @@ const BlurText = ({
             {indices.map(renderPiece)}
           </span>
         ))}
-      </p>
+      </Tag>
     </MotionConfig>
   );
 };

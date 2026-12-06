@@ -20,6 +20,17 @@ import { DEMO_ACCOUNTS } from "../demoAccounts";
 import { DISCLAIMER } from "../constants";
 import { BrandLockup } from "../components/BrandMark";
 import { useTheme } from "../hooks/useTheme";
+import {
+  AnimatedContent,
+  AuroraBackground,
+  BlurText,
+  ClickSpark,
+  CountUp,
+  GradientText,
+  Magnet,
+  SpotlightCard,
+  StarBorder,
+} from "@/components/motion";
 
 type PreviewTab = "diet" | "reminders" | "ai";
 
@@ -103,8 +114,9 @@ export function Landing({
 
   return (
     <div className="nx-l-page">
-      {/* ============ HERO (dark) ============ */}
-      <section className="nx-l-hero-band">
+      {/* ============ HERO ============ */}
+      <section className="nx-l-hero-band overflow-hidden">
+        <AuroraBackground />
         <div className="nx-l-hero-glow" aria-hidden="true" />
 
         <header className="nx-l-header">
@@ -164,7 +176,10 @@ export function Landing({
               Clinical nutrition for chronic care
             </div>
             <h1 className="nx-l-h1">
-              Nutrition guidance your doctor <em>stands behind.</em>
+              <BlurText as="span" text="Nutrition guidance your doctor" />{" "}
+              <em>
+                <GradientText className="italic">stands behind.</GradientText>
+              </em>
             </h1>
             <p className="nx-l-hero-sub">
               Indian meal plans, daily check-ins and AI answers reviewed by physicians — built for
@@ -173,27 +188,35 @@ export function Landing({
             <div className="nx-l-hero-ctas">
               {showDemo ? (
                 <>
-                  <button
-                    type="button"
-                    className="nx-l-btn-primary nx-l-btn-lg nx-l-btn-glow"
-                    onClick={() => void startDemo(DEMO_ACCOUNTS.patient)}
-                  >
-                    Explore as a patient
-                    <ArrowRight size={18} aria-hidden="true" />
-                  </button>
+                  <ClickSpark>
+                    <Magnet>
+                      <button
+                        type="button"
+                        className="nx-l-btn-primary nx-l-btn-lg nx-l-btn-glow"
+                        onClick={() => void startDemo(DEMO_ACCOUNTS.patient)}
+                      >
+                        Explore as a patient
+                        <ArrowRight size={18} aria-hidden="true" />
+                      </button>
+                    </Magnet>
+                  </ClickSpark>
                   <Link className="nx-l-btn-ghost nx-l-btn-lg" to="/auth">
                     Sign in
                   </Link>
                 </>
               ) : (
                 <>
-                  <Link
-                    className="nx-l-btn-primary nx-l-btn-lg nx-l-btn-glow"
-                    to="/auth/register"
-                  >
-                    Create your account
-                    <ArrowRight size={18} aria-hidden="true" />
-                  </Link>
+                  <ClickSpark>
+                    <Magnet>
+                      <Link
+                        className="nx-l-btn-primary nx-l-btn-lg nx-l-btn-glow"
+                        to="/auth/register"
+                      >
+                        Create your account
+                        <ArrowRight size={18} aria-hidden="true" />
+                      </Link>
+                    </Magnet>
+                  </ClickSpark>
                   <Link className="nx-l-btn-ghost nx-l-btn-lg" to="/auth">
                     Sign in
                   </Link>
@@ -230,7 +253,13 @@ export function Landing({
           </div>
 
           {/* Interactive Live Product Preview */}
-          <div className="nx-l-preview-col" aria-label="Interactive Nutronics product preview">
+          <AnimatedContent
+            direction="vertical"
+            distance={18}
+            duration={0.35}
+            className="nx-l-preview-col"
+          >
+          <div aria-label="Interactive Nutronics product preview">
             <div className="nx-l-preview-card">
               <div className="nx-l-preview-head">
                 <div>
@@ -382,25 +411,32 @@ export function Landing({
               </div>
             </div>
           </div>
+          </AnimatedContent>
         </div>
 
         {/* facts strip */}
         <div className="nx-l-facts-strip">
           <div className="nx-l-facts-inner">
             <div className="nx-l-fact-item">
-              <div className="nx-l-fact-num">542</div>
+              <div className="nx-l-fact-num">
+                <CountUp to={542} />
+              </div>
               <div className="nx-l-fact-desc">
                 Indian foods in the offline ICMR-NIN IFCT 2017 dataset
               </div>
             </div>
             <div className="nx-l-fact-item">
-              <div className="nx-l-fact-num">3 portals</div>
+              <div className="nx-l-fact-num">
+                <CountUp to={3} suffix=" portals" />
+              </div>
               <div className="nx-l-fact-desc">
                 Patient, doctor and admin — strictly role-isolated
               </div>
             </div>
             <div className="nx-l-fact-item">
-              <div className="nx-l-fact-num">30 days</div>
+              <div className="nx-l-fact-num">
+                <CountUp to={30} suffix=" days" />
+              </div>
               <div className="nx-l-fact-desc">To recover any deleted health record</div>
             </div>
             <div className="nx-l-fact-item">
@@ -414,16 +450,16 @@ export function Landing({
       {/* ============ FEATURES (cream) ============ */}
       <section id="features" className="nx-l-cream-band">
         <div className="nx-l-section-wrap">
-          <div className="nx-l-section-head">
+          <AnimatedContent className="nx-l-section-head">
             <div className="nx-l-eyebrow-dark">The care suite</div>
             <h2 className="nx-l-h2-dark">
               Everything a care routine needs. Nothing it doesn&apos;t.
             </h2>
-          </div>
+          </AnimatedContent>
 
           <div className="nx-l-features-grid">
             {/* diet (wide) */}
-            <article className="nx-l-card nx-l-card-wide nx-l-lift">
+            <SpotlightCard className="nx-l-card nx-l-card-wide nx-l-lift !shadow-none">
               <div className="nx-l-card-icon nx-l-icon-burgundy">
                 <Utensils size={22} aria-hidden="true" />
               </div>
@@ -440,7 +476,7 @@ export function Landing({
                 <span>7-day grid</span>
                 <span>Dish swap</span>
               </div>
-            </article>
+            </SpotlightCard>
 
             {/* AI */}
             <article className="nx-l-card nx-l-card-burgundy nx-l-lift">
@@ -455,7 +491,7 @@ export function Landing({
             </article>
 
             {/* row 2 */}
-            <article className="nx-l-card nx-l-card-sm nx-l-lift">
+            <SpotlightCard className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none">
               <div className="nx-l-card-icon-sm nx-l-icon-soft">
                 <FileText size={20} aria-hidden="true" />
               </div>
@@ -464,9 +500,9 @@ export function Landing({
                 Upload lab reports and prescriptions by drag-and-drop or camera. Share with
                 expiring links.
               </p>
-            </article>
+            </SpotlightCard>
 
-            <article className="nx-l-card nx-l-card-sm nx-l-lift">
+            <SpotlightCard className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none">
               <div className="nx-l-card-icon-sm nx-l-icon-soft">
                 <TrendingUp size={20} aria-hidden="true" />
               </div>
@@ -475,9 +511,9 @@ export function Landing({
                 Guided check-ins for weight, blood pressure and glucose, with clinic-ready
                 summaries.
               </p>
-            </article>
+            </SpotlightCard>
 
-            <article className="nx-l-card nx-l-card-sm nx-l-lift">
+            <SpotlightCard className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none">
               <div className="nx-l-card-icon-sm nx-l-icon-soft">
                 <CalendarCheck size={20} aria-hidden="true" />
               </div>
@@ -486,7 +522,7 @@ export function Landing({
                 Medicines, meals and hydration on one daily timeline, with one-tap undo and weekly
                 streaks.
               </p>
-            </article>
+            </SpotlightCard>
 
             <article className="nx-l-card nx-l-card-sm nx-l-card-sos nx-l-lift">
               <div className="nx-l-card-icon-sm nx-l-icon-sos">
@@ -504,18 +540,18 @@ export function Landing({
       {/* ============ HOW IT WORKS (burgundy) ============ */}
       <section id="how" className="nx-l-burgundy-band">
         <div className="nx-l-section-wrap nx-l-section-wrap-md">
-          <div className="nx-l-section-head">
+          <AnimatedContent className="nx-l-section-head">
             <div className="nx-l-eyebrow-rose">How it works</div>
             <h2 className="nx-l-h2-cream">From first check-in to clinician oversight.</h2>
-          </div>
+          </AnimatedContent>
 
           <div className="nx-l-steps-grid">
-            {HOW_STEPS.map((step) => (
-              <div key={step.num} className="nx-l-step-card">
+            {HOW_STEPS.map((step, idx) => (
+              <AnimatedContent key={step.num} delay={idx * 0.05} className="nx-l-step-card">
                 <div className="nx-l-step-num">{step.num}</div>
                 <h3>{step.title}</h3>
                 <p>{step.body}</p>
-              </div>
+              </AnimatedContent>
             ))}
           </div>
         </div>
@@ -717,10 +753,19 @@ export function Landing({
               check-in and lab record in one place.
             </p>
             <div className="nx-l-cta-actions">
-              <Link className="nx-l-btn-cream" to="/auth/register">
-                Create your account
-                <ArrowRight size={18} strokeWidth={2.2} aria-hidden="true" />
-              </Link>
+              <StarBorder
+                as="div"
+                radius={999}
+                backgroundColor="transparent"
+                color="#F08A9B"
+                trailColor="#F8F1E7"
+                className="!p-0"
+              >
+                <Link className="nx-l-btn-cream" to="/auth/register">
+                  Create your account
+                  <ArrowRight size={18} strokeWidth={2.2} aria-hidden="true" />
+                </Link>
+              </StarBorder>
               <Link className="nx-l-btn-ghost nx-l-btn-lg" to="/doctor/login">
                 Request a clinic walkthrough
               </Link>

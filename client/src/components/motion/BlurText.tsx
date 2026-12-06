@@ -9,6 +9,7 @@ export type BlurTextProps = React.ComponentProps<typeof RawBlurText>;
  * Renders plain static text immediately when prefers-reduced-motion is enabled.
  */
 export function BlurText({
+  as = "p",
   text = "",
   className = "",
   delay = 45,
@@ -20,13 +21,15 @@ export function BlurText({
   ...rest
 }: BlurTextProps) {
   const reduced = useReducedMotionPref();
+  const Tag = as;
 
   if (reduced) {
-    return <span className={className}>{text}</span>;
+    return <Tag className={className}>{text}</Tag>;
   }
 
   return (
     <RawBlurText
+      as={as}
       text={text}
       className={className}
       delay={delay}
