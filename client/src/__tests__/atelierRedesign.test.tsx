@@ -103,6 +103,25 @@ describe("Atelier Clinical Redesign", () => {
     expect(container.textContent).toContain("Trusted · reviewed by Dr. Priya Menon");
     expect(container.textContent).toContain("Pending review");
 
+    const qrTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent?.includes("Emergency QR"),
+    ) as HTMLButtonElement;
+    expect(qrTab).toBeTruthy();
+    await act(async () => {
+      qrTab.click();
+    });
+    expect(container.textContent).toContain("Emergency QR summary");
+    expect(container.textContent).toContain("Allergies: Peanuts · Shellfish");
+
+    const doctorsTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+      el.textContent === "Doctors",
+    ) as HTMLButtonElement;
+    expect(doctorsTab).toBeTruthy();
+    await act(async () => {
+      doctorsTab.click();
+    });
+    expect(container.textContent).toContain("Clinical precision & rapid triage");
+
     const themeBtn = container.querySelector('button[aria-label="Switch to dark mode"]') as HTMLButtonElement;
     expect(themeBtn).toBeTruthy();
     await act(async () => {
