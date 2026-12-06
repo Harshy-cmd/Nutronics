@@ -1,6 +1,6 @@
-import { useState, type MouseEvent } from "react";
+import { useRef, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
-import { AnimatePresence, motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "motion/react";
+import { AnimatePresence, motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from "motion/react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -132,15 +132,21 @@ export function Landing({
   const [openFaq, setOpenFaq] = useState<number>(0);
   const { theme, toggleTheme } = useTheme();
   const prefersReduced = useReducedMotion();
+  const stepsRef = useRef<HTMLDivElement>(null);
+  const { scrollYProgress: stepsScroll } = useScroll({
+    target: stepsRef,
+    offset: ["start 80%", "end 30%"],
+  });
+  const stepsProgress = useSpring(stepsScroll, { stiffness: 120, damping: 24 });
 
-  // Subtle 3D tilt on the hero interactive preview card
+  // Vivid 3D tilt on the hero interactive preview card
   const tiltXRaw = useMotionValue(0);
   const tiltYRaw = useMotionValue(0);
-  const rotateX = useSpring(useTransform(tiltYRaw, [-0.5, 0.5], [4, -4]), {
+  const rotateX = useSpring(useTransform(tiltYRaw, [-0.5, 0.5], [7, -7]), {
     stiffness: 180,
     damping: 22,
   });
-  const rotateY = useSpring(useTransform(tiltXRaw, [-0.5, 0.5], [-5, 5]), {
+  const rotateY = useSpring(useTransform(tiltXRaw, [-0.5, 0.5], [-8, 8]), {
     stiffness: 180,
     damping: 22,
   });
@@ -228,7 +234,16 @@ export function Landing({
 
       {/* ============ HERO ============ */}
       <section className="nx-l-hero-band overflow-hidden">
-        <AuroraBackground />
+        <AuroraBackground
+          opacity={theme === "dark" ? 0.52 : 0.42}
+          amplitude={0.95}
+          speed={0.6}
+          colorStops={
+            theme === "dark"
+              ? ["#5B0F18", "#B3283C", "#F08A9B"]
+              : ["#DFB2B8", "#F47D84", "#EFE6DA"]
+          }
+        />
         <div className="nx-l-hero-grid" aria-hidden="true" />
         <div className="nx-l-hero-glow" aria-hidden="true" />
 
@@ -349,6 +364,8 @@ export function Landing({
             >
               <motion.div
                 className="nx-l-preview-card"
+                animate={prefersReduced ? undefined : { y: [0, -5, 0] }}
+                transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
                 style={prefersReduced ? undefined : { rotateX, rotateY, transformStyle: "preserve-3d" }}
               >
                 <div className="nx-l-preview-head">
@@ -587,7 +604,11 @@ export function Landing({
 
           <div className="nx-l-features-grid">
             {/* 01 diet (wide) */}
-            <SpotlightCard className="nx-l-card nx-l-card-wide nx-l-lift !shadow-none">
+            <SpotlightCard
+              intensity={0.24}
+              spotlightSize={280}
+              className="nx-l-card nx-l-card-wide nx-l-lift !shadow-none"
+            >
               <span className="nx-l-card-idx">01</span>
               <div className="nx-l-card-icon nx-l-icon-burgundy">
                 <Utensils size={22} aria-hidden="true" />
@@ -609,9 +630,20 @@ export function Landing({
                 {MATRIX_COLS.map((col, ci) => (
                   <div className="nx-l-matrix-col" key={ci}>
                     {col.map((tone, ri) => (
-                      <div
+                      <motion.div
                         key={ri}
                         className={`nx-l-matrix-cell ${tone === "base" ? "" : `is-${tone}`}`}
+                        animate={
+                          prefersReduced || tone === "base"
+                            ? undefined
+                            : { opacity: [0.55, 1, 0.55] }
+                        }
+                        transition={{
+                          duration: 2.8,
+                          repeat: Infinity,
+                          delay: (ci * 0.14) + (ri * 0.08),
+                          ease: "easeInOut",
+                        }}
                       />
                     ))}
                   </div>
@@ -622,9 +654,13 @@ export function Landing({
             {/* 02 AI */}
             <article className="nx-l-card nx-l-card-burgundy nx-l-lift">
               <span className="nx-l-card-idx">02</span>
-              <div className="nx-l-card-icon nx-l-icon-cream-ghost">
+              <motion.div
+                className="nx-l-card-icon nx-l-icon-cream-ghost"
+                animate={prefersReduced ? undefined : { scale: [1, 1.08, 1] }}
+                transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
+              >
                 <Sparkles size={22} aria-hidden="true" />
-              </div>
+              </motion.div>
               <h3 className="nx-l-card-h3-md">AI answers with a doctor in the loop</h3>
               <p className="nx-l-card-p-cream">
                 Every reply carries a clear trust label. Medication and symptom questions are routed
@@ -633,7 +669,11 @@ export function Landing({
             </article>
 
             {/* 03 Vault */}
-            <SpotlightCard className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none">
+            <SpotlightCard
+              intensity={0.24}
+              spotlightSize={260}
+              className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none"
+            >
               <span className="nx-l-card-idx">03</span>
               <div className="nx-l-card-icon-sm nx-l-icon-soft">
                 <FileText size={20} aria-hidden="true" />
@@ -646,7 +686,11 @@ export function Landing({
             </SpotlightCard>
 
             {/* 04 Vitals */}
-            <SpotlightCard className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none">
+            <SpotlightCard
+              intensity={0.24}
+              spotlightSize={260}
+              className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none"
+            >
               <span className="nx-l-card-idx">04</span>
               <div className="nx-l-card-icon-sm nx-l-icon-soft">
                 <TrendingUp size={20} aria-hidden="true" />
@@ -659,7 +703,11 @@ export function Landing({
             </SpotlightCard>
 
             {/* 05 Reminders */}
-            <SpotlightCard className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none">
+            <SpotlightCard
+              intensity={0.24}
+              spotlightSize={260}
+              className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none"
+            >
               <span className="nx-l-card-idx">05</span>
               <div className="nx-l-card-icon-sm nx-l-icon-soft">
                 <CalendarCheck size={20} aria-hidden="true" />
@@ -698,7 +746,22 @@ export function Landing({
               </p>
             </AnimatedContent>
 
-            <div className="nx-l-steps-stack">
+            <div className="nx-l-steps-stack" ref={stepsRef}>
+              {!prefersReduced && (
+                <motion.div
+                  aria-hidden="true"
+                  style={{
+                    position: "absolute",
+                    left: -1,
+                    top: 0,
+                    bottom: 0,
+                    width: 2,
+                    background: "linear-gradient(to bottom, #F47D84, #F8F1E7)",
+                    transformOrigin: "top center",
+                    scaleY: stepsProgress,
+                  }}
+                />
+              )}
               {HOW_STEPS.map((step, idx) => (
                 <AnimatedContent key={step.num} delay={idx * 0.05} className="nx-l-step-card">
                   <div className="nx-l-step-num">{step.num}</div>
@@ -901,12 +964,13 @@ export function Landing({
               <motion.path
                 d="M0 80h360l30-50 50 90 40-70 30 30h120l30-40 50 80 40-60 30 20h420"
                 stroke="#F47D84"
-                strokeWidth="2.5"
+                strokeWidth="3"
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                initial={{ pathLength: 0.2, pathOffset: 0 }}
+                style={{ filter: "drop-shadow(0 0 8px rgba(244, 125, 132, 0.75))" }}
+                initial={{ pathLength: 0.25, pathOffset: 0 }}
                 animate={{ pathOffset: [0, 1] }}
-                transition={{ duration: 3.4, repeat: Infinity, ease: "linear" }}
+                transition={{ duration: 3, repeat: Infinity, ease: "linear" }}
               />
             )}
           </svg>
