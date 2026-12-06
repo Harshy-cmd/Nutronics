@@ -8,6 +8,9 @@ import { Landing } from "../pages/Landing";
 import { AuthPage } from "../components/AuthPage";
 import { ForgotPasswordPage } from "../components/ForgotPasswordPage";
 import { ResetPasswordPage } from "../components/ResetPasswordPage";
+import { AdminDashboard } from "../pages/AdminDashboard";
+import { AdminPanel } from "../pages/AdminPanel";
+import { AdminUsers } from "../pages/AdminUsers";
 import { DoctorDashboard } from "../pages/DoctorDashboard";
 import { DoctorGuidelines } from "../pages/DoctorGuidelines";
 import { DoctorPatientDetail } from "../pages/DoctorPatientDetail";
@@ -637,5 +640,69 @@ describe("Atelier Clinical Redesign", () => {
       win7.click();
     });
     expect(win7.getAttribute("data-on")).toBe("true");
+  });
+
+  it("renders Admin portal skeletons, error states, and JellyRadio role filter", async () => {
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AdminDashboard data={null} adminName="Harsh" />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="admin-dashboard-skeleton"]')).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AdminDashboard data={{ error: "Analytics offline" }} adminName="Harsh" />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="admin-dashboard-error"]')).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AdminUsers data={null} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="admin-users-skeleton"]')).toBeTruthy();
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AdminUsers
+            data={{
+              users: [
+                { id: "u1", name: "Meera Nair", email: "m@example.com", role: "PATIENT", active: 1 },
+                { id: "u2", name: "Dr. Menon", email: "d@example.com", role: "DOCTOR", active: 1 },
+              ],
+              doctors: [],
+              assignments: [],
+            }}
+            refresh={vi.fn()}
+            notify={vi.fn()}
+          />
+        </MemoryRouter>,
+      );
+    });
+    const docRoleBtn = container.querySelector('[data-testid="adm-role-doctor"]') as HTMLButtonElement;
+    expect(docRoleBtn).toBeTruthy();
+    expect(docRoleBtn.getAttribute("role")).toBe("radio");
+    await act(async () => {
+      docRoleBtn.click();
+    });
+    expect(container.textContent).toContain("Showing 1 of 2 people");
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <AdminPanel data={null} refresh={vi.fn()} notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+    expect(container.querySelector('[data-testid="admin-config-skeleton"]')).toBeTruthy();
   });
 });

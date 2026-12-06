@@ -341,6 +341,15 @@
   gap: 18px;
 }
 
+.adm-dashboard-root {
+  position: relative;
+}
+
+.adm-dashboard-root > :not(.nx-dotgrid-layer) {
+  position: relative;
+  z-index: 1;
+}
+
 .adm-page-header {
   display: flex;
   align-items: flex-end;

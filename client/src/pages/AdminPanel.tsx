@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   Check,
   Cpu,
   Database,
@@ -22,6 +23,7 @@ import {
   type ActivityCategory,
   type AuditEventItem,
 } from "../components/admin/adminActivityUtils";
+import { AnimatedList, BlurText, type AnimatedListEntry } from "@/components/motion";
 
 function formatDayHeading(dt: Date): string {
   return dt
@@ -56,6 +58,10 @@ export function AdminPanel({
   const [activityCategory, setActivityCategory] = useState<ActivityCategory>("All");
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [panelFeedback, setPanelFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     setBannerText(String(cfg.maintenanceBanner || ""));
@@ -68,10 +74,13 @@ export function AdminPanel({
         method: "PUT",
         body: JSON.stringify(patch),
       });
+      setPanelFeedback({ kind: "success", text: successMsg });
       notify(successMsg);
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const msg = (e as Error).message;
+      setPanelFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setSavingKey(null);
     }
@@ -131,10 +140,14 @@ export function AdminPanel({
     try {
       const res = await api("/admin/reset-demo", { method: "POST", body: "{}" });
       setResetModalOpen(false);
-      notify(res?.message || "Demo data restored");
+      const okMsg = res?.message || "Demo data restored";
+      setPanelFeedback({ kind: "success", text: okMsg });
+      notify(okMsg);
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const errMsg = (e as Error).message;
+      setPanelFeedback({ kind: "error", text: errMsg });
+      notify(errMsg);
     } finally {
       setResetting(false);
     }
@@ -146,19 +159,69 @@ export function AdminPanel({
         method: "POST",
         body: JSON.stringify({ status }),
       });
-      notify(status === "RESOLVED" ? "Deletion request resolved" : "Deletion request dismissed");
+      const okMsg =
+        status === "RESOLVED" ? "Deletion request resolved" : "Deletion request dismissed";
+      setPanelFeedback({ kind: "success", text: okMsg });
+      notify(okMsg);
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const errMsg = (e as Error).message;
+      setPanelFeedback({ kind: "error", text: errMsg });
+      notify(errMsg);
     }
   };
+
+  if (!data) {
+    return (
+      <div className="adm-page">
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="admin-config-skeleton"
+        >
+          <span className="sr-only">Loading system settings…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-8 w-48" />
+            <div className="nx-skeleton-block h-4 w-72 max-w-full" />
+          </div>
+          <div className="adm-settings-grid">
+            <div className="nx-skeleton-panel min-h-[280px]">
+              <div className="nx-skeleton-block h-12 w-full" />
+              <div className="nx-skeleton-block h-12 w-full" />
+              <div className="nx-skeleton-block h-12 w-full" />
+            </div>
+            <div className="nx-skeleton-panel min-h-[280px]">
+              <div className="nx-skeleton-block h-12 w-full" />
+              <div className="nx-skeleton-block h-28 w-full" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (data?.error) {
+    return (
+      <div className="adm-page">
+        <div className="adm-card p-6 text-center space-y-2" role="alert" data-testid="admin-config-error">
+          <AlertCircle size={24} className="mx-auto text-[var(--nx-sos)]" aria-hidden="true" />
+          <h2 className="text-base font-bold text-[var(--nx-ink)] m-0">Could not load system settings</h2>
+          <p className="text-xs text-[var(--nx-ink-muted)] m-0">{String(data.error)}</p>
+          <button type="button" className="adm-btn primary" onClick={refresh}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="adm-page">
       <div className="adm-page-header">
         <div>
           <div className="adm-eyebrow">PLATFORM</div>
-          <h1 className="adm-page-title">System settings</h1>
+          <BlurText as="h1" text="System settings" className="adm-page-title" />
           <p className="adm-page-subtitle">
             Configure the AI engine and platform behaviour, and review administrator activity.
           </p>
@@ -171,6 +234,23 @@ export function AdminPanel({
           <RotateCcw size={15} /> Reset demo data
         </button>
       </div>
+
+      {panelFeedback && (
+        <div
+          className={`nx-inline-feedback ${panelFeedback.kind === "error" ? "is-error" : "is-success"} !mb-0`}
+          role={panelFeedback.kind === "error" ? "alert" : "status"}
+          data-testid="admin-config-feedback"
+        >
+          <span>{panelFeedback.text}</span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setPanelFeedback(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="adm-settings-grid">
         <div className="adm-settings-col">
@@ -556,41 +636,67 @@ export function AdminPanel({
                   No administrator activity matches this filter.
                 </div>
               ) : (
-                groupedAudit.map((group) => (
-                  <div key={group.dayKey}>
-                    <div className="adm-day-group-label">{group.label}</div>
-                    <div className="adm-event-list">
-                      {group.items.map(({ event, dt, info }) => (
-                        <div key={event.id} className="adm-event-row">
-                          <span
-                            className={`adm-event-icon ${
-                              info.category === "Accounts"
-                                ? "accounts"
-                                : info.category === "Config"
-                                  ? "config"
-                                  : ""
-                            }`}
-                          >
-                            {info.category === "Accounts" ? (
-                              <Users size={14} />
-                            ) : info.category === "Config" ? (
-                              <Settings size={14} />
-                            ) : (
-                              <FileText size={14} />
-                            )}
-                          </span>
-                          <div className="adm-event-body">
-                            <b>{info.title}</b>
-                            <small>
-                              {info.actor} · {info.target}
-                            </small>
-                          </div>
-                          <span className="adm-event-time">{formatEventTime(dt)}</span>
-                        </div>
-                      ))}
+                groupedAudit.map((group) => {
+                  const feedEntries: Array<
+                    AnimatedListEntry & {
+                      dt: Date;
+                      info: ReturnType<typeof formatAuditEvent>;
+                    }
+                  > = group.items.map(({ event, dt, info }) => ({
+                    id: event.id,
+                    title: info.title,
+                    description: `${info.actor} · ${info.target}`,
+                    dt,
+                    info,
+                  }));
+
+                  return (
+                    <div key={group.dayKey}>
+                      <div className="adm-day-group-label">{group.label}</div>
+                      <AnimatedList
+                        items={feedEntries}
+                        className="adm-event-list !p-0"
+                        gap={4}
+                        maxHeight={320}
+                        renderItem={(entry) => {
+                          const typed = entry as AnimatedListEntry & {
+                            dt: Date;
+                            info: ReturnType<typeof formatAuditEvent>;
+                          };
+                          const { dt, info } = typed;
+                          return (
+                            <div className="adm-event-row">
+                              <span
+                                className={`adm-event-icon ${
+                                  info.category === "Accounts"
+                                    ? "accounts"
+                                    : info.category === "Config"
+                                      ? "config"
+                                      : ""
+                                }`}
+                              >
+                                {info.category === "Accounts" ? (
+                                  <Users size={14} />
+                                ) : info.category === "Config" ? (
+                                  <Settings size={14} />
+                                ) : (
+                                  <FileText size={14} />
+                                )}
+                              </span>
+                              <div className="adm-event-body">
+                                <b>{info.title}</b>
+                                <small>
+                                  {info.actor} · {info.target}
+                                </small>
+                              </div>
+                              <span className="adm-event-time">{formatEventTime(dt)}</span>
+                            </div>
+                          );
+                        }}
+                      />
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           </section>

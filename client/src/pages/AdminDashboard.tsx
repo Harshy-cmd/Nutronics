@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Activity,
+  AlertCircle,
   AlertTriangle,
   ChevronRight,
   ShieldCheck,
@@ -10,6 +11,13 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
+import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
+import {
+  AnimatedContent,
+  BlurText,
+  CountUp,
+  DotGridBackground,
+} from "@/components/motion";
 
 function getTimeGreeting(now = new Date()): string {
   const hour = now.getHours();
@@ -196,29 +204,89 @@ export function AdminDashboard({
   const hoveredPoint = hoveredIdx !== null ? dailySeries[hoveredIdx] : null;
   const hoveredPrior = hoveredIdx !== null ? priorSeries[hoveredIdx] : null;
 
+  if (!data) {
+    return (
+      <div className="adm-page adm-dashboard-root">
+        <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="admin-dashboard-skeleton"
+        >
+          <span className="sr-only">Loading platform analytics…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-4 w-44" />
+            <div className="nx-skeleton-block h-8 w-64 max-w-full" />
+          </div>
+          <div className="adm-kpi-grid">
+            {[0, 1, 2, 3].map((i) => (
+              <div className="nx-skeleton-panel" key={i}>
+                <div className="nx-skeleton-block h-4 w-24" />
+                <div className="nx-skeleton-block h-8 w-16" />
+                <div className="nx-skeleton-block h-3 w-32" />
+              </div>
+            ))}
+          </div>
+          <div className="adm-overview-grid">
+            <div className="nx-skeleton-panel min-h-[260px]">
+              <div className="nx-skeleton-block h-5 w-36" />
+              <div className="nx-skeleton-block h-44 w-full" />
+            </div>
+            <div className="nx-skeleton-panel min-h-[260px]">
+              <div className="nx-skeleton-block h-5 w-40" />
+              <div className="nx-skeleton-block h-44 w-full" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (data?.error) {
+    return (
+      <div className="adm-page adm-dashboard-root">
+        <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+        <div className="adm-card p-6 text-center space-y-2" role="alert" data-testid="admin-dashboard-error">
+          <AlertCircle size={24} className="mx-auto text-[var(--nx-sos)]" aria-hidden="true" />
+          <h2 className="text-base font-bold text-[var(--nx-ink)] m-0">Could not load admin overview</h2>
+          <p className="text-xs text-[var(--nx-ink-muted)] m-0">{String(data.error)}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const rangeItems: JellyRadioItem[] = [
+    { value: "7", label: "7 days", testId: "adm-range-7" },
+    { value: "14", label: "14 days", testId: "adm-range-14" },
+    { value: "30", label: "30 days", testId: "adm-range-30" },
+  ];
+
   return (
-    <div className="adm-page">
+    <div className="adm-page adm-dashboard-root">
+      <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+
       <div className="adm-page-header">
         <div>
           <div className="adm-eyebrow">{formatDateEyebrow()}</div>
-          <h1 className="adm-page-title">{greeting}</h1>
+          <BlurText as="h1" text={greeting} className="adm-page-title" />
           <p className="adm-page-subtitle">
             Here’s how care is going across Nutronics today.
           </p>
         </div>
-        <div className="adm-segmented" role="group" aria-label="Date range">
-          {([7, 14, 30] as const).map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              className={`adm-seg-btn ${days === opt ? "active" : ""}`}
-              onClick={() => handleDaysChange(opt)}
-              aria-pressed={days === opt}
-            >
-              {opt} days
-            </button>
-          ))}
-        </div>
+        <JellyRadio
+          items={rangeItems}
+          value={String(days)}
+          onChange={(val) => handleDaysChange(Number(val) as 7 | 14 | 30)}
+          chipColor="var(--adm-surface, var(--nx-surface))"
+          activeColor="var(--nx-accent-fill)"
+          textColor="var(--nx-ink-secondary)"
+          activeTextColor="var(--nx-on-accent)"
+          size="sm"
+          gap={6}
+          radius={999}
+          ariaLabel="Date range"
+        />
       </div>
 
       <div className="adm-kpi-grid">
@@ -230,7 +298,9 @@ export function AdminDashboard({
             <span className="adm-kpi-label">Active patients</span>
             <ChevronRight size={16} className="adm-kpi-arrow" />
           </div>
-          <div className="adm-kpi-value">{activePatients}</div>
+          <div className="adm-kpi-value">
+            <CountUp to={activePatients} duration={0.4} />
+          </div>
           <div className="adm-kpi-bottom">
             <div className="adm-kpi-meta">
               <span className={`adm-pill ${unassignedPatients > 0 ? "amber" : "mint"}`}>
@@ -255,7 +325,9 @@ export function AdminDashboard({
             <span className="adm-kpi-label">Care team</span>
             <ChevronRight size={16} className="adm-kpi-arrow" />
           </div>
-          <div className="adm-kpi-value">{activeDoctors}</div>
+          <div className="adm-kpi-value">
+            <CountUp to={activeDoctors} duration={0.4} />
+          </div>
           <div className="adm-kpi-bottom">
             <span className="adm-kpi-meta">
               active of {totalDoctors} doctors
@@ -279,7 +351,9 @@ export function AdminDashboard({
             </span>
             <span className="adm-kpi-label">SOS this week</span>
           </div>
-          <div className="adm-kpi-value">{sosThisWeek}</div>
+          <div className="adm-kpi-value">
+            <CountUp to={sosThisWeek} duration={0.4} />
+          </div>
           <div className="adm-kpi-bottom">
             <div className="adm-kpi-meta">
               <span className={`adm-pill ${sosThisWeek > sosLastWeek ? "amber" : "mint"}`}>
@@ -329,6 +403,7 @@ export function AdminDashboard({
         </Link>
       </div>
 
+      <AnimatedContent direction="vertical" distance={8} duration={0.2}>
       <div className="adm-overview-grid">
         <section className="adm-card">
           <div className="adm-card-head">
@@ -624,6 +699,7 @@ export function AdminDashboard({
           </div>
         </section>
       </div>
+      </AnimatedContent>
     </div>
   );
 }
