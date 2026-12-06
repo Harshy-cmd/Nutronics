@@ -127,12 +127,42 @@
   --nx-radius-control: 10px;
   --nx-radius-pill: 999px;
 
-  /* Motion */
+  /* Motion (150 / 250 / 400 / 700 ms + 2 easing curves) */
   --nx-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --nx-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --nx-duration-fast: 150ms;
-  --nx-duration-base: 240ms;
-  --nx-duration-slow: 380ms;
+  --nx-duration-base: 250ms;
+  --nx-duration-slow: 400ms;
+  --nx-duration-enter: 700ms;
+
+  /* Default & Patient Portal Accent Hue (Burgundy Wine) */
+  --nx-portal-accent: var(--nx-accent);
+  --nx-portal-accent-soft: var(--nx-accent-soft);
+  --nx-portal-accent-border: var(--nx-accent-border);
+
+  /* shadcn / Tailwind Semantic Token Bridge (derived strictly from --nx-*) */
+  --background: var(--nx-canvas);
+  --foreground: var(--nx-ink);
+  --card: var(--nx-surface);
+  --card-foreground: var(--nx-ink);
+  --popover: var(--nx-surface-elevated);
+  --popover-foreground: var(--nx-ink);
+  --primary: var(--nx-accent-fill);
+  --primary-foreground: var(--nx-on-accent);
+  --secondary: var(--nx-surface-subtle);
+  --secondary-foreground: var(--nx-ink-secondary);
+  --muted: var(--nx-surface-subtle);
+  --muted-foreground: var(--nx-ink-muted);
+  --accent: var(--nx-accent-soft);
+  --accent-foreground: var(--nx-accent);
+  --destructive: var(--nx-sos);
+  --destructive-foreground: #FFFFFF;
+  --success: var(--nx-success);
+  --warning: var(--nx-warning);
+  --border: var(--nx-border);
+  --input: var(--nx-border-strong);
+  --ring: var(--nx-accent);
+  --radius: var(--nx-radius-md);
 
   /* Legacy CSS variable bridges */
   --ink: var(--nx-ink);
@@ -246,6 +276,25 @@
   --nx-border: #8B7A72;
   --nx-border-strong: #F8F1E7;
   --nx-ink-muted: #EFE5D8;
+}
+
+/* Portal-specific accent hues layered on the shared palette */
+.app-shell {
+  --nx-portal-accent: var(--nx-accent);
+  --nx-portal-accent-soft: var(--nx-accent-soft);
+  --nx-portal-accent-border: var(--nx-accent-border);
+}
+
+.app-shell.doc-shell {
+  --nx-portal-accent: var(--nx-info);
+  --nx-portal-accent-soft: var(--nx-info-soft);
+  --nx-portal-accent-border: var(--nx-info-border);
+}
+
+.app-shell.admin-shell {
+  --nx-portal-accent: var(--nx-ochre);
+  --nx-portal-accent-soft: var(--nx-ochre-soft);
+  --nx-portal-accent-border: var(--nx-warning-border);
 }
 
 /* Signature Editorial Pulse Rule */

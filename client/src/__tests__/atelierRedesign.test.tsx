@@ -9,6 +9,16 @@ import { AuthPage } from "../components/AuthPage";
 import { DoctorPatientDetail } from "../pages/DoctorPatientDetail";
 import { Assistant } from "../pages/Assistant";
 import { HealthRecords } from "../pages/HealthRecords";
+import {
+  AnimatedContent,
+  AuroraBackground,
+  BlurText,
+  CountUp,
+  DotGridBackground,
+  SpotlightCard,
+  Step,
+  Stepper,
+} from "@/components/motion";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -439,5 +449,45 @@ describe("Atelier Clinical Redesign", () => {
     const uploadBtn = container.querySelector('[data-testid="upload-record-button"]') as HTMLButtonElement;
     expect(scanBtn.className).toContain("jelly-btn");
     expect(uploadBtn.className).toContain("jelly-btn--primary");
+  });
+
+  it("resolves shared motion wrappers via @/components/motion with reduced-motion and non-WebGL fallbacks", async () => {
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+
+    await act(async () => {
+      root.render(
+        <div>
+          <AuroraBackground />
+          <DotGridBackground />
+          <AnimatedContent>
+            <BlurText text="Clinical Overview" />
+          </AnimatedContent>
+          <SpotlightCard>
+            <CountUp to={1850} suffix=" kcal" />
+          </SpotlightCard>
+          <Stepper>
+            <Step>Step one</Step>
+            <Step>Step two</Step>
+          </Stepper>
+        </div>,
+      );
+    });
+
+    expect(container.textContent).toContain("Clinical Overview");
+    expect(container.textContent).toContain("1,850 kcal");
+    expect(container.textContent).toContain("Step one");
+    expect(container.querySelector("canvas")).toBeNull();
   });
 });

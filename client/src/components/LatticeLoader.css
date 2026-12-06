@@ -10,7 +10,7 @@
   --ll-mark-glow: #22c55e;
   --ll-peak: 1;
   --ll-cycle: 864ms;
-  --ll-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ll-ease-out: var(--nx-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
   --ll-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 
   position: relative;
@@ -55,7 +55,7 @@
 }
 
 .lattice-loader__run {
-  transition: opacity 200ms ease;
+  transition: opacity var(--nx-duration-base, 250ms) var(--ll-ease-out);
 }
 
 .lattice-loader__run .lattice-loader__cell {

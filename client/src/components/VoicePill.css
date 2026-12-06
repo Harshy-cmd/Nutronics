@@ -15,10 +15,10 @@
   --vp-stop: 10px;
   --vp-icon-size: 18px;
   --vp-time-size: 11px;
-  --vp-open: 200ms;
+  --vp-open: var(--nx-duration-base, 250ms);
   --vp-press: 0.95;
   --vp-hit: 6px;
-  --vp-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --vp-ease-out: var(--nx-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
 
   position: relative;
   display: inline-grid;
@@ -98,6 +98,36 @@
 .voice-pill[data-state='listening'] .voice-pill__capsule {
   background: var(--vp-bg);
   box-shadow: 0 2px 10px rgba(91, 15, 24, 0.28);
+}
+
+.voice-pill[data-state='listening'] .voice-pill__capsule::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 1.5px solid var(--nx-accent-bright, #e8939d);
+  opacity: 0;
+  pointer-events: none;
+  animation: nxVoicePulse 1.6s var(--nx-ease-out, ease-out) infinite;
+}
+
+@keyframes nxVoicePulse {
+  0% {
+    transform: scale(0.98);
+    opacity: 0.55;
+  }
+  75%,
+  100% {
+    transform: scale(1.06);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-pill[data-state='listening'] .voice-pill__capsule::after {
+    animation: none;
+    opacity: 0;
+  }
 }
 
 :root[data-theme='dark'] .voice-pill[data-state='listening'] .voice-pill__capsule {
