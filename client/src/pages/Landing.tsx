@@ -1,9 +1,18 @@
 import { useRef, useState, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
-import { AnimatePresence, motion, useMotionValue, useReducedMotion, useScroll, useSpring, useTransform } from "motion/react";
+import {
+  AnimatePresence,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+} from "motion/react";
 import {
   AlertTriangle,
   ArrowRight,
+  Bell,
   CalendarCheck,
   Check,
   ChevronDown,
@@ -36,7 +45,7 @@ import {
 type PreviewTab = "diet" | "reminders" | "ai";
 
 const PREVIEW_TABS: { id: PreviewTab; label: string }[] = [
-  { id: "diet", label: "Diet plan" },
+  { id: "diet", label: "Day plan" },
   { id: "reminders", label: "Reminders" },
   { id: "ai", label: "AI + Doctor" },
 ];
@@ -55,59 +64,55 @@ const MARQUEE_DISHES = [
   "Lauki sabzi",
 ];
 
-const MATRIX_COLS: Array<Array<"coral" | "sage" | "soft" | "base">> = [
-  ["coral", "soft", "sage", "base"],
-  ["soft", "coral", "base", "sage"],
-  ["sage", "soft", "coral", "soft"],
-  ["coral", "sage", "soft", "base"],
-  ["soft", "base", "coral", "sage"],
-  ["sage", "coral", "soft", "base"],
-  ["coral", "soft", "sage", "coral"],
+const MEAL_MATRIX: { day: string; bars: Array<"coral" | "amber"> }[] = [
+  { day: "Mon", bars: ["coral", "amber"] },
+  { day: "Tue", bars: ["amber", "coral"] },
+  { day: "Wed", bars: ["coral", "coral"] },
+  { day: "Thu", bars: ["amber", "coral"] },
+  { day: "Fri", bars: ["coral", "amber"] },
+  { day: "Sat", bars: ["coral", "coral"] },
+  { day: "Sun", bars: ["amber", "amber"] },
 ];
 
 const HOW_STEPS = [
   {
     num: "01",
-    title: "Set your health profile",
-    body: "Add your conditions, food preferences and emergency contacts, with explicit consent.",
+    title: "Share your conditions, allergies & lab numbers",
+    desc: "Upload a recent report or enter fasting glucose, blood pressure, and dietary preferences once. Every subsequent recommendation respects those boundaries.",
   },
   {
     num: "02",
-    title: "Follow your daily rhythm",
-    body: "Check off medicines, water and meals, and log weight, BP and glucose in under a minute.",
+    title: "Receive a structured 7-day Indian meal & reminder rhythm",
+    desc: "Get portioned regional meals backed by ICMR-NIN composition tables alongside medicine and hydration prompts.",
   },
   {
     num: "03",
-    title: "Ask with transparent trust",
-    body: "Get plain-language answers. Sensitive questions go to your clinician automatically.",
+    title: "Ask questions — flagged for your physician when it matters",
+    desc: "Clinical queries route to your doctor's review queue with context attached, so answers carry clear Trusted or Pending review status.",
   },
   {
     num: "04",
-    title: "Share clinic-ready insight",
-    body: "Your care team sees adherence, sodium trends and SOS notices on one chart.",
+    title: "Track adherence & export doctor-ready PDFs",
+    desc: "Follow-up visits start with calm, readable summaries of vitals, logged meals, and symptom notes instead of scattered screenshots.",
   },
 ];
 
 const FAQS = [
   {
-    num: "01",
-    q: "Is Nutronics a medical diagnosis or emergency service?",
-    a: "No. Nutronics provides general nutrition and care-plan tracking for everyday support. It is not a substitute for professional medical advice, diagnosis, or emergency services.",
+    q: "Does Nutronics replace my doctor or prescribe medication?",
+    a: "No. Nutronics supports nutrition planning, reminders, and record organization between visits. Every clinical note is clearly labeled Trusted when signed off by a physician or Pending review otherwise.",
   },
   {
-    num: "02",
-    q: "How does doctor review of AI nutrition answers work?",
-    a: "Nutrition answers carry a clear label. Questions about medication or symptoms are routed to your clinician’s review queue, where your doctor can approve or annotate the reply. Each answer shows whether it is Trusted or Pending review.",
+    q: "Are the meal plans built around everyday Indian cooking?",
+    a: "Yes. Calorie, protein, sodium, and glycemic guidance is grounded in ICMR-NIN / IFCT food composition data with practical swaps across North, South, East, and West Indian home meals.",
   },
   {
-    num: "03",
-    q: "What happens if I delete a health record?",
-    a: "Deleted records stay recoverable for 30 days, so an accidental tap is never final. You can restore them from your records vault during that window.",
+    q: "Who can view my lab records and emergency QR?",
+    a: "Your records stay private to your consent settings. You control physician sharing, and your emergency QR exposes only the critical allergy, blood group, and contact card you choose.",
   },
   {
-    num: "04",
-    q: "How do reminders work?",
-    a: "Reminders for medicines, meals and hydration appear in-app on your daily timeline. Each can be checked off with one tap and undone just as easily.",
+    q: "How do doctors and clinic admins use their portals?",
+    a: "Doctors review flagged AI responses, inspect patient adherence trends, and adjust thresholds from one focused workspace. Admins manage clinician onboarding, audit logs, and clinic configuration.",
   },
 ];
 
@@ -118,58 +123,56 @@ export function Landing({
   login: (email: string) => Promise<void>;
   user?: User | null;
 }) {
-  const dashboardPath =
-    user?.role === "DOCTOR"
-      ? "/doctor/dashboard"
-      : user?.role === "ADMIN"
-        ? "/admin/dashboard"
-        : "/patient/home";
-  const showDemo = import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO === "true";
-  const [loginError, setLoginError] = useState("");
-  const [activeTab, setActiveTab] = useState<PreviewTab>("diet");
-  const [lunchEaten, setLunchEaten] = useState(false);
-  const [morningMedTaken, setMorningMedTaken] = useState(true);
-  const [openFaq, setOpenFaq] = useState<number>(0);
   const { theme, toggleTheme } = useTheme();
   const prefersReduced = useReducedMotion();
-  const stepsRef = useRef<HTMLDivElement>(null);
+
+  const [activeTab, setActiveTab] = useState<PreviewTab>("diet");
+  const [lunchEaten, setLunchEaten] = useState(false);
+  const [openFaq, setOpenFaq] = useState<number>(0);
+  const [demoBusy, setDemoBusy] = useState<string | null>(null);
+  const [demoError, setDemoError] = useState<string | null>(null);
+
+  const stepsRef = useRef<HTMLDivElement | null>(null);
   const { scrollYProgress: stepsScroll } = useScroll({
     target: stepsRef,
-    offset: ["start 80%", "end 30%"],
+    offset: ["start 75%", "end 60%"],
   });
-  const stepsProgress = useSpring(stepsScroll, { stiffness: 120, damping: 24 });
+  const stepsScale = useSpring(stepsScroll, { stiffness: 140, damping: 24 });
 
-  // Vivid 3D tilt on the hero interactive preview card
-  const tiltXRaw = useMotionValue(0);
-  const tiltYRaw = useMotionValue(0);
-  const rotateX = useSpring(useTransform(tiltYRaw, [-0.5, 0.5], [7, -7]), {
+  // 3D pointer tilt for the hero preview card
+  const mouseX = useMotionValue(0);
+  const mouseY = useMotionValue(0);
+  const rotateX = useSpring(useTransform(mouseY, [-0.5, 0.5], [5, -5]), {
     stiffness: 180,
-    damping: 22,
+    damping: 24,
   });
-  const rotateY = useSpring(useTransform(tiltXRaw, [-0.5, 0.5], [-8, 8]), {
+  const rotateY = useSpring(useTransform(mouseX, [-0.5, 0.5], [-6, 6]), {
     stiffness: 180,
-    damping: 22,
+    damping: 24,
   });
 
-  const handlePreviewMove = (e: MouseEvent<HTMLDivElement>) => {
+  const handleCardMove = (e: MouseEvent<HTMLDivElement>) => {
     if (prefersReduced) return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
-    tiltXRaw.set((e.clientX - rect.left) / rect.width - 0.5);
-    tiltYRaw.set((e.clientY - rect.top) / rect.height - 0.5);
+    mouseX.set((e.clientX - rect.left) / rect.width - 0.5);
+    mouseY.set((e.clientY - rect.top) / rect.height - 0.5);
   };
 
-  const resetPreviewTilt = () => {
-    tiltXRaw.set(0);
-    tiltYRaw.set(0);
+  const handleCardLeave = () => {
+    mouseX.set(0);
+    mouseY.set(0);
   };
 
   const startDemo = async (email: string) => {
-    setLoginError("");
+    setDemoError(null);
+    setDemoBusy(email);
     try {
       await login(email);
-    } catch (error) {
-      setLoginError((error as Error).message || "Could not sign in. Try again.");
+    } catch (err) {
+      setDemoError(err instanceof Error ? err.message : "Could not launch demo session.");
+    } finally {
+      setDemoBusy(null);
     }
   };
 
@@ -177,27 +180,27 @@ export function Landing({
 
   return (
     <div className="nx-l-page">
-      {/* ============ STICKY GLASS NAVBAR ============ */}
-      <div className="nx-l-header-sticky">
-        <header className="nx-l-header">
-          <Link to="/" className="nx-l-logo-link">
-            <BrandLockup compact markSize={38} tone={theme === "dark" ? "on-dark" : "on-light"} />
+      {/* Header */}
+      <header className="nx-l-header">
+        <div className="nx-l-header-inner">
+          <Link to="/" className="nx-l-brand">
+            <BrandLockup compact markSize={32} tone={theme === "dark" ? "on-dark" : "on-light"} />
           </Link>
 
-          <nav className="nx-l-navlinks" aria-label="Primary">
-            <a className="nx-l-navlink" href="#features">
+          <nav className="nx-l-nav" aria-label="Primary">
+            <a href="#features" className="nx-l-nav-link">
               Features
             </a>
-            <a className="nx-l-navlink" href="#how">
+            <a href="#how" className="nx-l-nav-link">
               How it works
             </a>
-            <a className="nx-l-navlink" href="#workspaces">
+            <a href="#workspaces" className="nx-l-nav-link">
               Workspaces
             </a>
-            <a className="nx-l-navlink" href="#safety">
+            <a href="#safety" className="nx-l-nav-link">
               Safety
             </a>
-            <a className="nx-l-navlink" href="#faq">
+            <a href="#faq" className="nx-l-nav-link">
               FAQ
             </a>
           </nav>
@@ -205,172 +208,118 @@ export function Landing({
           <div className="nx-l-header-actions">
             <button
               type="button"
-              className="nx-l-theme-btn"
               onClick={toggleTheme}
+              className="nx-l-theme-btn"
               aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme === "dark" ? "Light mode" : "Dark mode"}
             >
-              {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+              {theme === "dark" ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
             </button>
-            {user ? (
-              <Link className="nx-l-btn-primary nx-l-btn-sm" to={dashboardPath}>
-                Dashboard <ArrowRight size={15} aria-hidden="true" />
-              </Link>
-            ) : (
-              <>
-                <Link className="nx-l-btn-ghost nx-l-btn-sm" to="/auth">
+
+            <Link to={user ? "/patient/home" : "/auth"} className="nx-l-signin-link">
+              {user ? "Open portal" : "Sign in"}
+            </Link>
+
+            <Link to="/auth/register" className="nx-l-pill-cta">
+              Get started
+            </Link>
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {/* Hero */}
+        <section className="nx-l-hero">
+          <div className="nx-l-hero-aurora" aria-hidden="true">
+            <AuroraBackground />
+          </div>
+
+          <div className="nx-l-container nx-l-hero-grid">
+            <div>
+              <div className="nx-l-eyebrow">
+                <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                Clinical nutrition for chronic care
+              </div>
+
+              <h1 className="nx-l-h1">
+                <BlurText as="span" text="Nutrition guidance your doctor" />{" "}
+                <em>
+                  <GradientText className="italic">stands</GradientText>
+                </em>{" "}
+                behind.
+              </h1>
+
+              <p className="nx-l-hero-sub">
+                Personalized Indian diet plans, gentle medicine reminders, and a doctor-reviewed AI assistant —
+                organized in one calm clinical workspace built around your lab reports.
+              </p>
+
+              <div className="nx-l-hero-ctas">
+                <ClickSpark sparkColor="#f3ece6">
+                  <Magnet padding={28} magnetStrength={0.18}>
+                    <Link to="/auth/register" className="nx-l-pill-cta is-lg">
+                      Create your account
+                      <ArrowRight size={17} aria-hidden="true" />
+                    </Link>
+                  </Magnet>
+                </ClickSpark>
+
+                <Link to="/auth" className="nx-l-pill-outline">
                   Sign in
                 </Link>
-                <ClickSpark>
-                  <Link className="nx-l-btn-primary nx-l-btn-sm" to="/auth/register">
-                    Get started
-                  </Link>
-                </ClickSpark>
-              </>
-            )}
-          </div>
-        </header>
-      </div>
+              </div>
 
-      {/* ============ HERO ============ */}
-      <section className="nx-l-hero-band overflow-hidden">
-        <AuroraBackground
-          opacity={theme === "dark" ? 0.52 : 0.42}
-          amplitude={0.95}
-          speed={0.6}
-          colorStops={
-            theme === "dark"
-              ? ["#5B0F18", "#B3283C", "#F08A9B"]
-              : ["#DFB2B8", "#F47D84", "#EFE6DA"]
-          }
-        />
-        <div className="nx-l-hero-grid" aria-hidden="true" />
-        <div className="nx-l-hero-glow" aria-hidden="true" />
-
-        <div id="top" className="nx-l-hero-wrap">
-          <div className="nx-l-hero-copy">
-            <div className="nx-l-hero-pill">
-              <span className="nx-l-hero-pill-dot" aria-hidden="true" />
-              Clinical nutrition for chronic care
-            </div>
-            <h1 className="nx-l-h1">
-              <BlurText as="span" text="Nutrition guidance your doctor" />{" "}
-              <em>
-                <GradientText className="italic">stands behind.</GradientText>
-              </em>
-            </h1>
-            <p className="nx-l-hero-sub">
-              Indian meal plans, daily check-ins and AI answers reviewed by physicians — built for
-              people managing diabetes, hypertension, kidney and heart conditions.
-            </p>
-            <div className="nx-l-hero-ctas">
-              {showDemo ? (
-                <>
-                  <ClickSpark>
-                    <Magnet>
-                      <button
-                        type="button"
-                        className="nx-l-btn-primary nx-l-btn-lg nx-l-btn-glow"
-                        onClick={() => void startDemo(DEMO_ACCOUNTS.patient)}
-                      >
-                        Explore as a patient
-                        <ArrowRight size={18} aria-hidden="true" />
-                      </button>
-                    </Magnet>
-                  </ClickSpark>
-                  <Link className="nx-l-btn-ghost nx-l-btn-lg" to="/auth">
-                    Sign in
-                  </Link>
-                </>
-              ) : (
-                <>
-                  <ClickSpark>
-                    <Magnet>
-                      <Link
-                        className="nx-l-btn-primary nx-l-btn-lg nx-l-btn-glow"
-                        to="/auth/register"
-                      >
-                        Create your account
-                        <ArrowRight size={18} aria-hidden="true" />
-                      </Link>
-                    </Magnet>
-                  </ClickSpark>
-                  <Link className="nx-l-btn-ghost nx-l-btn-lg" to="/auth">
-                    Sign in
-                  </Link>
-                </>
-              )}
-            </div>
-
-            <div className="nx-l-hero-checks">
-              <span>
-                <Check size={16} strokeWidth={2.4} aria-hidden="true" />
-                Physician-reviewed AI
-              </span>
-              <span>
-                <Check size={16} strokeWidth={2.4} aria-hidden="true" />
-                ICMR-NIN food data
-              </span>
-              <span>
-                <Check size={16} strokeWidth={2.4} aria-hidden="true" />
-                Consent-gated personalization
-              </span>
-            </div>
-
-            <div className="nx-l-careteam-row">
-              <span>Care team?</span>
-              <Link to="/doctor/login">Doctor sign in →</Link>
-              <Link to="/admin/login">Admin sign in →</Link>
-            </div>
-
-            {showDemo && (
-              <div className="nx-l-demo-banner nx-l-mt-12" style={{ padding: "10px 14px" }}>
-                <span>
-                  <Sparkles size={14} aria-hidden="true" /> Explore a demo:
+              <div className="nx-l-hero-checks">
+                <span className="nx-l-hero-check">
+                  <Check size={15} strokeWidth={2.4} aria-hidden="true" />
+                  Physician-reviewed AI
                 </span>
-                <div className="nx-l-demo-actions">
-                  <button type="button" onClick={() => void startDemo(DEMO_ACCOUNTS.patient)}>
-                    Patient demo
-                  </button>
-                  <button type="button" onClick={() => void startDemo(DEMO_ACCOUNTS.doctor)}>
-                    Doctor demo
-                  </button>
-                  <button type="button" onClick={() => void startDemo(DEMO_ACCOUNTS.admin)}>
-                    Admin demo
-                  </button>
-                </div>
+                <span className="nx-l-hero-check">
+                  <Check size={15} strokeWidth={2.4} aria-hidden="true" />
+                  ICMR-NIN food data
+                </span>
+                <span className="nx-l-hero-check">
+                  <Check size={15} strokeWidth={2.4} aria-hidden="true" />
+                  Consent-gated personalization
+                </span>
               </div>
-            )}
 
-            {showDemo && loginError && (
-              <div className="auth-error" role="alert">
-                {loginError}
+              <div className="nx-l-demo-strip">
+                <span className="nx-l-demo-label">Explore a demo</span>
+                {[
+                  { role: "Patient", email: DEMO_ACCOUNTS.patient },
+                  { role: "Doctor", email: DEMO_ACCOUNTS.doctor },
+                  { role: "Admin", email: DEMO_ACCOUNTS.admin },
+                ].map((acc) => (
+                  <button
+                    key={acc.email}
+                    type="button"
+                    disabled={demoBusy !== null}
+                    onClick={() => void startDemo(acc.email)}
+                    className="nx-l-demo-chip"
+                  >
+                    {demoBusy === acc.email ? "Opening…" : `${acc.role} demo`}
+                  </button>
+                ))}
+                {demoError && (
+                  <span role="alert" className="text-xs text-[var(--nx-l-coral)]">
+                    {demoError}
+                  </span>
+                )}
               </div>
-            )}
-          </div>
+            </div>
 
-          {/* Interactive 3D-Tilted Live Product Preview */}
-          <AnimatedContent
-            direction="vertical"
-            distance={18}
-            duration={0.35}
-            className="nx-l-preview-col"
-          >
-            <div
-              aria-label="Interactive Nutronics product preview"
-              onMouseMove={handlePreviewMove}
-              onMouseLeave={resetPreviewTilt}
-              style={{ perspective: 1000 }}
-            >
+            {/* Interactive Live Preview Card */}
+            <div className="nx-l-preview-wrap" onMouseMove={handleCardMove} onMouseLeave={handleCardLeave}>
               <motion.div
                 className="nx-l-preview-card"
-                animate={prefersReduced ? undefined : { y: [0, -5, 0] }}
-                transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
                 style={prefersReduced ? undefined : { rotateX, rotateY, transformStyle: "preserve-3d" }}
               >
                 <div className="nx-l-preview-head">
                   <div>
-                    <div className="nx-l-preview-kicker">Live preview · Patient portal</div>
+                    <div className="nx-l-preview-kicker">
+                      <span className="nx-l-live-dot" aria-hidden="true" />
+                      Live preview · Patient portal
+                    </div>
                     <div className="nx-l-preview-title">Aarav Sharma · Care rhythm</div>
                   </div>
                   <span className="nx-l-sos-chip">
@@ -395,637 +344,630 @@ export function Landing({
                 </div>
 
                 <div className="nx-l-preview-panel" role="tabpanel">
-                  {activeTab === "diet" && (
-                    <div>
-                      <div className="nx-l-preview-kcal-row">
-                        <div>
-                          <div className="nx-l-preview-subkicker">Today&apos;s calories</div>
-                          <div className="nx-l-preview-kcal">
-                            {lunchEaten ? "1,650" : "1,240"} <span>kcal</span>
+                  <AnimatePresence initial={false}>
+                    {activeTab === "diet" && (
+                      <motion.div
+                        key="diet"
+                        initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+                        transition={{ duration: 0.2 }}
+                      >
+                        <div className="nx-l-preview-kcal-row">
+                          <div>
+                            <div className="nx-l-preview-subkicker">Today&apos;s calories</div>
+                            <div className="nx-l-preview-kcal">
+                              {lunchEaten ? "1,650" : "1,240"} <span>kcal / 1,800</span>
+                            </div>
                           </div>
+                          <span className="nx-l-mint-pill">Clinician reviewed</span>
                         </div>
-                        <span className="nx-l-mint-pill">Clinician reviewed</span>
-                      </div>
 
-                      <div className="nx-l-hydration-track" aria-hidden="true" style={{ marginTop: 10 }}>
-                        <motion.div
-                          className="nx-l-hydration-fill"
-                          initial={false}
-                          animate={{ scaleX: kcalProgress }}
-                          transition={{ duration: prefersReduced ? 0 : 0.35, ease: [0.22, 1, 0.36, 1] }}
-                          style={{ width: "100%", transformOrigin: "left center" }}
-                        />
-                      </div>
-
-                      <div className="nx-l-preview-items">
-                        <div className="nx-l-preview-row">
-                          <span className="nx-l-time-badge">09:00</span>
-                          <div className="nx-l-preview-row-text">
-                            <div>Breakfast · Chole &amp; moong dal</div>
-                            <small>188.5 kcal · 11 g protein · 240 mg sodium</small>
-                          </div>
-                          <Check
-                            size={20}
-                            strokeWidth={2.4}
-                            className="nx-l-mint-check"
-                            aria-label="Eaten"
-                            role="img"
+                        <div className="nx-l-hydration-track" aria-hidden="true">
+                          <motion.div
+                            className="nx-l-hydration-fill"
+                            initial={false}
+                            animate={{ scaleX: kcalProgress }}
+                            transition={{ duration: prefersReduced ? 0 : 0.35, ease: [0.22, 1, 0.36, 1] }}
+                            style={{ width: "100%", transformOrigin: "left center" }}
                           />
                         </div>
 
-                        <div className="nx-l-preview-row">
-                          <span className="nx-l-time-badge">13:30</span>
-                          <div className="nx-l-preview-row-text">
-                            <div>Lunch · Palak paneer &amp; brown rice</div>
-                            <small>410 kcal · 19 g protein · Low sodium</small>
-                          </div>
-                          <button
-                            type="button"
-                            aria-pressed={lunchEaten}
-                            className={`nx-l-eaten-btn ${lunchEaten ? "is-done" : ""}`}
-                            onClick={() => setLunchEaten((prev) => !prev)}
-                          >
-                            {lunchEaten ? "Eaten" : "Mark eaten"}
-                          </button>
-                        </div>
-                      </div>
-
-                      <div
-                        className="flex items-center justify-between pt-3 mt-3 border-t border-[var(--nx-border)] text-xs text-[var(--nx-ink-muted)]"
-                      >
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="w-2 h-2 rounded-full bg-[var(--nx-success)]" aria-hidden="true" />
-                          BP 126/82 · steady
-                        </span>
-                        <span className="font-medium text-[var(--nx-ink-secondary)]">Reviewed by Dr. Mehta</span>
-                      </div>
-                    </div>
-                  )}
-
-                  {activeTab === "reminders" && (
-                    <div>
-                      <div className="nx-l-preview-subkicker">Today&apos;s timeline</div>
-                      <div className="nx-l-preview-items nx-l-mt-12">
-                        <button
-                          type="button"
-                          className="nx-l-preview-row nx-l-preview-row-btn"
-                          aria-pressed={morningMedTaken}
-                          onClick={() => setMorningMedTaken((v) => !v)}
-                        >
-                          <span className="nx-l-time-badge">08:00</span>
-                          <div className="nx-l-preview-row-text">
-                            <div>Morning medicines</div>
-                            <small>{morningMedTaken ? "Taken · tap to undo" : "Pending · tap to log"}</small>
-                          </div>
-                          {morningMedTaken && (
+                        <div className="nx-l-preview-items">
+                          <div className="nx-l-preview-row">
+                            <span className="nx-l-time-badge">09:00</span>
+                            <div className="nx-l-preview-row-text">
+                              <div>Breakfast · Chole &amp; moong dal</div>
+                              <small>188.5 kcal · 11 g protein · 240 mg sodium</small>
+                            </div>
                             <Check
-                              size={20}
+                              size={19}
                               strokeWidth={2.4}
                               className="nx-l-mint-check"
-                              aria-label="Done"
+                              aria-label="Eaten"
                               role="img"
                             />
-                          )}
-                        </button>
+                          </div>
 
-                        <div className="nx-l-preview-row">
-                          <span className="nx-l-time-badge">All day</span>
-                          <div className="nx-l-preview-row-text">
-                            <div>Hydration</div>
-                            <div className="nx-l-hydration-track" aria-hidden="true">
-                              <div className="nx-l-hydration-fill" style={{ width: "62%" }} />
+                          <div className="nx-l-preview-row">
+                            <span className="nx-l-time-badge">13:30</span>
+                            <div className="nx-l-preview-row-text">
+                              <div>Lunch · Palak paneer &amp; brown rice</div>
+                              <small>410 kcal · 19 g protein · Low sodium</small>
+                            </div>
+                            <button
+                              type="button"
+                              aria-pressed={lunchEaten}
+                              className={`nx-l-eaten-btn ${lunchEaten ? "is-done" : ""}`}
+                              onClick={() => setLunchEaten((prev) => !prev)}
+                            >
+                              {lunchEaten ? "Eaten" : "Mark eaten"}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="nx-l-preview-foot">
+                          <span className="nx-l-preview-foot-chip">
+                            <span className="nx-l-preview-foot-dot" aria-hidden="true" />
+                            BP 128/82 · steady
+                          </span>
+                          <span>Reviewed by Dr. Mehta</span>
+                        </div>
+                      </motion.div>
+                    )}
+
+                    {activeTab === "reminders" && (
+                      <motion.div
+                        key="reminders"
+                        initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+                        transition={{ duration: 0.2 }}
+                      >
+                        <div className="nx-l-preview-kcal-row">
+                          <div>
+                            <div className="nx-l-preview-subkicker">Daily adherence</div>
+                            <div className="nx-l-preview-kcal">
+                              5 / 8 <span>completed</span>
                             </div>
                           </div>
-                          <span className="nx-l-hydration-count">5 / 8</span>
+                          <span className="nx-l-mint-pill">On schedule</span>
                         </div>
 
-                        <div className="nx-l-preview-row">
-                          <span className="nx-l-time-badge">20:00</span>
-                          <div className="nx-l-preview-row-text">
-                            <div>Evening medicines</div>
-                            <small>Upcoming</small>
+                        <div className="nx-l-preview-items">
+                          <div className="nx-l-preview-row">
+                            <span className="nx-l-time-badge">08:00</span>
+                            <div className="nx-l-preview-row-text">
+                              <div>Morning medicines</div>
+                              <small>Metformin 500 mg · Post-breakfast</small>
+                            </div>
+                            <Check size={19} strokeWidth={2.4} className="nx-l-mint-check" aria-hidden="true" />
+                          </div>
+
+                          <div className="nx-l-preview-row">
+                            <span className="nx-l-time-badge">16:00</span>
+                            <div className="nx-l-preview-row-text">
+                              <div>Hydration &amp; evening walk</div>
+                              <small>500 ml water · 20 min gentle pace</small>
+                            </div>
+                            <Bell size={17} className="text-[var(--nx-l-gold)]" aria-hidden="true" />
                           </div>
                         </div>
-                      </div>
-                    </div>
-                  )}
+                      </motion.div>
+                    )}
 
-                  {activeTab === "ai" && (
-                    <div className="nx-l-ai-preview">
-                      <div className="nx-l-ai-q">
-                        Can I have khichdi if I&apos;m watching my sodium?
-                      </div>
-                      <div className="nx-l-ai-a">
-                        Yes — keep the portion moderate, cook it with minimal added salt and pair it
-                        with curd.
-                        <div>
-                          <span className="nx-l-mint-pill nx-l-pill-with-icon">
-                            <Check size={13} strokeWidth={2.4} aria-hidden="true" />
-                            Trusted · reviewed by Dr. Priya Menon
-                          </span>
+                    {activeTab === "ai" && (
+                      <motion.div
+                        key="ai"
+                        initial={prefersReduced ? false : { opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+                        transition={{ duration: 0.2 }}
+                      >
+                        <div className="nx-l-preview-kcal-row">
+                          <div>
+                            <div className="nx-l-preview-subkicker">Clinical Q&amp;A audit</div>
+                            <div className="nx-l-preview-title" style={{ fontSize: 18 }}>
+                              Can I swap chapati for ragi dosa?
+                            </div>
+                          </div>
+                          <span className="nx-l-mint-pill">Trusted · reviewed by Dr. Priya Menon</span>
                         </div>
-                      </div>
 
-                      <div className="nx-l-ai-q">Should I change my medicine dose?</div>
-                      <div className="nx-l-ai-a">
-                        That&apos;s one for your clinician — I&apos;ve sent it to their review queue.
-                        <div>
-                          <span className="nx-l-amber-pill">Pending review</span>
+                        <div className="nx-l-preview-items">
+                          <div className="nx-l-preview-row">
+                            <Sparkles size={17} className="text-[var(--nx-l-coral)] shrink-0" aria-hidden="true" />
+                            <div className="nx-l-preview-row-text">
+                              <div>Yes — 2 medium ragi dosas keep glycemic load steady</div>
+                              <small>Pair with sambar instead of coconut chutney for lower saturated fat.</small>
+                            </div>
+                          </div>
+
+                          <div className="nx-l-preview-row">
+                            <ShieldCheck size={17} className="text-[var(--nx-l-gold)] shrink-0" aria-hidden="true" />
+                            <div className="nx-l-preview-row-text">
+                              <div>Sodium adjustment query</div>
+                              <small>Status: Pending review · Queued for Dr. Menon</small>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  )}
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                 </div>
               </motion.div>
             </div>
-          </AnimatedContent>
-        </div>
+          </div>
+        </section>
 
-        {/* facts strip */}
-        <div className="nx-l-facts-strip">
-          <div className="nx-l-facts-inner">
-            <div className="nx-l-fact-item">
-              <div className="nx-l-fact-num">
-                <CountUp to={542} />
-              </div>
-              <div className="nx-l-fact-desc">
-                Indian foods in the offline ICMR-NIN IFCT 2017 dataset
-              </div>
-            </div>
-            <div className="nx-l-fact-item">
-              <div className="nx-l-fact-num">
-                <CountUp to={3} suffix=" portals" />
-              </div>
-              <div className="nx-l-fact-desc">
-                Patient, doctor and admin — strictly role-isolated
-              </div>
-            </div>
-            <div className="nx-l-fact-item">
-              <div className="nx-l-fact-num">
-                <CountUp to={30} suffix=" days" />
-              </div>
-              <div className="nx-l-fact-desc">To recover any deleted health record</div>
-            </div>
-            <div className="nx-l-fact-item">
-              <div className="nx-l-fact-num">A / A+ / A++</div>
-              <div className="nx-l-fact-desc">Text scaling and a high-contrast mode</div>
-            </div>
+        {/* Indian Dishes Marquee */}
+        <div className="nx-l-marquee" aria-label="Supported regional Indian dishes">
+          <div className="nx-l-marquee-track">
+            {[...MARQUEE_DISHES, ...MARQUEE_DISHES].map((dish, idx) => (
+              <span key={`${dish}-${idx}`} className="nx-l-marquee-item">
+                {dish}
+                <span className="nx-l-marquee-dot" aria-hidden="true" />
+              </span>
+            ))}
           </div>
         </div>
-      </section>
 
-      {/* ============ REGIONAL DISH MARQUEE ============ */}
-      <div className="nx-l-marquee-wrap" aria-label="Regional Indian clinical food dataset highlights">
-        <div className="nx-l-marquee-track">
-          {[...MARQUEE_DISHES, ...MARQUEE_DISHES].map((dish, idx) => (
-            <span className="nx-l-marquee-item" key={`${dish}-${idx}`} aria-hidden={idx >= MARQUEE_DISHES.length}>
-              <span className="nx-l-marquee-dot" aria-hidden="true" />
-              {dish}
-            </span>
-          ))}
-        </div>
-      </div>
-
-      {/* ============ FEATURES (BENTO) ============ */}
-      <section id="features" className="nx-l-cream-band">
-        <div className="nx-l-section-wrap">
-          <AnimatedContent className="nx-l-section-head-split">
+        {/* Features Bento */}
+        <section id="features" className="nx-l-section">
+          <div className="nx-l-container">
             <div className="nx-l-section-head">
-              <div className="nx-l-eyebrow-dark">The care suite</div>
-              <h2 className="nx-l-h2-dark">
-                Everything a care routine needs. Nothing it doesn&apos;t.
-              </h2>
-            </div>
-            <p className="nx-l-section-lead">
-              Six tools, one calm daily rhythm — designed with clinicians for people living with
-              long-term conditions.
-            </p>
-          </AnimatedContent>
-
-          <div className="nx-l-features-grid">
-            {/* 01 diet (wide) */}
-            <SpotlightCard
-              intensity={0.24}
-              spotlightSize={280}
-              className="nx-l-card nx-l-card-wide nx-l-lift !shadow-none"
-            >
-              <span className="nx-l-card-idx">01</span>
-              <div className="nx-l-card-icon nx-l-icon-burgundy">
-                <Utensils size={22} aria-hidden="true" />
+              <div>
+                <div className="nx-l-eyebrow">
+                  <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                  The care suite
+                </div>
+                <h2 className="nx-l-h2">
+                  Everything a care routine needs. <em>Nothing it doesn&apos;t.</em>
+                </h2>
               </div>
-              <h3 className="nx-l-card-h3-lg">
-                Indian diet plans that respect your condition
-              </h3>
-              <p className="nx-l-card-p-lg">
-                Daily and weekly meal grids built on regional dishes — chole, khichdi, palak paneer
-                — with sodium, sugar and protein per dish, and one-tap swaps.
+              <p className="nx-l-section-sub">
+                Six focused clinical tools designed to keep chronic nutrition guidance readable for patients and
+                verifiable for physicians.
               </p>
-              <div className="nx-l-chip-row">
-                <span>Low-sodium filter</span>
-                <span>High protein</span>
-                <span>7-day grid</span>
-                <span>Dish swap</span>
-              </div>
-              <div className="nx-l-week-matrix" aria-hidden="true">
-                {MATRIX_COLS.map((col, ci) => (
-                  <div className="nx-l-matrix-col" key={ci}>
-                    {col.map((tone, ri) => (
-                      <motion.div
-                        key={ri}
-                        className={`nx-l-matrix-cell ${tone === "base" ? "" : `is-${tone}`}`}
-                        animate={
-                          prefersReduced || tone === "base"
-                            ? undefined
-                            : { opacity: [0.55, 1, 0.55] }
-                        }
-                        transition={{
-                          duration: 2.8,
-                          repeat: Infinity,
-                          delay: (ci * 0.14) + (ri * 0.08),
-                          ease: "easeInOut",
-                        }}
-                      />
+            </div>
+
+            <div className="nx-l-bento-top">
+              <AnimatedContent>
+                <SpotlightCard className="nx-l-bento-card is-featured h-full">
+                  <div>
+                    <div className="nx-l-bento-icon" aria-hidden="true">
+                      <Utensils size={19} />
+                    </div>
+                    <h3 className="nx-l-bento-title">Indian diet plans that respect your condition</h3>
+                    <p className="nx-l-bento-desc">
+                      Calibrated around your sodium limits, glycemic targets, and regional home cooking — with
+                      instant meal swaps and live macro totals.
+                    </p>
+                    <div className="nx-l-chip-row mt-5">
+                      <span className="nx-l-chip">Low sodium</span>
+                      <span className="nx-l-chip">High protein</span>
+                      <span className="nx-l-chip">7-day grid</span>
+                      <span className="nx-l-chip">Meal swaps</span>
+                    </div>
+                  </div>
+
+                  <div className="nx-l-matrix" aria-label="7-day adherence balance">
+                    {MEAL_MATRIX.map((col, colIdx) => (
+                      <div key={col.day} className="nx-l-matrix-col">
+                        <span className="nx-l-matrix-day">{col.day}</span>
+                        {col.bars.map((tone, barIdx) => (
+                          <motion.div
+                            key={`${col.day}-${barIdx}`}
+                            className={`nx-l-matrix-bar ${tone === "coral" ? "is-coral" : "is-amber"}`}
+                            initial={prefersReduced ? false : { scaleY: 0.25, opacity: 0.3 }}
+                            whileInView={{ scaleY: 1, opacity: 1 }}
+                            viewport={{ once: true, amount: 0.3 }}
+                            transition={{
+                              duration: prefersReduced ? 0 : 0.35,
+                              delay: prefersReduced ? 0 : (colIdx * 2 + barIdx) * 0.04,
+                            }}
+                            style={{ transformOrigin: "bottom center" }}
+                          />
+                        ))}
+                      </div>
                     ))}
                   </div>
-                ))}
-              </div>
-            </SpotlightCard>
+                </SpotlightCard>
+              </AnimatedContent>
 
-            {/* 02 AI */}
-            <article className="nx-l-card nx-l-card-burgundy nx-l-lift">
-              <span className="nx-l-card-idx">02</span>
-              <motion.div
-                className="nx-l-card-icon nx-l-icon-cream-ghost"
-                animate={prefersReduced ? undefined : { scale: [1, 1.08, 1] }}
-                transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
-              >
-                <Sparkles size={22} aria-hidden="true" />
-              </motion.div>
-              <h3 className="nx-l-card-h3-md">AI answers with a doctor in the loop</h3>
-              <p className="nx-l-card-p-cream">
-                Every reply carries a clear trust label. Medication and symptom questions are routed
-                to your clinician&apos;s review queue.
-              </p>
-            </article>
-
-            {/* 03 Vault */}
-            <SpotlightCard
-              intensity={0.24}
-              spotlightSize={260}
-              className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none"
-            >
-              <span className="nx-l-card-idx">03</span>
-              <div className="nx-l-card-icon-sm nx-l-icon-soft">
-                <FileText size={20} aria-hidden="true" />
-              </div>
-              <h3 className="nx-l-card-h3-sm">Health records vault</h3>
-              <p className="nx-l-card-p-sm">
-                Upload lab reports and prescriptions by drag-and-drop or camera. Share with
-                expiring links.
-              </p>
-            </SpotlightCard>
-
-            {/* 04 Vitals */}
-            <SpotlightCard
-              intensity={0.24}
-              spotlightSize={260}
-              className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none"
-            >
-              <span className="nx-l-card-idx">04</span>
-              <div className="nx-l-card-icon-sm nx-l-icon-soft">
-                <TrendingUp size={20} aria-hidden="true" />
-              </div>
-              <h3 className="nx-l-card-h3-sm">Vitals &amp; PDF export</h3>
-              <p className="nx-l-card-p-sm">
-                Guided check-ins for weight, blood pressure and glucose, with clinic-ready
-                summaries.
-              </p>
-            </SpotlightCard>
-
-            {/* 05 Reminders */}
-            <SpotlightCard
-              intensity={0.24}
-              spotlightSize={260}
-              className="nx-l-card nx-l-card-sm nx-l-lift !shadow-none"
-            >
-              <span className="nx-l-card-idx">05</span>
-              <div className="nx-l-card-icon-sm nx-l-icon-soft">
-                <CalendarCheck size={20} aria-hidden="true" />
-              </div>
-              <h3 className="nx-l-card-h3-sm">Gentle reminders</h3>
-              <p className="nx-l-card-p-sm">
-                Medicines, meals and hydration on one daily timeline, with one-tap undo and weekly
-                streaks.
-              </p>
-            </SpotlightCard>
-
-            {/* 06 SOS */}
-            <article className="nx-l-card nx-l-card-sm nx-l-card-sos nx-l-lift">
-              <span className="nx-l-card-idx">06</span>
-              <div className="nx-l-card-icon-sm nx-l-icon-sos">
-                <AlertTriangle size={20} aria-hidden="true" />
-              </div>
-              <h3 className="nx-l-card-h3-sm">One-tap SOS recording</h3>
-              <p className="nx-l-card-p-sm">
-                Alerts your assigned clinic in-app and surfaces your saved emergency contacts.
-              </p>
-            </article>
-          </div>
-        </div>
-      </section>
-
-      {/* ============ HOW IT WORKS (burgundy split) ============ */}
-      <section id="how" className="nx-l-burgundy-band">
-        <div className="nx-l-section-wrap nx-l-section-wrap-md">
-          <div className="nx-l-how-split">
-            <AnimatedContent className="nx-l-how-sticky">
-              <div className="nx-l-eyebrow-rose">How it works</div>
-              <h2 className="nx-l-h2-cream">From first check-in to clinician oversight.</h2>
-              <p className="nx-l-how-lead">
-                Four quiet steps. Your routine stays simple; your care team sees what matters.
-              </p>
-            </AnimatedContent>
-
-            <div className="nx-l-steps-stack" ref={stepsRef}>
-              {!prefersReduced && (
-                <motion.div
-                  aria-hidden="true"
-                  style={{
-                    position: "absolute",
-                    left: -1,
-                    top: 0,
-                    bottom: 0,
-                    width: 2,
-                    background: "linear-gradient(to bottom, #F47D84, #F8F1E7)",
-                    transformOrigin: "top center",
-                    scaleY: stepsProgress,
-                  }}
-                />
-              )}
-              {HOW_STEPS.map((step, idx) => (
-                <AnimatedContent key={step.num} delay={idx * 0.05} className="nx-l-step-card">
-                  <div className="nx-l-step-num">{step.num}</div>
+              <AnimatedContent delay={0.08}>
+                <SpotlightCard className="nx-l-bento-card h-full">
                   <div>
-                    <h3>{step.title}</h3>
-                    <p>{step.body}</p>
+                    <div className="nx-l-bento-icon" aria-hidden="true">
+                      <Sparkles size={19} />
+                    </div>
+                    <h3 className="nx-l-bento-title">AI answers with a doctor in the loop</h3>
+                    <p className="nx-l-bento-desc">
+                      Every assistant reply indicates whether it is physician-reviewed or pending clinical sign-off.
+                    </p>
+                  </div>
+                  <div className="nx-l-chip-row">
+                    <span className="nx-l-chip">Trusted badge</span>
+                    <span className="nx-l-chip">Clinician queue</span>
+                  </div>
+                </SpotlightCard>
+              </AnimatedContent>
+
+              <AnimatedContent delay={0.14}>
+                <SpotlightCard className="nx-l-bento-card h-full">
+                  <div>
+                    <div className="nx-l-bento-icon" aria-hidden="true">
+                      <FileText size={19} />
+                    </div>
+                    <h3 className="nx-l-bento-title">Health records vault</h3>
+                    <p className="nx-l-bento-desc">
+                      Extract HbA1c, lipid panels, and prescriptions into structured timelines and emergency QR cards.
+                    </p>
+                  </div>
+                  <div className="nx-l-chip-row">
+                    <span className="nx-l-chip">Emergency QR</span>
+                    <span className="nx-l-chip">Lab extraction</span>
+                  </div>
+                </SpotlightCard>
+              </AnimatedContent>
+            </div>
+
+            <div className="nx-l-bento-bottom">
+              <AnimatedContent delay={0.06}>
+                <SpotlightCard className="nx-l-bento-card h-full">
+                  <div>
+                    <div className="nx-l-bento-icon" aria-hidden="true">
+                      <TrendingUp size={19} />
+                    </div>
+                    <h3 className="nx-l-bento-title">Vitals &amp; PDF export</h3>
+                    <p className="nx-l-bento-desc">
+                      Track blood pressure, glucose, and weight trends with <CountUp to={30} />-day clinical summaries
+                      ready for appointments.
+                    </p>
+                  </div>
+                </SpotlightCard>
+              </AnimatedContent>
+
+              <AnimatedContent delay={0.12}>
+                <SpotlightCard className="nx-l-bento-card h-full">
+                  <div>
+                    <div className="nx-l-bento-icon" aria-hidden="true">
+                      <CalendarCheck size={19} />
+                    </div>
+                    <h3 className="nx-l-bento-title">Gentle reminders</h3>
+                    <p className="nx-l-bento-desc">
+                      Calm prompts for meals, hydration, and medicines without noisy badge anxiety or clutter.
+                    </p>
+                  </div>
+                </SpotlightCard>
+              </AnimatedContent>
+
+              <AnimatedContent delay={0.18}>
+                <SpotlightCard className="nx-l-bento-card h-full">
+                  <div>
+                    <div className="nx-l-bento-icon" aria-hidden="true">
+                      <AlertTriangle size={19} />
+                    </div>
+                    <h3 className="nx-l-bento-title">One-tap SOS recording</h3>
+                    <p className="nx-l-bento-desc">
+                      Escalate urgent symptom alerts directly to your care team with allergies and active meds attached.
+                    </p>
+                  </div>
+                </SpotlightCard>
+              </AnimatedContent>
+            </div>
+          </div>
+        </section>
+
+        {/* How It Works (Deep Burgundy Band) */}
+        <section id="how" className="nx-l-how-band">
+          <div className="nx-l-container nx-l-how-split">
+            <div className="nx-l-how-sticky">
+              <div className="nx-l-eyebrow">
+                <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                How it works
+              </div>
+              <h2 className="nx-l-h2">
+                From first check-in to <em>clinician oversight.</em>
+              </h2>
+              <p className="nx-l-section-sub mt-5">
+                Designed to feel effortless on day one and stay trustworthy across months of chronic-care follow-ups.
+              </p>
+            </div>
+
+            <div className="nx-l-steps-rail" ref={stepsRef}>
+              <motion.div
+                className="nx-l-steps-progress"
+                style={prefersReduced ? undefined : { scaleY: stepsScale }}
+                aria-hidden="true"
+              />
+              {HOW_STEPS.map((step, idx) => (
+                <AnimatedContent key={step.num} delay={idx * 0.06}>
+                  <div className="nx-l-step-card">
+                    <div className="nx-l-step-num">{step.num}</div>
+                    <h3 className="nx-l-step-title">{step.title}</h3>
+                    <p className="nx-l-step-desc">{step.desc}</p>
                   </div>
                 </AnimatedContent>
               ))}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ============ WORKSPACES ============ */}
-      <section id="workspaces" className="nx-l-cream-band">
-        <div className="nx-l-section-wrap">
-          <div className="nx-l-section-head mx-auto text-center">
-            <div className="nx-l-eyebrow-dark">Three workspaces</div>
-            <h2 className="nx-l-h2-dark">One platform, tailored to every role.</h2>
-          </div>
-
-          <div className="nx-l-workspaces-grid">
-            <div className="nx-l-ws-card">
-              <div className="nx-l-ws-badge">Patients</div>
-              <h3>Warm, spacious, encouraging</h3>
-              <ul>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  Large text and high-contrast modes
-                </li>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  Thumb-reachable SOS on mobile
-                </li>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  30-day undo on deleted records
-                </li>
-              </ul>
-              <Link className="nx-l-btn-primary nx-l-ws-cta" to="/auth">
-                Patient sign in
-                <ArrowRight size={16} aria-hidden="true" />
-              </Link>
+        {/* Workspaces */}
+        <section id="workspaces" className="nx-l-section">
+          <div className="nx-l-container">
+            <div className="nx-l-center-head">
+              <div className="nx-l-eyebrow is-centered">
+                <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                Three tailored portals
+              </div>
+              <h2 className="nx-l-h2">
+                One platform, <em>three calm workspaces.</em>
+              </h2>
+              <p className="nx-l-section-sub mt-4">
+                Each role sees only the controls, density, and clinical safeguards it actually needs.
+              </p>
             </div>
 
-            <div className="nx-l-ws-card nx-l-ws-card-dark">
-              <div className="nx-l-ws-badge nx-l-ws-badge-dark">Doctors</div>
-              <h3>Clinical precision &amp; triage</h3>
-              <ul>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  Patient roster with adherence at a glance
-                </li>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  AI review queue — approve or annotate
-                </li>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  7 / 14 / 30-day glucose and BP trends
-                </li>
-              </ul>
-              <Link className="nx-l-btn-ghost nx-l-ws-cta" to="/doctor/login">
-                Doctor sign in
-                <ArrowRight size={16} aria-hidden="true" />
-              </Link>
-            </div>
-
-            <div className="nx-l-ws-card">
-              <div className="nx-l-ws-badge">Admins</div>
-              <h3>Control-room telemetry</h3>
-              <ul>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  Account provisioning and care-team assignment
-                </li>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  AI engine toggles and auto-verify monitor
-                </li>
-                <li>
-                  <Check size={18} strokeWidth={2.6} aria-hidden="true" />
-                  Live, filterable audit feed
-                </li>
-              </ul>
-              <Link className="nx-l-btn-primary nx-l-ws-cta" to="/admin/login">
-                Admin sign in
-                <ArrowRight size={16} aria-hidden="true" />
-              </Link>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ============ SAFETY + FAQ ============ */}
-      <section id="safety" className="nx-l-dark-band">
-        <div className="nx-l-safety-wrap">
-          <div className="nx-l-safety-copy">
-            <div className="nx-l-eyebrow-rose-bright">Trust &amp; safety</div>
-            <h2 className="nx-l-h2-cream">
-              Built on clinical transparency, not black-box guesses.
-            </h2>
-            <p>
-              Every AI-generated note is clearly labeled. Consent can be withdrawn at any moment,
-              and your health data exports cleanly to PDF or JSON.
-            </p>
-            <div className="nx-l-safety-pills nx-l-mt-12" style={{ marginTop: 24 }}>
-              <span>Trust labels on every AI reply</span>
-              <span>PII redaction</span>
-              <span>Role-based access</span>
-              <span>Access-logged share links</span>
-            </div>
-          </div>
-
-          <div className="nx-l-safety-detail">
-            <div className="nx-l-safety-box" role="note">
-              <ShieldCheck size={26} aria-hidden="true" className="nx-l-safety-shield" />
-              <div>
-                <div className="nx-l-eyebrow-rose-bright" style={{ fontSize: 11, marginBottom: 4 }}>
-                  Notice
+            <div className="nx-l-workspaces-grid">
+              <AnimatedContent delay={0.04}>
+                <div className="nx-l-role-card h-full">
+                  <div>
+                    <div className="nx-l-role-kicker">Patient portal</div>
+                    <h3 className="nx-l-role-title">Patients</h3>
+                    <p className="nx-l-role-desc">
+                      Daily Indian meal plans, reminders, lab vault, emergency QR, and physician-backed AI Q&amp;A.
+                    </p>
+                    <ul className="nx-l-role-list">
+                      <li>
+                        <Check size={16} aria-hidden="true" /> 7-day meal &amp; macro rhythm
+                      </li>
+                      <li>
+                        <Check size={16} aria-hidden="true" /> Voice &amp; photo lab logging
+                      </li>
+                      <li>
+                        <Check size={16} aria-hidden="true" /> One-tap SOS escalation
+                      </li>
+                    </ul>
+                  </div>
+                  <Link to="/auth" className="nx-l-pill-outline w-full justify-center">
+                    Patient sign in
+                  </Link>
                 </div>
-                <div className="nx-l-safety-box-title">Clinical safety notice</div>
-                <p>
-                  {DISCLAIMER} Consent is required before personalized AI responses are enabled, and
-                  SOS recording alerts your assigned clinic in-app rather than dialing emergency
-                  services.
-                </p>
+              </AnimatedContent>
+
+              <AnimatedContent delay={0.1}>
+                <div className="nx-l-role-card is-featured h-full">
+                  <div>
+                    <div className="nx-l-role-kicker">Clinical oversight</div>
+                    <h3 className="nx-l-role-title">Doctors</h3>
+                    <p className="nx-l-role-desc">
+                      Scannable cohort alerts, verification queue for AI replies, and condition-specific guidelines.
+                    </p>
+                    <ul className="nx-l-role-list">
+                      <li>
+                        <Check size={16} aria-hidden="true" /> Urgent SOS &amp; adherence triage
+                      </li>
+                      <li>
+                        <Check size={16} aria-hidden="true" /> Sign off or edit AI answers
+                      </li>
+                      <li>
+                        <Check size={16} aria-hidden="true" /> Custom sodium &amp; glucose caps
+                      </li>
+                    </ul>
+                  </div>
+                  <Link to="/doctor/login" className="nx-l-cream-btn">
+                    Doctor sign in
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                </div>
+              </AnimatedContent>
+
+              <AnimatedContent delay={0.16}>
+                <div className="nx-l-role-card h-full">
+                  <div>
+                    <div className="nx-l-role-kicker">Clinic operations</div>
+                    <h3 className="nx-l-role-title">Admins</h3>
+                    <p className="nx-l-role-desc">
+                      Manage patient-doctor assignments, provision staff accounts, and review audit controls.
+                    </p>
+                    <ul className="nx-l-role-list">
+                      <li>
+                        <Check size={16} aria-hidden="true" /> Role &amp; clinician provisioning
+                      </li>
+                      <li>
+                        <Check size={16} aria-hidden="true" /> Activity &amp; consent audit feed
+                      </li>
+                      <li>
+                        <Check size={16} aria-hidden="true" /> Clinic maintenance controls
+                      </li>
+                    </ul>
+                  </div>
+                  <Link to="/admin/login" className="nx-l-pill-outline w-full justify-center">
+                    Admin sign in
+                  </Link>
+                </div>
+              </AnimatedContent>
+            </div>
+          </div>
+        </section>
+
+        {/* Trust & Safety */}
+        <section id="safety" className="nx-l-section" style={{ paddingTop: 24 }}>
+          <div className="nx-l-container nx-l-safety-grid">
+            <div>
+              <div className="nx-l-eyebrow">
+                <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                Trust &amp; safeguards
+              </div>
+              <h2 className="nx-l-h2">
+                Built on clinical transparency, <em>not black-box guesses.</em>
+              </h2>
+              <p className="nx-l-section-sub mt-5">
+                Every clinical number, allergy warning, and AI response preserves clear provenance so patients and
+                doctors always know what has been verified.
+              </p>
+              <div className="nx-l-chip-row mt-6">
+                <span className="nx-l-chip">Consent-gated AI</span>
+                <span className="nx-l-chip">IFCT / USDA grounded</span>
+                <span className="nx-l-chip">Zero hidden edits</span>
+                <span className="nx-l-chip">Emergency QR ready</span>
+              </div>
+            </div>
+
+            <div className="nx-l-safety-card">
+              <div className="nx-l-eyebrow">
+                <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                Notice
+              </div>
+              <h3 className="nx-l-bento-title">Clinical safety notice</h3>
+              <p className="nx-l-bento-desc">
+                Nutronics provides structured nutritional guidance and care coordination alongside your physician. It
+                does not issue standalone medical diagnoses or replace emergency hospital care.
+              </p>
+              <div className="nx-l-safety-alert">
+                <AlertTriangle size={18} className="shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Experiencing chest pain, severe shortness of breath, or acute hypoglycemia? Contact local emergency
+                  services immediately rather than waiting for portal review.
+                </span>
               </div>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div id="faq" className="nx-l-faq-wrap">
-          <div className="nx-l-faq-head">
-            <div className="nx-l-eyebrow-rose-bright">Common questions</div>
-            <h2 className="nx-l-h2-faq">Clear answers before you start.</h2>
+        {/* FAQ */}
+        <section id="faq" className="nx-l-section">
+          <div className="nx-l-container nx-l-faq-wrap">
+            <div>
+              <div className="nx-l-eyebrow">
+                <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                FAQ
+              </div>
+              <h2 className="nx-l-h2">
+                Clear answers <em>before you start.</em>
+              </h2>
+            </div>
+
+            <div className="nx-l-faq-list">
+              {FAQS.map((item, idx) => {
+                const isOpen = openFaq === idx;
+                return (
+                  <div key={item.q} className={`nx-l-faq-item ${isOpen ? "is-open" : ""}`}>
+                    <button
+                      type="button"
+                      className="nx-l-faq-trigger"
+                      aria-expanded={isOpen}
+                      onClick={() => setOpenFaq(isOpen ? -1 : idx)}
+                    >
+                      <span className="nx-l-faq-q-wrap">
+                        <span className="nx-l-faq-num">{String(idx + 1).padStart(2, "0")}</span>
+                        <span className="nx-l-faq-q">{item.q}</span>
+                      </span>
+                      <ChevronDown
+                        size={18}
+                        style={{
+                          transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
+                          transition: prefersReduced ? "none" : "transform 200ms ease",
+                          flexShrink: 0,
+                        }}
+                        aria-hidden="true"
+                      />
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {isOpen && (
+                        <motion.div
+                          initial={prefersReduced ? false : { opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: "auto" }}
+                          exit={prefersReduced ? undefined : { opacity: 0, height: 0 }}
+                          transition={{ duration: 0.22 }}
+                          style={{ overflow: "hidden" }}
+                        >
+                          <div className="nx-l-faq-ans">{item.a}</div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
+            </div>
           </div>
+        </section>
 
-          <div className="nx-l-faq-list">
-            {FAQS.map((item, idx) => {
-              const isOpen = openFaq === idx;
-              return (
-                <div key={item.q} className="nx-l-faq-item">
-                  <button
-                    type="button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenFaq(isOpen ? -1 : idx)}
-                  >
-                    <span className="inline-flex items-center">
-                      <span className="nx-l-faq-num">{item.num}</span>
-                      <span>{item.q}</span>
-                    </span>
-                    <ChevronDown
-                      size={20}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      className={`nx-l-faq-chevron ${isOpen ? "is-open" : ""}`}
-                    />
-                  </button>
-                  <AnimatePresence initial={false}>
-                    {isOpen && (
-                      <motion.div
-                        initial={prefersReduced ? false : { opacity: 0, y: -4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={prefersReduced ? undefined : { opacity: 0, y: -4 }}
-                        transition={{ duration: 0.18 }}
-                      >
-                        <p>{item.a}</p>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+        {/* Final CTA */}
+        <section className="nx-l-section" style={{ paddingTop: 0 }}>
+          <div className="nx-l-container">
+            <div className="nx-l-final-cta">
+              <div className="nx-l-eyebrow">
+                <span className="nx-l-eyebrow-rule" aria-hidden="true" />
+                Begin with Nutronics
+              </div>
+              <h2 className="nx-l-h2">
+                Bring calm precision to <em>everyday health care.</em>
+              </h2>
 
-      {/* ============ FINAL CTA WITH ANIMATED ECG ============ */}
-      <section className="nx-l-cta-band">
-        <div className="nx-l-cta-card">
-          <svg
-            width="100%"
-            height="120"
-            viewBox="0 0 1200 120"
-            preserveAspectRatio="none"
-            fill="none"
-            aria-hidden="true"
-            className="nx-l-cta-wave"
-          >
-            <path
-              d="M0 80h360l30-50 50 90 40-70 30 30h120l30-40 50 80 40-60 30 20h420"
-              stroke="rgba(248, 241, 231, 0.25)"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            {!prefersReduced && (
-              <motion.path
-                d="M0 80h360l30-50 50 90 40-70 30 30h120l30-40 50 80 40-60 30 20h420"
-                stroke="#F47D84"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                style={{ filter: "drop-shadow(0 0 8px rgba(244, 125, 132, 0.75))" }}
-                initial={{ pathLength: 0.25, pathOffset: 0 }}
-                animate={{ pathOffset: [0, 1] }}
-                transition={{ duration: 3, repeat: Infinity, ease: "linear" }}
-              />
-            )}
-          </svg>
+              <div className="nx-l-hero-ctas mt-8">
+                <StarBorder
+                  as="div"
+                  radius={999}
+                  backgroundColor="transparent"
+                  color="#e9b8a0"
+                  trailColor="#f3ece6"
+                  duration={5}
+                  className="!p-0"
+                >
+                  <Link to="/auth/register" className="nx-l-cream-btn">
+                    Create your account
+                    <ArrowRight size={16} aria-hidden="true" />
+                  </Link>
+                </StarBorder>
 
-          <div className="nx-l-cta-inner">
-            <h2>
-              Bring calm precision to <em>everyday</em> health care.
-            </h2>
-            <p>
-              Start with your health profile, connect with your care team, and keep every meal,
-              check-in and lab record in one place.
-            </p>
-            <div className="nx-l-cta-actions">
-              <StarBorder
-                as="div"
-                radius={999}
-                backgroundColor="transparent"
-                color="#F08A9B"
-                trailColor="#F8F1E7"
-                className="!p-0"
-              >
-                <Link className="nx-l-btn-cream" to="/auth/register">
-                  Create your account
-                  <ArrowRight size={18} strokeWidth={2.2} aria-hidden="true" />
+                <Link
+                  to="/doctor/login"
+                  className="nx-l-pill-outline"
+                  style={{ borderColor: "rgba(243,236,230,0.28)", color: "#f3ece6" }}
+                >
+                  I&apos;m a clinician
                 </Link>
-              </StarBorder>
-              <Link className="nx-l-btn-ghost nx-l-btn-lg" to="/doctor/login">
-                I&apos;m a clinician
-              </Link>
+              </div>
+
+              <svg
+                className="nx-l-ecg-line"
+                viewBox="0 0 280 54"
+                fill="none"
+                aria-hidden="true"
+              >
+                <motion.path
+                  d="M0 32 L58 32 L72 14 L86 46 L102 6 L118 40 L132 32 L195 32 L210 20 L224 38 L238 32 L280 32"
+                  stroke="#e9b8a0"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={prefersReduced ? false : { pathLength: 0.15, opacity: 0.45 }}
+                  animate={
+                    prefersReduced
+                      ? undefined
+                      : { pathLength: [0.15, 1, 0.15], opacity: [0.45, 0.95, 0.45] }
+                  }
+                  transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
+                />
+              </svg>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+      </main>
 
-      {/* ============ FOOTER ============ */}
+      {/* Footer */}
       <footer className="nx-l-footer">
-        <div className="nx-l-footer-inner">
-          <div className="nx-l-footer-brand">
-            <div className="nx-l-footer-logo">
-              <BrandLockup compact markSize={32} tone={theme === "dark" ? "on-dark" : "on-light"} />
-            </div>
-            <p>
-              Nutronics is an academic and engineering demonstration aligned with UN SDG 3 (Good
-              Health &amp; Well-Being). It is not a certified medical device and offers{" "}
-              {DISCLAIMER.toLowerCase()}
-            </p>
-          </div>
-
+        <div className="nx-l-container nx-l-footer-inner">
+          <div className="nx-l-footer-disclaimer">{DISCLAIMER}</div>
           <div className="nx-l-footer-links">
             <Link to="/auth">Patient sign in</Link>
             <Link to="/doctor/login">Doctor sign in</Link>
             <Link to="/admin/login">Admin sign in</Link>
           </div>
-
-          <div className="nx-l-footer-copy">© 2026 Nutronics</div>
         </div>
       </footer>
     </div>
