@@ -267,6 +267,31 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Smooth theme transitions (automatically suppressed under prefers-reduced-motion) */
+body,
+.app-shell,
+.sidebar,
+.topbar,
+.card,
+.nx-l-page,
+.nx-l-hero-band,
+.nx-l-facts-strip,
+.nx-l-cream-band,
+.nx-l-dark-band,
+.nx-l-cta-band,
+.nx-l-footer,
+.nx-l-preview-card,
+.nx-l-preview-panel,
+.nx-auth-shell,
+.nx-auth-card,
+.nx-auth-aside {
+  transition:
+    background-color 0.22s var(--nx-ease-out),
+    color 0.18s var(--nx-ease-out),
+    border-color 0.22s var(--nx-ease-out),
+    box-shadow 0.22s var(--nx-ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

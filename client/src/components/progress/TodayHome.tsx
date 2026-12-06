@@ -47,7 +47,7 @@ export function TodayHome({
   if (loading && !summary) {
     return (
       <section
-        className="bg-white border border-[#E2E8F0] rounded-2xl p-5 space-y-4 animate-pulse"
+        className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-5 space-y-4 animate-pulse"
         aria-label="Loading today's progress"
         data-testid="today-skeleton"
       >
@@ -87,7 +87,7 @@ export function TodayHome({
 
   return (
     <section
-      className="bg-white border border-[#E2E8F0] rounded-2xl p-4 sm:p-6 space-y-5 shadow-xs"
+      className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 sm:p-6 space-y-5 shadow-xs"
       data-testid="today-home"
     >
       {/* Top Header + Unit Switches */}
@@ -142,7 +142,7 @@ export function TodayHome({
       </div>
 
       {/* Progress Ring & Guidance */}
-      <div className="flex items-center gap-4 bg-[#F4FAF7] border border-[#DCEEE6] rounded-2xl p-3.5 sm:p-4">
+      <div className="flex items-center gap-4 bg-[var(--nx-accent-soft)] border border-[var(--nx-accent-border)] rounded-2xl p-3.5 sm:p-4">
         <div className="relative w-14 h-14 shrink-0 flex items-center justify-center">
           <svg className="w-14 h-14 -rotate-90" viewBox="0 0 60 60" aria-hidden="true">
             <circle
@@ -150,7 +150,7 @@ export function TodayHome({
               cy="30"
               r={radius}
               fill="none"
-              stroke="#DCEEE6"
+              stroke="var(--nx-border)"
               strokeWidth="5"
             />
             <circle

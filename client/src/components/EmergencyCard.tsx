@@ -81,19 +81,19 @@ export function EmergencyCard({ reply, className = "", lang }: EmergencyCardProp
       aria-label={strings.emergencyTitle}
       className={`emergency-card rounded-xl p-4 my-3 border-2 shadow-sm ${className}`.trim()}
       style={{
-        backgroundColor: "#fef2f2",
-        borderColor: "#b91c1c",
-        color: "#450a0a",
+        backgroundColor: "var(--nx-sos-soft)",
+        borderColor: "var(--nx-sos)",
+        color: "var(--nx-ink)",
       }}
       data-testid="emergency-card"
     >
       <div className="flex items-center gap-2 mb-2">
-        <AlertTriangle size={20} className="text-red-700 flex-shrink-0" aria-hidden="true" style={{ color: "#b91c1c" }} />
+        <AlertTriangle size={20} className="text-red-700 flex-shrink-0" aria-hidden="true" style={{ color: "var(--nx-sos)" }} />
         <div>
-          <h3 className="text-sm font-bold m-0" style={{ color: "#7f1d1d" }}>
+          <h3 className="text-sm font-bold m-0" style={{ color: "var(--nx-sos)" }}>
             {strings.emergencyTitle}
           </h3>
-          <p className="text-xs m-0" style={{ color: "#991b1b" }}>
+          <p className="text-xs m-0" style={{ color: "var(--nx-ink-secondary)" }}>
             {strings.emergencySubtitle}
           </p>
         </div>
@@ -101,7 +101,7 @@ export function EmergencyCard({ reply, className = "", lang }: EmergencyCardProp
 
       <div
         className="emergency-card-text text-xs leading-relaxed whitespace-pre-line mt-2 font-normal"
-        style={{ color: "#450a0a" }}
+        style={{ color: "var(--nx-ink)" }}
         data-testid="emergency-card-body"
       >
         {reply}
@@ -110,7 +110,7 @@ export function EmergencyCard({ reply, className = "", lang }: EmergencyCardProp
       {helplines.length > 0 && (
         <div
           className="emergency-actions flex flex-wrap gap-2 mt-3 pt-3 border-t"
-          style={{ borderColor: "#fecaca" }}
+          style={{ borderColor: "var(--nx-sos-border)" }}
           data-testid="emergency-actions"
         >
           {helplines.map((num) => (
@@ -119,7 +119,7 @@ export function EmergencyCard({ reply, className = "", lang }: EmergencyCardProp
               href={`tel:${num.tel}`}
               className="emergency-tel-link inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white transition-colors shadow-sm focus:outline-none focus:ring-2 focus:ring-red-600 focus:ring-offset-2"
               style={{
-                backgroundColor: "#b91c1c",
+                backgroundColor: "var(--nx-sos)",
                 color: "#ffffff",
               }}
               aria-label={`${strings.emergencyCallAction} ${num.raw}`}

@@ -517,7 +517,7 @@ export function CameraCaptureModal({
           {/* STEP 1: CAPTURE */}
           {step === 1 && (
             <div className="space-y-4" data-testid="camera-step-1">
-              <div className="relative rounded-2xl overflow-hidden bg-[#0F2F27] aspect-[4/3] sm:aspect-video flex items-center justify-center">
+              <div className="relative rounded-2xl overflow-hidden bg-[var(--nx-anchor)] aspect-[4/3] sm:aspect-video flex items-center justify-center">
                 {cameraStatus === "active" && (
                   <>
                     <video
@@ -696,7 +696,7 @@ export function CameraCaptureModal({
               )}
 
               {/* Interactive Crop Box with Draggable Corner Handles */}
-              <div className="bg-[#0F2F27] rounded-2xl p-4 flex items-center justify-center">
+              <div className="bg-[var(--nx-anchor)] rounded-2xl p-4 flex items-center justify-center">
                 <div
                   ref={cropBoxRef}
                   className="relative inline-block max-h-[380px] select-none touch-none"

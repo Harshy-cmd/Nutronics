@@ -34,6 +34,7 @@ import { CameraCaptureModal } from "../components/healthRecords/CameraCaptureMod
 import { UploadRecordModal } from "../components/healthRecords/UploadRecordModal";
 import { TimelineView } from "../components/healthRecords/TimelineView";
 import { ShareRecordModal } from "../components/healthRecords/ShareRecordModal";
+import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
 
 export function HealthRecords({
   refresh,
@@ -293,25 +294,95 @@ export function HealthRecords({
     categoryChips.push({ key: "other", label: "Other", count: counts.other });
   }
 
+  const activeFilterValue = viewTrash ? "trash" : starredOnly ? "starred" : category;
+  const filterItems: JellyRadioItem[] = [
+    ...categoryChips.map((chip) => ({
+      value: chip.key,
+      label: `${chip.label} ${chip.count}`,
+      testId: `category-chip-${chip.key}`,
+    })),
+    {
+      value: "starred",
+      label: counts.starred > 0 ? `Starred ${counts.starred}` : "Starred",
+      icon: (
+        <Star
+          size={13}
+          className={starredOnly ? "fill-current" : "text-amber-500"}
+          aria-hidden="true"
+        />
+      ),
+      testId: "category-chip-starred",
+    },
+    ...(counts.deleted > 0
+      ? [
+          {
+            value: "trash",
+            label: `Trash (${counts.deleted})`,
+            icon: <Trash2 size={13} aria-hidden="true" />,
+            testId: "category-chip-trash",
+          },
+        ]
+      : []),
+  ];
+
+  const viewItems: JellyRadioItem[] = [
+    {
+      value: "vault",
+      label: "Vault",
+      icon: <LayoutList size={14} aria-hidden="true" />,
+      testId: "view-toggle-vault",
+    },
+    {
+      value: "timeline",
+      label: "Timeline",
+      icon: <Clock size={14} aria-hidden="true" />,
+      testId: "view-toggle-timeline",
+    },
+  ];
+
   return (
     <div className="space-y-4" data-testid="health-records-page">
-      {/* Header Row */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-[#E2E8F0] rounded-2xl p-4 sm:p-5 shadow-xs">
-        <div>
-          <h2 className="text-xl font-bold text-[var(--nx-ink)] m-0">Health records</h2>
-          <p className="text-xs text-slate-500 mt-1 mb-0" data-testid="records-summary">
-            {counts.all} {counts.all === 1 ? "document" : "documents"}
-            {activeShareCount > 0 ? ` · ${activeShareCount} shared` : ""}
-            {lastUploadAgo ? ` · last upload ${lastUploadAgo}` : ""}
-          </p>
+      {/* Simplified Header Card */}
+      <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-[var(--nx-ink)] m-0">Health records</h2>
+            <p className="text-xs text-[var(--nx-ink-muted)] mt-1 mb-0" data-testid="records-summary">
+              {counts.all} {counts.all === 1 ? "document" : "documents"}
+              {activeShareCount > 0 ? ` · ${activeShareCount} shared` : ""}
+              {lastUploadAgo ? ` · last upload ${lastUploadAgo}` : ""}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              type="button"
+              onClick={() => setCameraOpen(true)}
+              className="jelly-btn"
+              data-testid="scan-camera-button"
+            >
+              <Camera size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
+              <span>Scan with camera</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setUploadModalOpen(true)}
+              className="jelly-btn jelly-btn--primary"
+              data-testid="upload-record-button"
+            >
+              <Upload size={15} aria-hidden="true" />
+              <span>Upload record</span>
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1 lg:max-w-3xl lg:justify-end">
-          {/* Search Input */}
-          <div className="relative flex-1 sm:min-w-[260px] sm:max-w-sm">
+        {/* Utility Row: Search, Vault/Timeline JellyRadio & Filters */}
+        <div className="pt-3 border-t border-[var(--nx-border)] flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="relative flex-1 min-w-[220px] md:max-w-md">
             <Search
               size={15}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--nx-ink-muted)] pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -320,7 +391,7 @@ export function HealthRecords({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search name, doctor, tag"
               aria-label="Search health records"
-              className="w-full min-h-[44px] pl-9 pr-8 rounded-xl border border-slate-200 bg-[var(--nx-surface-subtle)] text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[var(--nx-accent)]"
+              className="w-full h-[38px] pl-9 pr-8 rounded-[18px] border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] text-sm text-[var(--nx-ink)] placeholder:text-[var(--nx-ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--nx-accent)]"
               data-testid="records-search-input"
             />
             {search && (
@@ -328,7 +399,7 @@ export function HealthRecords({
                 type="button"
                 aria-label="Clear search"
                 onClick={() => setSearch("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--nx-ink-muted)] hover:text-[var(--nx-ink)]"
               >
                 <X size={14} aria-hidden="true" />
               </button>
@@ -336,154 +407,68 @@ export function HealthRecords({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* Vault / Timeline Toggle */}
-            <div
-              className="inline-flex rounded-xl border border-slate-200 bg-[var(--nx-surface-subtle)] p-1"
-              role="group"
-              aria-label="Switch records view"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode("vault")}
-                aria-pressed={viewMode === "vault"}
-                className={`min-h-[44px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
-                  viewMode === "vault"
-                    ? "bg-[var(--nx-accent)] text-white"
-                    : "text-slate-700 hover:text-[var(--nx-accent)]"
-                }`}
-                data-testid="view-toggle-vault"
-              >
-                <LayoutList size={14} aria-hidden="true" />
-                Vault
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("timeline")}
-                aria-pressed={viewMode === "timeline"}
-                className={`min-h-[44px] px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
-                  viewMode === "timeline"
-                    ? "bg-[var(--nx-accent)] text-white"
-                    : "text-slate-700 hover:text-[var(--nx-accent)]"
-                }`}
-                data-testid="view-toggle-timeline"
-              >
-                <Clock size={14} aria-hidden="true" />
-                Timeline
-              </button>
-            </div>
+            <JellyRadio
+              items={viewItems}
+              value={viewMode}
+              onChange={(val) => setViewMode(val as "vault" | "timeline")}
+              chipColor="var(--nx-surface-subtle)"
+              activeColor="var(--nx-accent-fill)"
+              textColor="var(--nx-ink-secondary)"
+              activeTextColor="var(--nx-on-accent)"
+              size="md"
+              gap={6}
+              radius={18}
+              ariaLabel="Switch records view"
+            />
 
             <button
               type="button"
-              onClick={() => setCameraOpen(true)}
-              className="min-h-[44px] px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap"
-              data-testid="scan-camera-button"
+              onClick={() => setFiltersExpanded((v) => !v)}
+              aria-expanded={filtersExpanded}
+              className={`jelly-btn ${filtersExpanded ? "jelly-btn--primary" : ""}`}
+              data-testid="toggle-filters-button"
             >
-              <Camera size={16} className="text-[var(--nx-accent)]" aria-hidden="true" />
-              Scan with camera
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setUploadModalOpen(true)}
-              className="min-h-[44px] px-4 rounded-xl bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors"
-              data-testid="upload-record-button"
-            >
-              <Upload size={16} aria-hidden="true" />
-              Upload record
+              <SlidersHorizontal size={14} aria-hidden="true" />
+              <span>Filters &amp; sort</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* Category Chips, Starred, Trash & Advanced Filters */}
+      {/* Category & Collection Selector (React Bits JellyRadio) */}
       <div className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Filter by category">
-            {categoryChips.map((chip) => {
-              const active = !starredOnly && !viewTrash && category === chip.key;
-              return (
-                <button
-                  key={chip.key}
-                  type="button"
-                  onClick={() => {
-                    setCategory(chip.key);
-                    setStarredOnly(false);
-                    setViewTrash(false);
-                    setPage(1);
-                  }}
-                  aria-pressed={active}
-                  className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
-                    active
-                      ? "bg-[var(--nx-accent)] text-white border-[var(--nx-accent)]"
-                      : "bg-white text-slate-700 border-slate-200 hover:border-[var(--nx-accent-border)] hover:bg-[var(--nx-accent-soft)]/50"
-                  }`}
-                  data-testid={`category-chip-${chip.key}`}
-                >
-                  {chip.label} {chip.count}
-                </button>
-              );
-            })}
-
-            <button
-              type="button"
-              onClick={() => {
-                setStarredOnly((v) => !v);
-                setViewTrash(false);
-                setPage(1);
-              }}
-              aria-pressed={starredOnly}
-              className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
-                starredOnly
-                  ? "bg-amber-100 text-amber-900 border-amber-300"
-                  : "bg-white text-slate-700 border-slate-200 hover:border-amber-300"
-              }`}
-              data-testid="category-chip-starred"
-            >
-              <Star
-                size={13}
-                className={starredOnly ? "fill-amber-600 text-amber-600" : "text-amber-500"}
-                aria-hidden="true"
-              />
-              Starred {counts.starred > 0 ? counts.starred : ""}
-            </button>
-
-            {counts.deleted > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setViewTrash((v) => !v);
-                  setStarredOnly(false);
-                  setPage(1);
-                }}
-                aria-pressed={viewTrash}
-                className={`min-h-[44px] px-3.5 rounded-full text-xs font-semibold transition-colors border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
-                  viewTrash
-                    ? "bg-red-50 text-red-800 border-red-300"
-                    : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                }`}
-                data-testid="category-chip-trash"
-              >
-                Trash ({counts.deleted})
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setFiltersExpanded((v) => !v)}
-            aria-expanded={filtersExpanded}
-            className="min-h-[40px] px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 hover:bg-slate-50"
-            data-testid="toggle-filters-button"
-          >
-            <SlidersHorizontal size={14} aria-hidden="true" />
-            Filters &amp; sort
-          </button>
-        </div>
+        <JellyRadio
+          items={filterItems}
+          value={activeFilterValue}
+          onChange={(val) => {
+            if (val === "starred") {
+              setStarredOnly(true);
+              setViewTrash(false);
+            } else if (val === "trash") {
+              setViewTrash(true);
+              setStarredOnly(false);
+            } else {
+              setCategory(val as any);
+              setStarredOnly(false);
+              setViewTrash(false);
+            }
+            setPage(1);
+          }}
+          chipColor="var(--nx-surface)"
+          activeColor="var(--nx-accent-fill)"
+          textColor="var(--nx-ink-secondary)"
+          activeTextColor="var(--nx-on-accent)"
+          size="md"
+          gap={8}
+          radius={18}
+          wrap
+          ariaLabel="Filter by category"
+        />
 
         {/* Date, Doctor & Sort Controls */}
         {filtersExpanded && (
-          <div className="bg-white border border-slate-200 rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
-            <label className="block text-xs font-semibold text-slate-600">
+          <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <label className="block text-xs font-semibold text-[var(--nx-ink-muted)]">
               Doctor
               <select
                 value={doctorFilter}
@@ -491,7 +476,7 @@ export function HealthRecords({
                   setDoctorFilter(e.target.value);
                   setPage(1);
                 }}
-                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
+                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] text-xs text-[var(--nx-ink)]"
               >
                 <option value="">All doctors</option>
                 {doctors.map((d) => (
@@ -501,7 +486,7 @@ export function HealthRecords({
                 ))}
               </select>
             </label>
-            <label className="block text-xs font-semibold text-slate-600">
+            <label className="block text-xs font-semibold text-[var(--nx-ink-muted)]">
               From date
               <input
                 type="date"
@@ -510,10 +495,10 @@ export function HealthRecords({
                   setFromDate(e.target.value);
                   setPage(1);
                 }}
-                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-slate-200 text-xs text-slate-800"
+                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] text-xs text-[var(--nx-ink)]"
               />
             </label>
-            <label className="block text-xs font-semibold text-slate-600">
+            <label className="block text-xs font-semibold text-[var(--nx-ink-muted)]">
               To date
               <input
                 type="date"
@@ -522,10 +507,10 @@ export function HealthRecords({
                   setToDate(e.target.value);
                   setPage(1);
                 }}
-                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-slate-200 text-xs text-slate-800"
+                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] text-xs text-[var(--nx-ink)]"
               />
             </label>
-            <label className="block text-xs font-semibold text-slate-600">
+            <label className="block text-xs font-semibold text-[var(--nx-ink-muted)]">
               Sort by
               <select
                 value={sort}
@@ -533,7 +518,7 @@ export function HealthRecords({
                   setSort(e.target.value as any);
                   setPage(1);
                 }}
-                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
+                className="mt-1 w-full min-h-[40px] px-2.5 rounded-lg border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] text-xs text-[var(--nx-ink)]"
               >
                 <option value="date_desc">Date (newest first)</option>
                 <option value="date_asc">Date (oldest first)</option>
@@ -571,7 +556,7 @@ export function HealthRecords({
           />
 
           {/* Records Table / Mobile Cards */}
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl overflow-hidden shadow-xs">
+          <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl overflow-hidden shadow-xs">
             {loading && (
               <div
                 className="p-10 flex flex-col items-center justify-center gap-2 text-xs text-slate-500"

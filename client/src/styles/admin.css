@@ -161,7 +161,7 @@
 .adm-icon-btn:hover,
 .adm-icon-btn.on {
   background: var(--adm-teal-soft);
-  border-color: #c5e2d6;
+  border-color: var(--nx-accent-border);
   color: var(--adm-teal);
 }
 
@@ -330,7 +330,7 @@
   border-radius: 12px;
   background: var(--adm-amber-bg);
   border: 1px solid var(--adm-amber-border);
-  color: #7c4908;
+  color: var(--adm-amber);
   font-size: 13px;
   font-weight: 600;
 }
@@ -354,7 +354,7 @@
   font-weight: 700;
   letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: #539081;
+  color: var(--adm-teal);
   margin-bottom: 6px;
 }
 
@@ -427,8 +427,8 @@
 }
 
 a.adm-kpi-card:hover {
-  border-color: #c2ddd2;
-  box-shadow: 0 8px 24px rgba(19, 45, 41, 0.06);
+  border-color: var(--nx-accent-border);
+  box-shadow: var(--nx-shadow-sm);
   transform: translateY(-1px);
 }
 
@@ -463,7 +463,7 @@ a.adm-kpi-card:hover {
 
 .adm-kpi-arrow {
   margin-left: auto;
-  color: #9bb0aa;
+  color: var(--adm-muted);
 }
 
 .adm-kpi-value {
@@ -876,7 +876,7 @@ a.adm-kpi-card:hover {
 
 .adm-btn.outline:hover:not(:disabled) {
   background: var(--adm-subtle);
-  border-color: #b7ccc3;
+  border-color: var(--adm-border-strong);
 }
 
 .adm-btn.danger-outline {
@@ -894,7 +894,7 @@ a.adm-kpi-card:hover {
 
 .adm-btn.teal-outline {
   background: var(--adm-surface);
-  border-color: #b8dbd0;
+  border-color: var(--nx-accent-border);
   color: var(--adm-teal);
   height: 32px;
   padding: 0 12px;
@@ -926,7 +926,7 @@ a.adm-kpi-card:hover {
 }
 
 .adm-summary-card:hover {
-  border-color: #bfd9ce;
+  border-color: var(--nx-accent-border);
   transform: translateY(-1px);
 }
 
@@ -1050,7 +1050,7 @@ a.adm-kpi-card:hover {
 
 .adm-filter-pill.active {
   background: var(--adm-teal-soft);
-  border-color: #bfe0d3;
+  border-color: var(--nx-accent-border);
   color: var(--adm-teal);
 }
 
@@ -1361,7 +1361,7 @@ a.adm-kpi-card:hover {
 }
 
 .adm-role-card:hover {
-  border-color: #b7d6c8;
+  border-color: var(--nx-accent-border);
 }
 
 .adm-role-card.active {

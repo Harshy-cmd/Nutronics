@@ -6,19 +6,19 @@ const THEME_KEY = "nutronics_theme";
 
 function getInitialTheme(): ThemeMode {
   try {
-    const attr = document.documentElement.getAttribute("data-theme");
-    if (attr === "dark" || attr === "light") return attr;
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === "dark" || saved === "light") return saved;
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "dark" || attr === "light") return attr;
     if (
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches
+      window.matchMedia("(prefers-color-scheme: light)").matches
     ) {
-      return "dark";
+      return "light";
     }
   } catch {}
-  return "light";
+  return "dark";
 }
 
 export function useTheme() {

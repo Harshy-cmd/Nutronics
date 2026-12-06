@@ -7,6 +7,8 @@ import App from "../App";
 import { Landing } from "../pages/Landing";
 import { AuthPage } from "../components/AuthPage";
 import { DoctorPatientDetail } from "../pages/DoctorPatientDetail";
+import { Assistant } from "../pages/Assistant";
+import { HealthRecords } from "../pages/HealthRecords";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -234,5 +236,208 @@ describe("Atelier Clinical Redesign", () => {
     });
     expect(container.querySelector(".admin-shell")).toBeTruthy();
     expect(container.querySelector(".care-card")).toBeNull();
+  });
+
+  it("defaults to dark mode when no preference is saved, respects prefers-color-scheme: light, and persists Light/Dark toggles across mounts", async () => {
+    document.documentElement.removeAttribute("data-theme");
+    localStorage.clear();
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <Landing login={vi.fn()} user={null} />
+        </MemoryRouter>,
+      );
+    });
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(localStorage.getItem("nutronics_theme")).toBe("dark");
+    expect(container.querySelector(".nx-brand-lockup.is-on-dark")).toBeTruthy();
+
+    // Toggle to Light Mode on Landing
+    const toLightBtn = container.querySelector('button[aria-label="Switch to light mode"]') as HTMLButtonElement;
+    expect(toLightBtn).toBeTruthy();
+    await act(async () => {
+      toLightBtn.click();
+    });
+
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(localStorage.getItem("nutronics_theme")).toBe("light");
+    expect(container.querySelector(".nx-brand-lockup.is-on-dark")).toBeNull();
+
+    // Unmount and remount fresh: persisted light preference must stick
+    act(() => root.unmount());
+    document.documentElement.removeAttribute("data-theme");
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <MemoryRouter>
+          <Landing login={vi.fn()} user={null} />
+        </MemoryRouter>,
+      );
+    });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(container.querySelector('button[aria-label="Switch to dark mode"]')).toBeTruthy();
+
+    // Respects prefers-color-scheme: light when no preference is stored
+    act(() => root.unmount());
+    localStorage.clear();
+    document.documentElement.removeAttribute("data-theme");
+    vi.stubGlobal(
+      "matchMedia",
+      vi.fn((query: string) => ({
+        matches: query === "(prefers-color-scheme: light)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+    await act(async () => {
+      root = createRoot(container);
+      root.render(
+        <MemoryRouter>
+          <Landing login={vi.fn()} user={null} />
+        </MemoryRouter>,
+      );
+    });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+  });
+
+  it("renders Assistant with semantic header surfaces, VoicePill, and LatticeLoader while thinking", async () => {
+    document.documentElement.setAttribute("data-theme", "dark");
+    let resolveAsk: ((value: Response) => void) | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/api/patient/consent")) {
+          return mockOkJson({ status: "GRANTED", granted: true });
+        }
+        if (url.includes("/api/patient/assistant/ask")) {
+          return new Promise<Response>((res) => {
+            resolveAsk = res;
+          });
+        }
+        return mockOkJson({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <Assistant
+            data={{ user: { name: "Aarav Sharma", conditions: ["DIABETES"], settings: { language: "en" } } }}
+          />
+        </MemoryRouter>,
+      );
+    });
+
+    const workspace = container.querySelector('[data-testid="assistant-workspace"]') as HTMLElement;
+    expect(workspace).toBeTruthy();
+    expect(workspace.innerHTML).not.toContain("bg-white/80");
+    const topBar = container.querySelector('[data-testid="assistant-top-bar"]') as HTMLElement;
+    expect(topBar.style.backgroundColor).toBe("var(--nx-surface)");
+
+    const voicePill = container.querySelector('[data-testid="voice-pill-button"]') as HTMLButtonElement;
+    expect(voicePill).toBeTruthy();
+    expect(voicePill.getAttribute("data-state")).toBe("idle");
+    expect(voicePill.getAttribute("aria-pressed")).toBe("false");
+    expect(voicePill.querySelector(".voice-pill__wave")).toBeTruthy();
+    expect(voicePill.querySelector(".voice-pill__time")).toBeTruthy();
+
+    await act(async () => {
+      voicePill.click();
+    });
+    expect(voicePill.getAttribute("data-state")).toBe("listening");
+    expect(voicePill.getAttribute("aria-pressed")).toBe("true");
+    expect(container.textContent).toContain("Listening");
+
+    await act(async () => {
+      voicePill.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(voicePill.getAttribute("data-state")).toBe("idle");
+    expect(voicePill.getAttribute("aria-pressed")).toBe("false");
+
+    const textarea = container.querySelector("#assistant-question-input") as HTMLTextAreaElement;
+    const sendBtn = container.querySelector('[data-testid="send-question-button"]') as HTMLButtonElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "Can I eat mango?");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      sendBtn.click();
+    });
+
+    const pendingIndicator = container.querySelector('[data-testid="assistant-loading-indicator"]') as HTMLElement;
+    expect(pendingIndicator).toBeTruthy();
+    const lattice = pendingIndicator.querySelector('[data-testid="lattice-loader"]') as HTMLElement;
+    expect(lattice).toBeTruthy();
+    expect(lattice.getAttribute("data-status")).toBe("working");
+    expect(lattice.querySelector(".lattice-loader__grid")).toBeTruthy();
+    expect(lattice.querySelector(".lattice-loader__timer")).toBeTruthy();
+
+    await act(async () => {
+      resolveAsk?.(mockOkJson({ answer: "Enjoy a small portion with a meal.", trustLabel: "AI-generated", tags: [] }));
+    });
+  });
+
+  it("renders simplified HealthRecords header with JellyRadio filters and view switcher", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (url.includes("/api/patient/records/insights")) {
+          return mockOkJson({ trends: [], attention: [], doctors: [] });
+        }
+        return mockOkJson({
+          records: [],
+          total: 0,
+          page: 1,
+          limit: 20,
+          counts: { all: 1, lab_report: 1, prescription: 0, imaging: 0, vaccine: 0, insurance: 0, other: 0, starred: 0, deleted: 0 },
+        });
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <HealthRecords notify={vi.fn()} />
+        </MemoryRouter>,
+      );
+    });
+
+    const groups = container.querySelectorAll('.jelly-radio[role="radiogroup"]');
+    expect(groups.length).toBe(2);
+
+    const labChip = container.querySelector('[data-testid="category-chip-lab_report"]') as HTMLButtonElement;
+    expect(labChip.getAttribute("role")).toBe("radio");
+    expect(labChip.getAttribute("data-on")).toBe("false");
+    await act(async () => {
+      labChip.click();
+    });
+    expect(labChip.getAttribute("data-on")).toBe("true");
+    expect(labChip.getAttribute("aria-checked")).toBe("true");
+
+    const scanBtn = container.querySelector('[data-testid="scan-camera-button"]') as HTMLButtonElement;
+    const uploadBtn = container.querySelector('[data-testid="upload-record-button"]') as HTMLButtonElement;
+    expect(scanBtn.className).toContain("jelly-btn");
+    expect(uploadBtn.className).toContain("jelly-btn--primary");
   });
 });

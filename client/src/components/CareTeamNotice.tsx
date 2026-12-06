@@ -67,9 +67,9 @@ export function CareTeamNotice({
       role="note"
       className={`care-team-notice text-xs rounded-lg p-3 leading-relaxed border ${className}`.trim()}
       style={{
-        backgroundColor: variantKey === "rejected" ? "#fef2f2" : "#f8fafc",
-        color: variantKey === "rejected" ? "#991b1b" : "#334155",
-        borderColor: variantKey === "rejected" ? "#fecaca" : "#e2e8f0",
+        backgroundColor: variantKey === "rejected" ? "var(--nx-sos-soft)" : "var(--nx-surface-subtle)",
+        color: variantKey === "rejected" ? "var(--nx-sos)" : "var(--nx-ink-secondary)",
+        borderColor: variantKey === "rejected" ? "var(--nx-sos-border)" : "var(--nx-border)",
       }}
       data-testid={`care-team-notice-${variantKey}`}
     >

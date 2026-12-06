@@ -30,7 +30,7 @@ export function ExtractedValuesEditor({
 
   return (
     <div
-      className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3 space-y-2.5"
+      className="bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-xl p-3 space-y-2.5"
       data-testid="extracted-values-editor"
     >
       <div className="flex items-center justify-between gap-2 flex-wrap">

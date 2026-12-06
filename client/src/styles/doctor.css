@@ -393,7 +393,7 @@
 
 .doc-btn-outline:hover:not(:disabled) {
   background: var(--doc-surface-subtle);
-  border-color: #B4BEB0;
+  border-color: var(--doc-border-strong);
 }
 
 .doc-btn-ghost {
@@ -413,7 +413,8 @@
 }
 
 .doc-btn-danger-soft:hover:not(:disabled) {
-  background: #FBE4E0;
+  background: var(--doc-coral-border);
+  color: var(--doc-ink);
 }
 
 .doc-btn-primary:disabled,
@@ -455,27 +456,27 @@
 .doc-pill--condition,
 .doc-pill--obesity {
   background: var(--doc-accent-soft);
-  color: #0F5943;
+  color: var(--doc-accent);
   border-color: var(--doc-accent-border);
 }
 
 .doc-pill--diabetes {
   background: var(--doc-blue-bg);
   color: var(--doc-blue-ink);
-  border-color: #CBE0F3;
+  border-color: var(--nx-info-border);
 }
 
 .doc-pill--hypertension,
 .doc-pill--amber {
   background: var(--doc-amber-bg);
-  color: #824B08;
+  color: var(--doc-amber);
   border-color: var(--doc-amber-border);
 }
 
 .doc-pill--ckd {
   background: var(--doc-purple-bg);
   color: var(--doc-purple-ink);
-  border-color: #DED3F5;
+  border-color: var(--doc-border-strong);
 }
 
 .doc-pill--heart,
@@ -529,7 +530,7 @@
   gap: 8px;
   font-size: 12.5px;
   font-weight: 600;
-  color: #CFE9DF;
+  color: var(--nx-anchor-muted);
 }
 
 .doc-kpi-dot {
@@ -1614,7 +1615,7 @@
 }
 
 .doc-table-row {
-  border-bottom: 1px solid #EFF2ED;
+  border-bottom: 1px solid var(--doc-border);
   border-radius: 12px;
   transition: background-color 0.15s ease;
 }
@@ -1625,7 +1626,7 @@
 
 .doc-table-row:hover,
 .doc-table-row:focus-within {
-  background: #F6F8F5;
+  background: var(--doc-surface-subtle);
 }
 
 .doc-patient-link {
@@ -2291,15 +2292,15 @@
 }
 
 .doc-confirm-panel.is-approve {
-  background: var(--doc-accent-soft);
-  border: 1px solid var(--doc-accent-border);
-  color: #0F5943;
+  background: var(--nx-success-soft);
+  border: 1px solid var(--nx-success-border);
+  color: var(--nx-success);
 }
 
 .doc-confirm-panel.is-revoke {
   background: var(--doc-amber-bg);
   border: 1px solid var(--doc-amber-border);
-  color: #6B3F06;
+  color: var(--doc-amber);
 }
 
 .doc-confirm-actions {
@@ -2331,15 +2332,16 @@
   width: 100%;
   padding: 10px 12px;
   border-radius: 9px;
-  border: 1px solid #E9B0A7;
+  border: 1px solid var(--doc-coral-border);
   font-size: 13px;
   resize: vertical;
-  background: #FFFFFF;
+  background: var(--doc-surface);
+  color: var(--doc-ink);
 }
 
 .doc-note-panel.is-followup {
   background: var(--doc-blue-bg);
-  border: 1px solid #CBE0F3;
+  border: 1px solid var(--nx-info-border);
 }
 
 .doc-note-panel.is-followup label {
@@ -2352,10 +2354,11 @@
   width: 100%;
   padding: 10px 12px;
   border-radius: 9px;
-  border: 1px solid #A8CBEB;
+  border: 1px solid var(--nx-info-border);
   font-size: 13px;
   resize: vertical;
-  background: #FFFFFF;
+  background: var(--doc-surface);
+  color: var(--doc-ink);
 }
 
 .doc-note-meta {

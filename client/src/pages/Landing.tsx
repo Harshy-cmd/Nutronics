@@ -109,7 +109,7 @@ export function Landing({
 
         <header className="nx-l-header">
           <Link to="/" className="nx-l-logo-link">
-            <BrandLockup compact markSize={40} tone="on-dark" />
+            <BrandLockup compact markSize={40} tone={theme === "dark" ? "on-dark" : "on-light"} />
           </Link>
 
           <nav className="nx-l-navlinks" aria-label="Primary">
@@ -734,7 +734,7 @@ export function Landing({
         <div className="nx-l-footer-inner">
           <div className="nx-l-footer-brand">
             <div className="nx-l-footer-logo">
-              <BrandLockup compact markSize={32} tone="on-dark" />
+              <BrandLockup compact markSize={32} tone={theme === "dark" ? "on-dark" : "on-light"} />
             </div>
             <p>
               Nutronics is an academic and engineering demonstration aligned with UN SDG 3 (Good
