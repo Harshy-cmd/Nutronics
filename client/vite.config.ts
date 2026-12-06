@@ -9,6 +9,11 @@ const allowLan = process.env.VITE_ALLOW_LAN === 'true';
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      '@': path.resolve(__dirname, './src'),
+    },
+  },
   envDir: path.resolve(__dirname, '../'),
   server: {
     port: 5173,
