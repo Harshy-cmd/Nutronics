@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { motion, useReducedMotion } from "motion/react";
 import {
   Activity,
   AlertCircle,
@@ -68,6 +69,9 @@ export function AdminDashboard({
   const [days, setDays] = useState<7 | 14 | 30>(14);
   const [patientId, setPatientId] = useState<string>("ALL");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [hoveredReviewKey, setHoveredReviewKey] = useState<string | null>(null);
+  const [pinnedReviewKey, setPinnedReviewKey] = useState<string | null>(null);
+  const prefersReduced = useReducedMotion();
 
   const handleDaysChange = (nextDays: 7 | 14 | 30) => {
     setDays(nextDays);
@@ -176,10 +180,10 @@ export function AdminDashboard({
   // SVG Donut chart geometry
   const donutSegments = useMemo(() => {
     const raw = [
-      { key: "verified", label: "Verified", count: Number(reviewSummary.verified || 0), color: "var(--nx-accent)" },
+      { key: "verified", label: "Verified", count: Number(reviewSummary.verified || 0), color: "var(--nx-success)" },
       { key: "pending", label: "Pending", count: Number(reviewSummary.pending || 0), color: "var(--nx-warning)" },
       { key: "rejected", label: "Rejected", count: Number(reviewSummary.rejected || 0), color: "var(--nx-sos)" },
-      { key: "unreviewed", label: "Unreviewed", count: Number(reviewSummary.unreviewed || 0), color: "var(--nx-border)" },
+      { key: "unreviewed", label: "Unreviewed", count: Number(reviewSummary.unreviewed || 0), color: "var(--nx-border-strong, var(--nx-border))" },
     ];
     const total = raw.reduce((s, x) => s + x.count, 0);
     const radius = 64;
@@ -189,16 +193,20 @@ export function AdminDashboard({
 
     let offset = 0;
     return raw.map((seg) => {
+      const pct = total > 0 ? Math.round((seg.count / total) * 100) : 0;
       if (total === 0 || seg.count === 0) {
-        return { ...seg, dasharray: `0 ${circumference}`, dashoffset: 0 };
+        return { ...seg, pct, circumference, dasharray: `0 ${circumference}`, dashoffset: 0 };
       }
       const len = Math.max(2, (seg.count / total) * circumference - gap);
       const dasharray = `${len.toFixed(2)} ${(circumference - len).toFixed(2)}`;
       const dashoffset = -offset;
       offset += (seg.count / total) * circumference;
-      return { ...seg, dasharray, dashoffset };
+      return { ...seg, pct, circumference, dasharray, dashoffset };
     });
   }, [reviewSummary]);
+
+  const activeReviewKey = hoveredReviewKey ?? pinnedReviewKey;
+  const activeReviewSegment = donutSegments.find((s) => s.key === activeReviewKey) || null;
 
   const greeting = `${getTimeGreeting()}, ${getFirstName(adminName)}`;
   const hoveredPoint = hoveredIdx !== null ? dailySeries[hoveredIdx] : null;
@@ -492,8 +500,8 @@ export function AdminDashboard({
               >
                 <defs>
                   <linearGradient id="admCareBarGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="var(--nx-anchor)" />
-                    <stop offset="100%" stopColor="var(--nx-accent)" />
+                    <stop offset="0%" stopColor="var(--nx-accent)" />
+                    <stop offset="100%" stopColor="var(--nx-wine)" stopOpacity="0.72" />
                   </linearGradient>
                 </defs>
 
@@ -622,6 +630,15 @@ export function AdminDashboard({
                 <p>Doctor verification of AI answers</p>
               </div>
             </div>
+            {pinnedReviewKey && (
+              <button
+                type="button"
+                className="adm-donut-reset"
+                onClick={() => setPinnedReviewKey(null)}
+              >
+                All ({reviewSummary.total})
+              </button>
+            )}
           </div>
           <div className="adm-card-body">
             <div className="adm-donut-wrap">
@@ -636,55 +653,91 @@ export function AdminDashboard({
                     strokeWidth="16"
                   />
                   <g transform="rotate(-90 82 82)">
-                    {donutSegments.map((seg) =>
-                      seg.count > 0 ? (
-                        <circle
+                    {donutSegments.map((seg, idx) => {
+                      if (seg.count <= 0) return null;
+                      const isActive = activeReviewKey === seg.key;
+                      const isDimmed = Boolean(activeReviewKey && !isActive);
+                      return (
+                        <motion.circle
                           key={seg.key}
                           cx="82"
                           cy="82"
                           r="64"
                           fill="none"
                           stroke={seg.color}
-                          strokeWidth="16"
-                          strokeDasharray={seg.dasharray}
                           strokeDashoffset={seg.dashoffset}
                           strokeLinecap="butt"
+                          initial={
+                            prefersReduced
+                              ? false
+                              : { strokeDasharray: `0 ${seg.circumference}`, strokeWidth: 16, opacity: 0.9 }
+                          }
+                          animate={{
+                            strokeDasharray: seg.dasharray,
+                            strokeWidth: isActive ? 20 : 16,
+                            opacity: isDimmed ? 0.3 : 1,
+                          }}
+                          transition={{
+                            strokeDasharray: {
+                              duration: prefersReduced ? 0 : 0.65,
+                              delay: prefersReduced ? 0 : idx * 0.06,
+                              ease: [0.22, 1, 0.36, 1],
+                            },
+                            strokeWidth: { duration: 0.2, ease: [0.22, 1, 0.36, 1] },
+                            opacity: { duration: 0.2 },
+                          }}
+                          style={{
+                            cursor: "pointer",
+                            filter: isActive ? `drop-shadow(0 0 8px ${seg.color})` : undefined,
+                          }}
+                          onMouseEnter={() => setHoveredReviewKey(seg.key)}
+                          onMouseLeave={() => setHoveredReviewKey(null)}
+                          onClick={() =>
+                            setPinnedReviewKey((cur) => (cur === seg.key ? null : seg.key))
+                          }
                         />
-                      ) : null,
-                    )}
+                      );
+                    })}
                   </g>
                 </svg>
-                <div className="adm-donut-center">
-                  <strong>{reviewSummary.total}</strong>
-                  <span>answers</span>
+                <div className="adm-donut-center" aria-live="polite">
+                  <strong>
+                    {activeReviewSegment ? activeReviewSegment.count : reviewSummary.total}
+                  </strong>
+                  <span>
+                    {activeReviewSegment
+                      ? `${activeReviewSegment.label} · ${activeReviewSegment.pct}%`
+                      : "answers"}
+                  </span>
                 </div>
               </div>
             </div>
             <div className="adm-donut-breakdown">
-              <div className="adm-donut-row">
-                <span className="adm-donut-label">
-                  <i className="adm-swatch verified" /> Verified
-                </span>
-                <b>{reviewSummary.verified}</b>
-              </div>
-              <div className="adm-donut-row">
-                <span className="adm-donut-label">
-                  <i className="adm-swatch pending" /> Pending
-                </span>
-                <b>{reviewSummary.pending}</b>
-              </div>
-              <div className="adm-donut-row">
-                <span className="adm-donut-label">
-                  <i className="adm-swatch rejected" /> Rejected
-                </span>
-                <b>{reviewSummary.rejected}</b>
-              </div>
-              <div className="adm-donut-row">
-                <span className="adm-donut-label">
-                  <i className="adm-swatch unreviewed" /> Unreviewed
-                </span>
-                <b>{reviewSummary.unreviewed}</b>
-              </div>
+              {donutSegments.map((seg) => {
+                const isActive = activeReviewKey === seg.key;
+                const isPinned = pinnedReviewKey === seg.key;
+                const isDimmed = Boolean(activeReviewKey && !isActive);
+                return (
+                  <button
+                    key={seg.key}
+                    type="button"
+                    aria-pressed={isPinned}
+                    className={`adm-donut-row adm-donut-btn ${isActive ? "is-active" : ""} ${isDimmed ? "is-dimmed" : ""}`}
+                    onMouseEnter={() => setHoveredReviewKey(seg.key)}
+                    onMouseLeave={() => setHoveredReviewKey(null)}
+                    onFocus={() => setHoveredReviewKey(seg.key)}
+                    onBlur={() => setHoveredReviewKey(null)}
+                    onClick={() =>
+                      setPinnedReviewKey((cur) => (cur === seg.key ? null : seg.key))
+                    }
+                  >
+                    <span className="adm-donut-label">
+                      <i className={`adm-swatch ${seg.key}`} /> {seg.label}
+                    </span>
+                    <b>{seg.count}</b>
+                  </button>
+                );
+              })}
             </div>
           </div>
           <div className="adm-card-foot">

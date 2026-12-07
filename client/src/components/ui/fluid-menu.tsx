@@ -52,6 +52,8 @@ interface MenuItemProps {
   isActive?: boolean;
   label?: string;
   ariaLabel?: string;
+  badge?: number | string;
+  badgeClassName?: string;
   className?: string;
 }
 
@@ -63,6 +65,8 @@ export function MenuItem({
   isActive = false,
   label,
   ariaLabel,
+  badge,
+  badgeClassName = "doc-nav-badge",
   className = "",
 }: MenuItemProps) {
   return (
@@ -95,6 +99,17 @@ export function MenuItem({
         {children}
         {label ? <span className="sr-only">{label}</span> : null}
       </span>
+      {badge !== undefined && badge !== null && badge !== 0 && badge !== "" ? (
+        <span
+          className={`${badgeClassName} absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center shadow-sm`}
+          style={{
+            backgroundColor: "var(--nx-wine-bright, #8F1A33)",
+            color: "#FFFFFF",
+          }}
+        >
+          {badge}
+        </span>
+      ) : null}
       {label ? (
         <span
           aria-hidden="true"

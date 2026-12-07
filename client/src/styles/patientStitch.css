@@ -3,7 +3,9 @@
    Scoped to .nx-patient-shell so Doctor/Admin portals remain untouched.
    ========================================================================== */
 
-.nx-patient-shell {
+.nx-patient-shell,
+.doc-shell,
+.admin-shell {
   --nx-wine: #6D001F;
   --nx-wine-bright: #8F1A33;
   --nx-coral: #D75D68;
@@ -38,7 +40,9 @@
   font-family: var(--nx-font-sans);
 }
 
-[data-theme="dark"] .nx-patient-shell {
+[data-theme="dark"] .nx-patient-shell,
+[data-theme="dark"] .doc-shell,
+[data-theme="dark"] .admin-shell {
   --nx-wine: #8F1A33;
   --nx-wine-bright: #A82240;
   --nx-coral: #D75D68;
@@ -65,7 +69,9 @@
   --nx-accent-border: rgba(215, 93, 104, 0.35);
 }
 
-.nx-patient-shell .sidebar {
+.nx-patient-shell .sidebar,
+.doc-shell .sidebar,
+.admin-shell .sidebar {
   width: 88px;
   padding: 20px 12px 18px;
   background: var(--nx-surface-lowest);
@@ -74,27 +80,34 @@
   overflow: visible;
 }
 
-.nx-patient-shell .nx-fluid-brand {
+.nx-patient-shell .nx-fluid-brand,
+.doc-shell .nx-fluid-brand,
+.admin-shell .nx-fluid-brand {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   margin-bottom: 18px;
 }
 
-.nx-patient-shell .nx-fluid-nav {
+.nx-patient-shell .nx-fluid-nav,
+.doc-shell .nx-fluid-nav,
+.admin-shell .nx-fluid-nav {
   display: flex;
   flex-direction: column;
   align-items: center;
   width: 100%;
 }
 
-.nx-patient-shell .nx-fluid-bottom {
+.nx-patient-shell .nx-fluid-bottom,
+.doc-shell .nx-fluid-bottom,
+.admin-shell .nx-fluid-bottom {
   align-items: center;
   justify-items: center;
   gap: 10px;
 }
 
-.nx-patient-shell .nx-fluid-care-card {
+.nx-patient-shell .nx-fluid-care-card,
+.doc-shell .nx-fluid-care-card {
   width: 44px;
   height: 44px;
   padding: 0;
@@ -104,11 +117,14 @@
   justify-content: center;
 }
 
-.nx-patient-shell .nx-fluid-care-card .care-icon {
+.nx-patient-shell .nx-fluid-care-card .care-icon,
+.doc-shell .nx-fluid-care-card .care-icon {
   margin-top: 0;
 }
 
-.nx-patient-shell .nx-fluid-rail-btn {
+.nx-patient-shell .nx-fluid-rail-btn,
+.doc-shell .nx-fluid-rail-btn,
+.admin-shell .nx-fluid-rail-btn {
   width: 44px;
   height: 44px;
   border-radius: 999px;
@@ -122,13 +138,17 @@
   transition: color 180ms ease, border-color 180ms ease, background-color 180ms ease;
 }
 
-.nx-patient-shell .nx-fluid-rail-btn:hover {
+.nx-patient-shell .nx-fluid-rail-btn:hover,
+.doc-shell .nx-fluid-rail-btn:hover,
+.admin-shell .nx-fluid-rail-btn:hover {
   color: var(--nx-accent);
   border-color: var(--nx-accent-border);
   background: var(--nx-accent-soft);
 }
 
-.nx-patient-shell .nx-fluid-avatar {
+.nx-patient-shell .nx-fluid-avatar,
+.doc-shell .nx-fluid-avatar,
+.admin-shell .nx-fluid-avatar {
   padding: 0;
   border: 0;
   background: transparent;
@@ -136,7 +156,9 @@
 }
 
 @media (min-width: 761px) {
-  .nx-patient-shell .main-area {
+  .nx-patient-shell .main-area,
+  .doc-shell .main-area,
+  .admin-shell .main-area {
     margin-left: 88px;
   }
 }
@@ -180,7 +202,8 @@
   border-radius: 14px;
 }
 
-.nx-patient-shell .topbar {
+.nx-patient-shell .topbar,
+.admin-shell .topbar {
   background: color-mix(in srgb, var(--nx-surface) 82%, transparent);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
@@ -188,7 +211,9 @@
 }
 
 .nx-patient-shell .top-actions .icon-button,
-.nx-patient-shell .nx-pill-trigger {
+.nx-patient-shell .nx-pill-trigger,
+.admin-shell .nx-pill-trigger,
+.admin-shell .adm-icon-btn {
   background: var(--nx-surface-low);
   border: 1px solid var(--nx-border);
   color: var(--nx-ink);
@@ -197,9 +222,182 @@
 }
 
 .nx-patient-shell .top-actions .icon-button:hover,
-.nx-patient-shell .nx-pill-trigger:hover {
+.nx-patient-shell .nx-pill-trigger:hover,
+.admin-shell .nx-pill-trigger:hover,
+.admin-shell .adm-icon-btn:hover {
   border-color: var(--nx-coral);
   background: var(--nx-surface-mid);
+}
+
+.admin-shell .adm-page-title {
+  font-family: var(--nx-font-serif);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.admin-shell .adm-eyebrow {
+  color: var(--nx-accent);
+  letter-spacing: 0.11em;
+}
+
+.admin-shell {
+  /* Nutronics Atelier Clinical — Light Mode (Warm Parchment Ivory + Deep Oxblood) */
+  --nx-wine: #5C0F1A;
+  --nx-wine-bright: #8E1B2E;
+  --nx-coral: #E88B96;
+  --nx-pink: #6B1222;
+  --nx-wine-tint: #FBF7F0;
+  --nx-canvas: #F7F0E6;
+  --nx-surface: #FFFFFF;
+  --nx-surface-lowest: #FFFFFF;
+  --nx-surface-low: #FBF7F0;
+  --nx-surface-mid: #F1E8DC;
+  --nx-surface-high: #EAE0D3;
+  --nx-surface-highest: #DFD3C8;
+  --nx-surface-subtle: #FBF7F0;
+  --nx-border: #DFD3C8;
+  --nx-border-strong: #CBBBA9;
+  --nx-ink: #1A1515;
+  --nx-ink-secondary: #3D3232;
+  --nx-ink-muted: #5C4F4F;
+  --nx-outline: #8C7B7B;
+  --nx-accent: #6B1222;
+  --nx-accent-hover: #5C0F1A;
+  --nx-accent-fill: #6B1222;
+  --nx-on-accent: #FFFFFF;
+  --nx-accent-soft: #F6E2E4;
+  --nx-accent-border: rgba(107, 18, 34, 0.28);
+  --nx-warning: #8A5E14;
+  --nx-warning-soft: #F7EBD2;
+  --nx-warning-border: rgba(138, 94, 20, 0.28);
+  --nx-success: #1F5E48;
+  --nx-success-soft: #DDF0E7;
+  --nx-success-border: rgba(31, 94, 72, 0.25);
+  --nx-info: #2A5C8A;
+  --nx-info-soft: #E3EEF7;
+  --nx-sos: #A82020;
+  --nx-sos-soft: #FCE4E4;
+  --nx-sos-border: rgba(168, 32, 32, 0.28);
+  --nx-font-serif: "Fraunces", Georgia, serif;
+  --nx-font-sans: "Inter Tight", system-ui, -apple-system, sans-serif;
+  --nx-font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --nx-mb-glow-rgb: 107, 18, 34;
+  --nx-mb-spot-alpha: 0.08;
+  --nx-mb-glow-alpha: 0.65;
+}
+
+[data-theme="dark"] .admin-shell {
+  /* Nutronics Atelier Clinical — Dark Mode (Warm Near-Black + Burgundy Depth) */
+  --nx-wine: #5C0F1A;
+  --nx-wine-bright: #8E1B2E;
+  --nx-coral: #E88B96;
+  --nx-pink: #E88B96;
+  --nx-wine-tint: #181213;
+  --nx-canvas: #0B0A0A;
+  --nx-surface: #181213;
+  --nx-surface-lowest: #0B0A0A;
+  --nx-surface-low: #181213;
+  --nx-surface-mid: #21181A;
+  --nx-surface-high: #2C2023;
+  --nx-surface-highest: #382A2C;
+  --nx-surface-subtle: #21181A;
+  --nx-border: #382A2C;
+  --nx-border-strong: #4D3A3D;
+  --nx-ink: #F2EAE6;
+  --nx-ink-secondary: #D8CCC8;
+  --nx-ink-muted: #BFAFAD;
+  --nx-outline: #8E7C7A;
+  --nx-accent: #E88B96;
+  --nx-accent-hover: #F2A3AC;
+  --nx-accent-fill: #E88B96;
+  --nx-on-accent: #4A0010;
+  --nx-accent-soft: rgba(92, 15, 26, 0.55);
+  --nx-accent-border: rgba(232, 139, 150, 0.35);
+  --nx-warning: #E6B45C;
+  --nx-warning-soft: #4D3408;
+  --nx-warning-border: rgba(230, 180, 92, 0.32);
+  --nx-success: #7BC9A8;
+  --nx-success-soft: #144232;
+  --nx-success-border: rgba(123, 201, 168, 0.28);
+  --nx-info: #7EB3E6;
+  --nx-info-soft: #193957;
+  --nx-sos: #F28B82;
+  --nx-sos-soft: #591515;
+  --nx-sos-border: rgba(242, 139, 130, 0.3);
+  --nx-mb-glow-rgb: 232, 139, 150;
+  --nx-mb-spot-alpha: 0.12;
+  --nx-mb-glow-alpha: 0.85;
+}
+
+.admin-shell .sidebar {
+  background: color-mix(in srgb, var(--nx-surface) 86%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.admin-shell .topbar {
+  background: color-mix(in srgb, var(--nx-canvas) 82%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.admin-shell .adm-kpi-card,
+.admin-shell .adm-card {
+  background: var(--nx-surface);
+  border-color: var(--nx-border);
+  border-radius: 24px;
+  box-shadow: 0 2px 10px -2px rgba(26, 21, 21, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.admin-shell .adm-summary-card {
+  background: var(--nx-surface);
+  border-color: var(--nx-border);
+  border-radius: 20px;
+}
+
+.admin-shell .adm-kpi-value,
+.admin-shell .adm-summary-card strong,
+.admin-shell .adm-donut-center strong,
+.admin-shell .adm-metric-item strong {
+  font-family: var(--nx-font-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-shell .adm-code-key,
+.admin-shell .adm-event-time,
+.admin-shell .adm-live-sync,
+.admin-shell .adm-nav-badge {
+  font-family: var(--nx-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes admPulseSoft {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.38); opacity: 0.35; }
+}
+
+.admin-shell .adm-live-sync-dot {
+  animation: admPulseSoft 2.4s ease-in-out infinite;
+}
+
+.admin-shell .adm-btn.primary,
+[data-theme="dark"] .admin-shell .adm-btn.primary {
+  background: var(--nx-accent-fill);
+  border-color: var(--nx-accent-fill);
+  color: var(--nx-on-accent);
+  font-weight: 600;
+  box-shadow: 0 4px 14px -4px rgba(107, 18, 34, 0.38);
+}
+
+.admin-shell .adm-btn.primary:hover:not(:disabled),
+[data-theme="dark"] .admin-shell .adm-btn.primary:hover:not(:disabled) {
+  background: var(--nx-accent-hover);
+  border-color: var(--nx-accent-hover);
+}
+
+.admin-shell .adm-summary-card.selected {
+  border-color: var(--nx-accent);
+  background: color-mix(in srgb, var(--nx-accent-soft) 55%, var(--nx-surface));
 }
 
 @keyframes nxSosPulse {
@@ -224,12 +422,29 @@
   background: #E8788A;
 }
 
-.nx-patient-shell .nx-glass-notif {
-  background: color-mix(in srgb, var(--nx-surface-low) 88%, transparent);
+.nx-patient-shell .nx-glass-notif,
+.doc-shell .nx-glass-notif {
+  background: color-mix(in srgb, var(--nx-surface-low) 94%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border: 1px solid var(--nx-border);
   box-shadow: 0 24px 48px -16px rgba(0, 0, 0, 0.45);
+}
+
+.adm-notif-list .al-root,
+.adm-notif-list .al-scroll {
+  background: transparent;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.adm-notif-list .al-item {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
 }
 
 .nx-patient-serif {
@@ -368,16 +583,37 @@
 }
 
 /* ---------- Universal MagicBento Spotlight + Border Glow on Tabs & Cards ---------- */
-.nx-patient-shell {
+.nx-patient-shell,
+.doc-shell,
+.admin-shell {
   --nx-mb-glow-rgb: 143, 26, 51;
   --nx-mb-spot-alpha: 0.085;
   --nx-mb-glow-alpha: 0.72;
 }
 
-[data-theme="dark"] .nx-patient-shell {
+[data-theme="dark"] .nx-patient-shell,
+[data-theme="dark"] .doc-shell,
+[data-theme="dark"] .admin-shell {
   --nx-mb-glow-rgb: 215, 93, 104;
   --nx-mb-spot-alpha: 0.14;
   --nx-mb-glow-alpha: 0.92;
+}
+
+.doc-shell .doc-top-search-kbd {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease, background-color 160ms ease;
+}
+
+.doc-shell .doc-top-search-kbd:hover {
+  border-color: var(--nx-accent-border);
+  color: var(--nx-accent);
+  background: var(--nx-accent-soft);
 }
 
 :where(
@@ -394,7 +630,25 @@
   .nx-patient-shell .content section.rounded-2xl,
   .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-2xl,
   .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-xl.border,
-  .nx-patient-shell .content [data-testid="records-dropzone"]
+  .nx-patient-shell .content [data-testid="records-dropzone"],
+  .doc-shell .sidebar .nav-link,
+  .doc-shell .nx-fluid-rail-btn,
+  .doc-shell .doc-surface,
+  .doc-shell .doc-card,
+  .doc-shell .doc-kpi-card,
+  .doc-shell .doc-roster-row,
+  .doc-shell .doc-queue-card,
+  .doc-shell .doc-queue-snapshot,
+  .doc-shell .doc-condition-btn,
+  .doc-shell .doc-bio-card,
+  .doc-shell .doc-protocol-panel,
+  .doc-shell .doc-record-item,
+  .admin-shell .sidebar .nav-link,
+  .admin-shell .nx-fluid-rail-btn,
+  .admin-shell .adm-kpi-card,
+  .admin-shell .adm-card,
+  .admin-shell .adm-summary-card,
+  .admin-shell .adm-review-tile
 ) {
   position: relative;
   overflow: hidden;
@@ -414,7 +668,25 @@
 .nx-patient-shell .content section.rounded-2xl::before,
 .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-2xl::before,
 .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-xl.border::before,
-.nx-patient-shell .content [data-testid="records-dropzone"]::before {
+.nx-patient-shell .content [data-testid="records-dropzone"]::before,
+.doc-shell .sidebar .nav-link::before,
+.doc-shell .nx-fluid-rail-btn::before,
+.doc-shell .doc-surface::before,
+.doc-shell .doc-card::before,
+.doc-shell .doc-kpi-card::before,
+.doc-shell .doc-roster-row::before,
+.doc-shell .doc-queue-card::before,
+.doc-shell .doc-queue-snapshot::before,
+.doc-shell .doc-condition-btn::before,
+.doc-shell .doc-bio-card::before,
+.doc-shell .doc-protocol-panel::before,
+.doc-shell .doc-record-item::before,
+.admin-shell .sidebar .nav-link::before,
+.admin-shell .nx-fluid-rail-btn::before,
+.admin-shell .adm-kpi-card::before,
+.admin-shell .adm-card::before,
+.admin-shell .adm-summary-card::before,
+.admin-shell .adm-review-tile::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -442,7 +714,25 @@
 .nx-patient-shell .content section.rounded-2xl::after,
 .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-2xl::after,
 .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-xl.border::after,
-.nx-patient-shell .content [data-testid="records-dropzone"]::after {
+.nx-patient-shell .content [data-testid="records-dropzone"]::after,
+.doc-shell .sidebar .nav-link::after,
+.doc-shell .nx-fluid-rail-btn::after,
+.doc-shell .doc-surface::after,
+.doc-shell .doc-card::after,
+.doc-shell .doc-kpi-card::after,
+.doc-shell .doc-roster-row::after,
+.doc-shell .doc-queue-card::after,
+.doc-shell .doc-queue-snapshot::after,
+.doc-shell .doc-condition-btn::after,
+.doc-shell .doc-bio-card::after,
+.doc-shell .doc-protocol-panel::after,
+.doc-shell .doc-record-item::after,
+.admin-shell .sidebar .nav-link::after,
+.admin-shell .nx-fluid-rail-btn::after,
+.admin-shell .adm-kpi-card::after,
+.admin-shell .adm-card::after,
+.admin-shell .adm-summary-card::after,
+.admin-shell .adm-review-tile::after {
   content: "";
   position: absolute;
   inset: 0;

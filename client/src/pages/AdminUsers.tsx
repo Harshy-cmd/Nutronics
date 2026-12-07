@@ -9,6 +9,7 @@ import {
   MailCheck,
   Plus,
   Search,
+  ShieldCheck,
   Stethoscope,
   Users,
   X,
@@ -317,6 +318,20 @@ export function AdminUsers({
           <div>
             <strong>{summary.doctorsTotal}</strong>
             <span>Doctors · {summary.doctorsActive} active</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className={`adm-summary-card ${filter === "ADMIN" ? "selected" : ""}`}
+          onClick={() => setFilter("ADMIN")}
+        >
+          <span className="adm-kpi-icon purple">
+            <ShieldCheck size={18} />
+          </span>
+          <div>
+            <strong>{summary.adminsTotal}</strong>
+            <span>Admins · {summary.adminsActive} active</span>
           </div>
         </button>
         </div>

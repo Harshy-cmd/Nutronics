@@ -185,12 +185,13 @@
   position: absolute;
   top: calc(100% + 10px);
   right: 0;
-  width: min(360px, calc(100vw - 24px));
-  background: var(--adm-surface, #ffffff);
-  border: 1px solid var(--adm-border, #e5eeea);
+  width: min(400px, calc(100vw - 24px));
+  background: var(--adm-surface, var(--nx-surface));
+  color: var(--adm-ink, var(--nx-ink));
+  border: 1px solid var(--adm-border, var(--nx-border));
   border-radius: 16px;
-  box-shadow: 0 18px 44px rgba(13, 38, 33, 0.16);
-  z-index: 80;
+  box-shadow: 0 18px 44px rgba(13, 38, 33, 0.22);
+  z-index: 95;
   overflow: hidden;
 }
 
@@ -199,13 +200,13 @@
   align-items: center;
   justify-content: space-between;
   padding: 14px 16px;
-  border-bottom: 1px solid var(--adm-border, #e5eeea);
+  border-bottom: 1px solid var(--adm-border, var(--nx-border));
 }
 
 .adm-notif-head h3 {
   margin: 0;
-  font: 700 14px var(--font-display);
-  color: var(--adm-ink, #132d29);
+  font: 700 15px var(--nx-font-serif, var(--font-display));
+  color: var(--adm-ink, var(--nx-ink));
 }
 
 .adm-notif-badge {
@@ -253,8 +254,8 @@
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--adm-blue-bg, #eaf2fb);
-  color: var(--adm-blue, #27639a);
+  background: var(--adm-blue-bg, var(--nx-accent-soft));
+  color: var(--adm-blue, var(--nx-accent));
   font-size: 11px;
   font-weight: 700;
   display: inline-flex;
@@ -272,18 +273,18 @@
 
 .adm-notif-title {
   font-size: 12.5px;
-  color: var(--adm-ink-2, #35524d);
+  color: var(--adm-ink-2, var(--nx-ink));
   line-height: 1.4;
 }
 
 .adm-notif-title b {
-  color: var(--adm-ink, #132d29);
+  color: var(--adm-ink, var(--nx-ink));
   font-weight: 700;
 }
 
 .adm-notif-meta {
   font-size: 11px;
-  color: var(--adm-muted, #6e837d);
+  color: var(--adm-muted, var(--nx-ink-muted));
   margin-top: 2px;
 }
 
@@ -762,6 +763,7 @@ a.adm-kpi-card:hover {
   align-items: center;
   justify-content: center;
   text-align: center;
+  pointer-events: none;
 }
 
 .adm-donut-center strong {
@@ -789,6 +791,43 @@ a.adm-kpi-card:hover {
   align-items: center;
   justify-content: space-between;
   font-size: 12.5px;
+}
+
+.adm-donut-btn {
+  width: 100%;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 5px 8px;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, opacity 150ms ease, transform 150ms ease;
+}
+
+.adm-donut-btn:hover,
+.adm-donut-btn.is-active {
+  background: var(--nx-surface-subtle);
+  border-color: var(--nx-border);
+}
+
+.adm-donut-btn.is-dimmed {
+  opacity: 0.45;
+}
+
+.adm-donut-reset {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--nx-border);
+  background: var(--nx-surface-subtle);
+  color: var(--adm-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.adm-donut-reset:hover {
+  border-color: var(--nx-accent-border);
+  background: var(--nx-accent-soft);
 }
 
 .adm-donut-label {
@@ -917,8 +956,14 @@ a.adm-kpi-card:hover {
 /* ---------- User Management Page ---------- */
 .adm-summary-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
+}
+
+@media (max-width: 1024px) {
+  .adm-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .adm-summary-card {

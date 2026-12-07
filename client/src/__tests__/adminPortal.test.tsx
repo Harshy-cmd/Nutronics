@@ -112,6 +112,21 @@ describe("Admin Portal Redesign", () => {
     expect(container.textContent).toContain("AI engine on");
     expect(container.textContent).toContain("Auto-verify on");
 
+    // Interactive AI guidance review donut: clicking Verified pins & updates center readout
+    const verifiedBtn = Array.from(container.querySelectorAll(".adm-donut-btn")).find((b) =>
+      b.textContent?.includes("Verified"),
+    ) as HTMLButtonElement;
+    expect(verifiedBtn).toBeTruthy();
+    await act(async () => {
+      verifiedBtn.click();
+    });
+    expect(container.querySelector(".adm-donut-center")?.textContent).toContain("11");
+    expect(container.querySelector(".adm-donut-center")?.textContent).toContain("Verified · 85%");
+    await act(async () => {
+      verifiedBtn.click();
+    });
+    expect(container.querySelector(".adm-donut-center")?.textContent).toContain("13answers");
+
     const btn30 = container.querySelector('[data-testid="adm-range-30"]') as HTMLButtonElement;
     await act(async () => {
       btn30.click();
@@ -185,6 +200,7 @@ describe("Admin Portal Redesign", () => {
     });
 
     expect(container.textContent).toContain("User management");
+    expect(container.textContent).toContain("Admins · 1 active");
     expect(container.textContent).toContain("YOU");
     expect(container.textContent).toContain("Full portal access");
     expect(container.textContent).toContain("Unassigned");
@@ -441,9 +457,25 @@ describe("Admin Portal Redesign", () => {
     });
 
     expect(container.querySelector(".admin-shell")).toBeTruthy();
+    expect(container.querySelector(".nx-fluid-nav")).toBeTruthy();
     expect(container.textContent).toContain("Live sync");
     expect(container.textContent).toContain("Nutronics Admin · v3");
     expect(container.querySelector('.adm-text-size-group button')).toBeTruthy();
+
+    // Open CommandPalette via topbar Search trigger
+    const searchTrigger = container.querySelector('button[aria-label="Open command palette"]') as HTMLButtonElement;
+    expect(searchTrigger).toBeTruthy();
+    await act(async () => {
+      searchTrigger.click();
+    });
+    expect(container.querySelector('[role="dialog"][aria-label="Command palette"]')).toBeTruthy();
+    expect(container.textContent).toContain("Overview — Platform Operations");
+    expect(container.textContent).toContain("User Management — Staff & Patients");
+    expect(container.textContent).toContain("System Settings — AI & Audit");
+    const closePaletteBtn = container.querySelector('button[aria-label="Close command palette"]') as HTMLButtonElement;
+    await act(async () => {
+      closePaletteBtn.click();
+    });
 
     // Badges in sidebar
     const badges = Array.from(container.querySelectorAll(".adm-nav-badge")).map((b) =>
