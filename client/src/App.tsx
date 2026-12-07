@@ -3,8 +3,10 @@ import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertTriangle,
+  ArrowRight,
   Bell,
   CalendarCheck,
+  CheckCheck,
   ChevronRight,
   CircleHelp,
   FileText,
@@ -13,7 +15,9 @@ import {
   LogOut,
   Menu,
   Moon,
+  Search,
   Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   TrendingUp,
@@ -41,7 +45,7 @@ import { BrandLockup, NutronicsMark } from "./components/BrandMark";
 import { CommandPalette } from "./components/CommandPalette";
 import { useTheme } from "./hooks/useTheme";
 import { useMagicBentoCursor } from "./hooks/useMagicBentoCursor";
-import { AnimatedList, StarBorder } from "@/components/motion";
+import { AnimatedList, StarBorder, type AnimatedListEntry } from "@/components/motion";
 import { MenuContainer, MenuItem } from "@/components/ui/fluid-menu";
 import "./styles/patientStitch.css";
 import { Landing } from "./pages/Landing";
@@ -210,7 +214,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (me?.role !== "PATIENT") return;
+    if (me?.role !== "PATIENT" && me?.role !== "DOCTOR" && me?.role !== "ADMIN") return;
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -259,7 +263,7 @@ export default function App() {
   }, [sos]);
 
   const role = me?.role || "PATIENT";
-  useMagicBentoCursor(Boolean(me && role === "PATIENT"));
+  useMagicBentoCursor(Boolean(me && (role === "PATIENT" || role === "DOCTOR" || role === "ADMIN")));
   const groups: Record<
     string,
     { key: string; label: string; icon: any; url: string }[]
@@ -859,13 +863,19 @@ export default function App() {
         />
       )}
       <aside className={`sidebar ${mobile ? "mobile-open" : ""}`}>
-        {role === "PATIENT" ? (
+        {role === "PATIENT" || isDoctor || isAdmin ? (
           <>
             <Link
               className="brand nx-fluid-brand"
-              to="/patient/home"
+              to={isDoctor ? "/doctor/dashboard" : isAdmin ? "/admin/dashboard" : "/patient/home"}
               aria-label="Nutronics home"
-              title="Nutronics — Smart Health Companion"
+              title={
+                isDoctor
+                  ? "Nutronics — Clinical Workspace"
+                  : isAdmin
+                    ? "Nutronics — Platform Operations"
+                    : "Nutronics — Smart Health Companion"
+              }
               onClick={() => setMobile(false)}
             >
               <NutronicsMark size={38} />
@@ -890,6 +900,16 @@ export default function App() {
                     key={item.key}
                     label={item.label}
                     isActive={key === item.key}
+                    badge={
+                      isDoctor && item.key === "verification"
+                        ? doctorQueueCount
+                        : isAdmin && item.key === "users"
+                          ? adminBadges.unassigned
+                          : isAdmin && item.key === "config"
+                            ? adminBadges.settings
+                            : undefined
+                    }
+                    badgeClassName={isAdmin ? "adm-nav-badge" : "doc-nav-badge"}
                     icon={<item.icon size={19} strokeWidth={1.75} aria-hidden="true" />}
                     onClick={() => {
                       navigate(item.url);
@@ -900,18 +920,20 @@ export default function App() {
               </MenuContainer>
             </nav>
             <div className="side-bottom nx-fluid-bottom">
-              <div
-                className="care-card nx-fluid-care-card"
-                title="Care, made personal. Your health journey is yours. We’re here to help."
-              >
-                <div className="care-icon">
-                  <Heart size={16} aria-hidden="true" />
+              {role === "PATIENT" && (
+                <div
+                  className="care-card nx-fluid-care-card"
+                  title="Care, made personal. Your health journey is yours. We’re here to help."
+                >
+                  <div className="care-icon">
+                    <Heart size={16} aria-hidden="true" />
+                  </div>
+                  <div className="sr-only">
+                    <b>Care, made personal.</b>
+                    <p>Your health journey is yours. We’re here to help.</p>
+                  </div>
                 </div>
-                <div className="sr-only">
-                  <b>Care, made personal.</b>
-                  <p>Your health journey is yours. We’re here to help.</p>
-                </div>
-              </div>
+              )}
               <button
                 type="button"
                 className="nx-fluid-rail-btn"
@@ -919,9 +941,18 @@ export default function App() {
                 aria-label="Sign out"
                 title="Sign out"
               >
-                <LogOut size={18} aria-hidden="true" />
+                {isDoctor ? <LogOutIcon size={18} /> : <LogOut size={18} aria-hidden="true" />}
               </button>
-              <div className="user-mini nx-fluid-avatar" title={`${me.name} · Patient account`}>
+              <div
+                className="user-mini nx-fluid-avatar"
+                title={
+                  isDoctor
+                    ? `${me.name} · Care team`
+                    : isAdmin
+                      ? `${me.name} · Administrator`
+                      : `${me.name} · Patient account`
+                }
+              >
                 <div className="avatar">
                   {me.name
                     .split(" ")
@@ -929,6 +960,9 @@ export default function App() {
                     .slice(0, 2)
                     .join("")}
                 </div>
+                <span className="sr-only">
+                  {me.name} {isDoctor ? "Care team" : isAdmin ? "Administrator" : "Patient"}
+                </span>
               </div>
             </div>
           </>
@@ -1047,7 +1081,15 @@ export default function App() {
                   placeholder="Search patients, records..."
                   aria-label="Search patients or records"
                 />
-                <kbd className="doc-top-search-kbd" aria-hidden="true">⌘K</kbd>
+                <button
+                  type="button"
+                  className="doc-top-search-kbd"
+                  onClick={() => setCmdPaletteOpen(true)}
+                  aria-label="Open command palette"
+                  title="Command palette (⌘K)"
+                >
+                  ⌘K
+                </button>
               </form>
               <Breadcrumbs homeTo="/doctor/dashboard" />
             </div>
@@ -1061,7 +1103,7 @@ export default function App() {
             />
           )}
           <div className="top-actions">
-            {role === "PATIENT" && (
+            {(role === "PATIENT" || isAdmin) && (
               <button
                 type="button"
                 className="nx-pill-trigger hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium"
@@ -1069,7 +1111,8 @@ export default function App() {
                 aria-label="Open command palette"
                 title="Command palette (⌘K)"
               >
-                <span>Search</span>
+                <Search size={13} aria-hidden="true" />
+                <span>{isAdmin ? "Jump to page or action..." : "Search"}</span>
                 <kbd className="nx-patient-mono text-[11px] opacity-75">⌘K</kbd>
               </button>
             )}
@@ -1204,115 +1247,184 @@ export default function App() {
               {!isAdmin && portalNotifOpen && (
                 <div
                   ref={portalNotifRef}
-                  className={`adm-notif-popover ${role === "PATIENT" ? "nx-glass-notif" : ""}`}
+                  className="adm-notif-popover nx-glass-notif"
                   role="dialog"
                   aria-label="Notifications"
                 >
-                  <div className="adm-notif-head">
-                    <h3>Notifications</h3>
-                    <span className={`adm-notif-badge ${portalBadgeCount === 0 ? "clear" : ""}`}>
-                      {portalBadgeCount > 0 ? `${portalBadgeCount} active` : "All caught up"}
-                    </span>
-                  </div>
-                  <div className="nx-notif-tabs" role="tablist" aria-label="Filter notifications">
-                    {[
-                      { id: "all", label: "All" },
-                      { id: "messages", label: "Messages" },
-                      { id: "alerts", label: isDoctor ? "SOS & Alerts" : "Reminders" },
-                    ].map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={portalNotifTab === t.id}
-                        className={`nx-notif-tab ${portalNotifTab === t.id ? "active" : ""}`}
-                        onClick={() => setPortalNotifTab(t.id as "all" | "messages" | "alerts")}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="adm-notif-list">
-                    {isDoctor ? (
-                      visiblePortalNotifications.length > 0 ? (
-                        visiblePortalNotifications.map((item) => (
+                    <div>
+                      <div className="adm-notif-head">
+                        <h3>Notifications</h3>
+                        <div className="nx-notif-head-right">
+                          {showPortalDot && (
+                            <button
+                              type="button"
+                              className="nx-notif-mark-read"
+                              onClick={() => {
+                                setPortalNotifSeenCount(portalBadgeCount);
+                                try {
+                                  localStorage.setItem("nutronics_portal_notif_seen", String(portalBadgeCount));
+                                } catch {}
+                              }}
+                              title="Mark all as read"
+                            >
+                              <CheckCheck size={14} aria-hidden="true" />
+                              <span>Mark read</span>
+                            </button>
+                          )}
+                          <span className={`adm-notif-badge ${portalBadgeCount === 0 ? "clear" : ""}`}>
+                            {portalBadgeCount > 0 ? `${portalBadgeCount} active` : "All caught up"}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="nx-notif-tabs" role="tablist" aria-label="Filter notifications">
+                        {[
+                          { id: "all", label: "All" },
+                          { id: "messages", label: "Messages" },
+                          { id: "alerts", label: isDoctor ? "SOS & Alerts" : "Reminders" },
+                        ].map((t) => (
                           <button
-                            key={item.id}
+                            key={t.id}
                             type="button"
-                            className={`adm-notif-item nx-notif-action unread ${"tone" in item && item.tone === "sos" ? "is-sos" : ""}`}
-                            onClick={() => {
-                              setPortalNotifOpen(false);
-                              navigate(item.to);
-                            }}
+                            role="tab"
+                            aria-selected={portalNotifTab === t.id}
+                            className={`nx-notif-tab ${portalNotifTab === t.id ? "active" : ""}`}
+                            onClick={() => setPortalNotifTab(t.id as "all" | "messages" | "alerts")}
                           >
-                            <div className="adm-notif-body">
-                              <div className="adm-notif-title">{item.title}</div>
-                              <div className="adm-notif-meta">{item.meta}</div>
-                            </div>
-                            <ChevronRight size={14} className="nx-notif-arrow" aria-hidden="true" />
+                            {t.label}
                           </button>
-                        ))
-                      ) : doctorQueueCount > 0 && portalNotifTab !== "alerts" ? (
+                        ))}
+                      </div>
+                      <div className="adm-notif-list">
+                        {isDoctor ? (
+                          visiblePortalNotifications.length > 0 ? (
+                            <AnimatedList
+                              items={visiblePortalNotifications.map((item) => ({
+                                id: item.id,
+                                title: item.title,
+                                description: item.meta,
+                                raw: item,
+                              }))}
+                              maxHeight={300}
+                              gap={0}
+                              className="!p-0"
+                              renderItem={(entry) => {
+                                const typed = entry as AnimatedListEntry & {
+                                  raw: (typeof visiblePortalNotifications)[number];
+                                };
+                                const item = typed.raw;
+                                const isSos = "tone" in item && item.tone === "sos";
+                                const badgeText = isSos ? "SOS" : "AI";
+                                return (
+                                  <button
+                                    type="button"
+                                    className={`adm-notif-item nx-notif-action w-full unread ${isSos ? "is-sos" : ""}`}
+                                    onClick={() => {
+                                      setPortalNotifOpen(false);
+                                      navigate(item.to);
+                                    }}
+                                  >
+                                    <div className="adm-notif-avatar" aria-hidden="true">
+                                      {badgeText}
+                                    </div>
+                                    <div className="adm-notif-body">
+                                      <div className="adm-notif-title">{item.title}</div>
+                                      <div className="adm-notif-meta">{item.meta}</div>
+                                    </div>
+                                    <ArrowRight size={14} className="nx-notif-arrow" aria-hidden="true" />
+                                  </button>
+                                );
+                              }}
+                            />
+                          ) : doctorQueueCount > 0 && portalNotifTab !== "alerts" ? (
+                            <button
+                              type="button"
+                              className="adm-notif-item nx-notif-action w-full unread"
+                              onClick={() => {
+                                setPortalNotifOpen(false);
+                                navigate("/doctor/verification");
+                              }}
+                            >
+                              <div className="adm-notif-avatar" aria-hidden="true">
+                                AI
+                              </div>
+                              <div className="adm-notif-body">
+                                <div className="adm-notif-title">
+                                  <b>{doctorQueueCount}</b> AI guidance {doctorQueueCount === 1 ? "answer" : "answers"} awaiting review
+                                </div>
+                                <div className="adm-notif-meta">Click to open review queue</div>
+                              </div>
+                              <ArrowRight size={14} className="nx-notif-arrow" aria-hidden="true" />
+                            </button>
+                          ) : (
+                            <div className="adm-notif-empty">No pending clinical reviews right now.</div>
+                          )
+                        ) : visiblePortalNotifications.length > 0 ? (
+                          <AnimatedList
+                            items={visiblePortalNotifications.map((item) => ({
+                              id: item.id,
+                              title: item.title,
+                              description: item.meta,
+                              raw: item,
+                            }))}
+                            maxHeight={300}
+                            gap={0}
+                            className="!p-0"
+                            renderItem={(entry) => {
+                              const typed = entry as AnimatedListEntry & {
+                                raw: (typeof visiblePortalNotifications)[number];
+                              };
+                              const item = typed.raw;
+                              const badgeText = item.kind === "messages" ? "AI" : "RM";
+                              return (
+                                <button
+                                  type="button"
+                                  className="adm-notif-item nx-notif-action w-full unread"
+                                  onClick={() => {
+                                    setPortalNotifOpen(false);
+                                    navigate(item.to);
+                                  }}
+                                >
+                                  <div className="adm-notif-avatar" aria-hidden="true">
+                                    {badgeText}
+                                  </div>
+                                  <div className="adm-notif-body">
+                                    <div className="adm-notif-title">{item.title}</div>
+                                    <div className="adm-notif-meta">{item.meta}</div>
+                                  </div>
+                                  <ArrowRight size={14} className="nx-notif-arrow" aria-hidden="true" />
+                                </button>
+                              );
+                            }}
+                          />
+                        ) : (
+                          <div className="adm-notif-empty">You’re all caught up.</div>
+                        )}
+                      </div>
+                      <div className="nx-notif-foot">
                         <button
                           type="button"
-                          className="adm-notif-item nx-notif-action unread"
+                          className="nx-notif-foot-btn"
                           onClick={() => {
                             setPortalNotifOpen(false);
-                            navigate("/doctor/verification");
+                            navigate(isDoctor ? "/doctor/verification" : "/patient/assistant");
                           }}
                         >
-                          <div className="adm-notif-body">
-                            <div className="adm-notif-title">
-                              <b>{doctorQueueCount}</b> AI guidance {doctorQueueCount === 1 ? "answer" : "answers"} awaiting review
-                            </div>
-                            <div className="adm-notif-meta">Click to open review queue</div>
-                          </div>
-                          <ChevronRight size={14} className="nx-notif-arrow" aria-hidden="true" />
+                          <Sparkles size={14} aria-hidden="true" />
+                          <span>{isDoctor ? "Open Review queue" : "Open messages"}</span>
                         </button>
-                      ) : (
-                        <div className="adm-notif-empty">No pending clinical reviews right now.</div>
-                      )
-                    ) : visiblePortalNotifications.length > 0 ? (
-                      <AnimatedList
-                        items={visiblePortalNotifications.map((item) => ({
-                          id: item.id,
-                          title: item.title,
-                          subtitle: item.meta,
-                          onSelect: () => {
+                        <button
+                          type="button"
+                          className="nx-notif-foot-btn"
+                          onClick={() => {
                             setPortalNotifOpen(false);
-                            navigate(item.to);
-                          },
-                        }))}
-                        stagger={24}
-                      />
-                    ) : (
-                      <div className="adm-notif-empty">You’re all caught up.</div>
-                    )}
-                  </div>
-                  <div className="nx-notif-foot">
-                    <button
-                      type="button"
-                      className="nx-notif-foot-btn"
-                      onClick={() => {
-                        setPortalNotifOpen(false);
-                        navigate(isDoctor ? "/doctor/verification" : "/patient/assistant");
-                      }}
-                    >
-                      <Sparkles size={14} aria-hidden="true" />
-                      <span>{isDoctor ? "Open Review queue" : "Open messages"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="nx-notif-foot-btn"
-                      onClick={() => {
-                        setPortalNotifOpen(false);
-                        navigate(isDoctor ? "/doctor/dashboard" : "/patient/reminders");
-                      }}
-                    >
-                      <CalendarCheck size={14} aria-hidden="true" />
-                      <span>{isDoctor ? "Patient roster" : "All reminders"}</span>
-                    </button>
-                  </div>
+                            navigate(isDoctor ? "/doctor/dashboard" : "/patient/reminders");
+                          }}
+                        >
+                          <CalendarCheck size={14} aria-hidden="true" />
+                          <span>{isDoctor ? "Patient roster" : "All reminders"}</span>
+                        </button>
+                      </div>
+                    </div>
                 </div>
               )}
             </div>
@@ -1331,7 +1443,7 @@ export default function App() {
               <span>{maintenanceBanner}</span>
             </div>
           )}
-          {role === "PATIENT" ? (
+          {role === "PATIENT" || isAdmin ? (
             <AnimatePresence mode="wait">
               <motion.div
                 key={loc.pathname}
@@ -1367,8 +1479,13 @@ export default function App() {
             />
           )}
         </section>
-        <footer className="footer-disclaimer">
+        <footer className="footer-disclaimer flex flex-wrap items-center justify-between gap-4">
           <p><NutronicsMark size={18} />{DISCLAIMER}</p>
+          {isDoctor && (
+            <span className="font-mono text-[11px] opacity-75">
+              WCAG 2.2 AA · Role-isolated session
+            </span>
+          )}
           {isAdmin && <span className="adm-footer-version">Nutronics Admin · v3</span>}
         </footer>
       </main>
@@ -1403,13 +1520,39 @@ export default function App() {
         </nav>
       )}
 
+      {isAdmin && (
+        <nav className="nx-mobile-dock" aria-label="Admin mobile navigation">
+          <Link to="/admin/dashboard" className={`nx-dock-item ${key === "dashboard" ? "active" : ""}`}>
+            <Home size={18} aria-hidden="true" />
+            <span>Overview</span>
+          </Link>
+          <Link to="/admin/users" className={`nx-dock-item ${key === "users" ? "active" : ""}`}>
+            <Users size={18} aria-hidden="true" />
+            <span>Users</span>
+          </Link>
+          <Link to="/admin/config" className={`nx-dock-item ${key === "config" ? "active" : ""}`}>
+            <Settings size={18} aria-hidden="true" />
+            <span>Settings</span>
+          </Link>
+          <button
+            type="button"
+            className="nx-dock-item"
+            onClick={() => setCmdPaletteOpen(true)}
+            aria-label="Open command palette"
+          >
+            <Search size={18} aria-hidden="true" />
+            <span>Search</span>
+          </button>
+        </nav>
+      )}
+
       {toast && (
         <div className="toast" role="status" aria-live="polite">
           {toast}
         </div>
       )}
 
-      {role === "PATIENT" && (
+      {(role === "PATIENT" || isDoctor || isAdmin) && (
         <CommandPalette
           open={cmdPaletteOpen}
           onClose={() => setCmdPaletteOpen(false)}
@@ -1417,6 +1560,7 @@ export default function App() {
           onToggleTheme={toggleTheme}
           onLogout={logout}
           theme={theme}
+          role={role}
         />
       )}
 

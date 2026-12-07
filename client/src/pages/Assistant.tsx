@@ -2,10 +2,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import {
   Sparkles,
-  ArrowRight,
   ShieldCheck,
   Info,
-  Loader2,
   History,
   Plus,
   X,
@@ -15,6 +13,8 @@ import {
   GlassWater,
   Camera,
   Star,
+  Check,
+  ChevronRight,
 } from "lucide-react";
 import { api } from "../api";
 import { TrustBadge } from "../components/TrustBadge";
@@ -37,9 +37,15 @@ import {
 import {
   BlurText,
   ClickSpark,
+  DotGridBackground,
   GlassSurface,
   MagicBento,
 } from "@/components/motion";
+import {
+  ThinkingPromptInput,
+  type ThinkingStatus,
+  type ThinkingStep,
+} from "@/components/ui/thinking-prompt-input";
 
 export interface SwapComparisonData {
   title: string;
@@ -238,6 +244,11 @@ export function Assistant({
   const [historyGroups, setHistoryGroups] = useState<HistoryConversationGroup[]>([]);
   const [viewingHistory, setViewingHistory] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [thinkingEnabled, setThinkingEnabled] = useState(true);
+  const [thinkingStatus, setThinkingStatus] = useState<ThinkingStatus>("idle");
+  const [thinkingSteps, setThinkingSteps] = useState<ThinkingStep[]>([]);
+  const [thinkingElapsed, setThinkingElapsed] = useState(0);
+  const [reasoningExpanded, setReasoningExpanded] = useState(false);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const feedEndRef = useRef<HTMLDivElement>(null);
@@ -297,6 +308,10 @@ export function Assistant({
     setViewingHistory(false);
     setHistoryOpen(false);
     setQuestion("");
+    setThinkingStatus("idle");
+    setThinkingSteps([]);
+    setThinkingElapsed(0);
+    setReasoningExpanded(false);
     setSuggestions(STARTER_SUGGESTIONS);
     setStatusFeedback("Started a fresh conversation.");
     setAnnouncement("Started a new chat");
@@ -321,7 +336,37 @@ export function Assistant({
 
     setComposerHint(null);
     setSubmitting(true);
+    setReasoningExpanded(false);
+    setThinkingElapsed(0);
+    setThinkingStatus(thinkingEnabled ? "thinking" : "answering");
+    const clinicalSteps: ThinkingStep[] = thinkingEnabled
+      ? [
+          { id: "profile", text: `Checking ${profileLabel.toLowerCase()}…`, status: "active" },
+          { id: "safety", text: "Reviewing nutrient & medication safety…", status: "active" },
+          { id: "draft", text: "Preparing doctor-reviewed guidance", status: "complete" },
+        ]
+      : [];
+    setThinkingSteps(thinkingEnabled ? [clinicalSteps[0]] : []);
+
     const tempId = "pending-" + Date.now();
+    const startTs = Date.now();
+    const stepTimers: number[] = [];
+    const elapsedTimer = window.setInterval(() => {
+      setThinkingElapsed(Math.max(1, Math.round((Date.now() - startTs) / 1000)));
+    }, 500);
+    if (thinkingEnabled) {
+      stepTimers.push(
+        window.setTimeout(() => {
+          setThinkingSteps([
+            { ...clinicalSteps[0], status: "complete" },
+            { ...clinicalSteps[1], status: "active" },
+          ]);
+        }, 450),
+        window.setTimeout(() => {
+          setThinkingSteps(clinicalSteps.map((s) => ({ ...s, status: "complete" })));
+        }, 900),
+      );
+    }
 
     const optimisticMessage: ChatMessage = {
       id: tempId,
@@ -373,6 +418,8 @@ export function Assistant({
         )
       );
 
+      setThinkingStatus("done");
+      setThinkingSteps((prev) => prev.map((s) => ({ ...s, status: "complete" })));
       setAnnouncement(`Assistant answered: ${replyText.slice(0, 100)}`);
       if (Array.isArray(res.suggestions) && res.suggestions.length === 3) {
         setSuggestions(res.suggestions);
@@ -404,8 +451,11 @@ export function Assistant({
             : item
         )
       );
+      setThinkingStatus("done");
       setAnnouncement(`Notice: ${errorMessage}`);
     } finally {
+      window.clearInterval(elapsedTimer);
+      stepTimers.forEach((t) => window.clearTimeout(t));
       setSubmitting(false);
       setTimeout(() => {
         inputRef.current?.focus();
@@ -530,12 +580,13 @@ export function Assistant({
 
       {/* Main Chat Window Workspace */}
       <section
-        className="flex flex-col bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-2xl shadow-sm overflow-hidden min-h-[680px] w-full max-w-full min-w-0"
+        className="relative flex flex-col bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-2xl shadow-sm overflow-hidden min-h-[680px] w-full max-w-full min-w-0"
         data-testid="assistant-workspace"
       >
+        <DotGridBackground className="nx-dotgrid-layer" opacity={0.09} style={{ zIndex: 0 }} />
         {/* Top Workspace Bar: History, New Chat & Consent Status */}
         <div
-          className="px-4 sm:px-6 pt-4 pb-3 bg-[var(--nx-surface)] border-b border-[var(--nx-border)] space-y-3"
+          className="relative z-[1] px-4 sm:px-6 pt-4 pb-3 bg-[var(--nx-surface)] border-b border-[var(--nx-border)] space-y-3"
           style={{ backgroundColor: "var(--nx-surface)", borderColor: "var(--nx-border)" }}
           data-testid="assistant-top-bar"
         >
@@ -936,28 +987,56 @@ export function Assistant({
                       </div>
                     </div>
 
-                    {/* Pending Assistant Indicator */}
+                    {/* Pending Assistant Indicator with Thinking Steps */}
                     {m.isPending && (
                       <div className="flex items-start gap-3">
                         <div className="w-8 h-8 rounded-full bg-[var(--nx-accent)] text-[var(--nx-on-accent)] flex items-center justify-center shrink-0 mt-0.5">
                           <Sparkles size={15} aria-hidden="true" />
                         </div>
                         <div
-                          className="bg-[var(--nx-surface)] border border-[var(--nx-border)] text-[var(--nx-ink-muted)] px-4 py-3 rounded-2xl rounded-tl-sm text-sm flex items-center gap-2.5 shadow-xs"
+                          className="flex-1 max-w-xl bg-[var(--nx-surface)] border border-[var(--nx-border)] text-[var(--nx-ink-muted)] px-4 py-3 rounded-2xl rounded-tl-sm text-sm space-y-2.5 shadow-xs"
                           data-testid="assistant-loading-indicator"
                         >
-                          <LatticeLoader
-                            label={strings.assistantLoading}
-                            status="working"
-                            pattern="orbit"
-                            grid={3}
-                            shape="round"
-                            color="var(--nx-accent)"
-                            cellSize={5}
-                            gap={2}
-                            fontSize={14}
-                            showTimer
-                          />
+                          <div className="flex items-center justify-between gap-2">
+                            <LatticeLoader
+                              label={thinkingEnabled ? "Thinking it through" : strings.assistantLoading}
+                              status="working"
+                              pattern="orbit"
+                              grid={3}
+                              shape="round"
+                              color="var(--nx-accent)"
+                              cellSize={5}
+                              gap={2}
+                              fontSize={13}
+                              showTimer
+                            />
+                            {thinkingEnabled && (
+                              <span className="font-mono text-[11px] tabular-nums text-[var(--nx-ink-muted)]">
+                                {thinkingElapsed}s
+                              </span>
+                            )}
+                          </div>
+                          {thinkingEnabled && thinkingSteps.length > 0 && (
+                            <ol className="relative ml-[7px] border-l border-[var(--nx-border)] pl-5 m-0">
+                              {thinkingSteps.map((step) => (
+                                <li
+                                  key={step.id}
+                                  className="relative flex min-h-7 items-center gap-2.5 py-1 text-xs leading-5"
+                                >
+                                  <span className="absolute -left-[26px] flex size-[11px] items-center justify-center rounded-full bg-[var(--nx-surface)] ring-4 ring-[var(--nx-surface)]">
+                                    {step.status === "complete" ? (
+                                      <Check className="size-3 text-[var(--nx-emerald)]" aria-label="Complete" />
+                                    ) : (
+                                      <span className="size-1.5 rounded-full bg-[var(--nx-accent)] motion-safe:animate-pulse" />
+                                    )}
+                                  </span>
+                                  <span className={step.status === "active" ? "text-[var(--nx-ink)] font-medium" : "text-[var(--nx-ink-muted)]"}>
+                                    {step.text}
+                                  </span>
+                                </li>
+                              ))}
+                            </ol>
+                          )}
                         </div>
                       </div>
                     )}
@@ -976,12 +1055,44 @@ export function Assistant({
                           <Sparkles size={15} aria-hidden="true" />
                         </div>
                         <div className="flex-1 min-w-0 space-y-2.5">
-                          <div className="text-xs text-[var(--nx-ink-muted)] font-medium px-0.5">
-                            <span className="text-[var(--nx-accent)] font-semibold">
-                              Nutronics AI
-                            </span>{" "}
-                            • {profileLabel}
+                          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                            <div className="text-xs text-[var(--nx-ink-muted)] font-medium">
+                              <span className="text-[var(--nx-accent)] font-semibold">
+                                Nutronics AI
+                              </span>{" "}
+                              • {profileLabel}
+                            </div>
+                            {isLatest && !viewingHistory && thinkingSteps.length > 0 && (
+                              <button
+                                type="button"
+                                aria-expanded={reasoningExpanded}
+                                onClick={() => setReasoningExpanded((prev) => !prev)}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--nx-border)] bg-[var(--nx-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--nx-ink-muted)] hover:text-[var(--nx-ink)] transition-colors"
+                              >
+                                <Sparkles size={11} className="text-[var(--nx-accent)]" aria-hidden="true" />
+                                <span>Thought for {Math.max(1, thinkingElapsed)}s</span>
+                                <ChevronRight
+                                  size={12}
+                                  className={`transition-transform ${reasoningExpanded ? "rotate-90" : ""}`}
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            )}
                           </div>
+                          {isLatest && !viewingHistory && reasoningExpanded && thinkingSteps.length > 0 && (
+                            <div className="rounded-xl border border-[var(--nx-border)] bg-[var(--nx-surface)] px-3.5 py-2">
+                              <ol className="relative ml-[7px] border-l border-[var(--nx-border)] pl-5 m-0">
+                                {thinkingSteps.map((step) => (
+                                  <li key={step.id} className="relative flex min-h-7 items-center gap-2.5 py-1 text-xs">
+                                    <span className="absolute -left-[26px] flex size-[11px] items-center justify-center rounded-full bg-[var(--nx-surface)] ring-4 ring-[var(--nx-surface)]">
+                                      <Check className="size-3 text-[var(--nx-emerald)]" aria-hidden="true" />
+                                    </span>
+                                    <span className="text-[var(--nx-ink-muted)]">{step.text}</span>
+                                  </li>
+                                ))}
+                              </ol>
+                            </div>
+                          )}
 
                           <motion.div
                             initial={prefersReduced || !isLatest ? false : { opacity: 0, y: 4 }}
@@ -1078,77 +1189,70 @@ export function Assistant({
           )}
         </div>
 
-        {/* Bottom Unified Chat Composer (Sticky) */}
-        <div className="px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-[var(--nx-surface-subtle)] via-[var(--nx-surface-subtle)] to-transparent">
-          <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl shadow-lg p-2.5 max-w-3xl mx-auto w-full">
+        {/* Bottom Unified ThinkingPromptInput Composer (Sticky) */}
+        <div className="relative z-[1] px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-[var(--nx-surface-subtle)] via-[var(--nx-surface-subtle)] to-transparent">
+          <div className="max-w-3xl mx-auto w-full space-y-1.5">
             {composerHint && (
-              <div className="px-2 pb-1.5 text-[11px] text-[var(--nx-accent)] font-medium">
+              <div className="px-2 text-[11px] text-[var(--nx-accent)] font-medium">
                 {composerHint}
               </div>
             )}
-            <div className="flex items-end gap-2">
-              {/* Left Accessories */}
-              <div className="flex items-center gap-1 pb-0.5 shrink-0">
-                <button
-                  type="button"
-                  title="Snap meal/label"
-                  aria-label="Snap meal or label"
-                  onClick={() =>
-                    setComposerHint(
-                      "Meal photo scanning will be available soon — type your food name for now."
-                    )
-                  }
-                  className="p-2 rounded-lg text-[var(--nx-ink-muted)] hover:text-[var(--nx-accent)] hover:bg-[var(--nx-surface-subtle)] transition-colors"
-                >
-                  <Camera size={18} aria-hidden="true" />
-                </button>
-                <VoicePill
-                  size={34}
-                  shape="pill"
-                  background="#5B0F18"
-                  accentColor="#F8F1E7"
-                  iconColor="var(--nx-ink-muted)"
-                  reactive={canCaptureMic ? "mic" : "simulated"}
-                  disabled={submitting || consent.isBlocked}
-                  ariaLabel="Speak your question"
-                  title="Speak"
-                  onStart={handleStartVoice}
-                  onStop={handleStopVoice}
-                />
-              </div>
-
-              {/* Central Input */}
-              <label htmlFor="assistant-question-input" className="sr-only">
-                {strings.inputPlaceholder}
-              </label>
-              <textarea
-                ref={inputRef}
-                id="assistant-question-input"
-                rows={1}
-                maxLength={2000}
-                value={question}
-                onChange={(e) => setQuestion(e.target.value)}
-                disabled={submitting || consent.isBlocked}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault();
-                    void handleSend();
-                  }
-                }}
-                placeholder={
-                  consent.isBlocked
-                    ? strings.chatBlockedPlaceholder
-                    : messages.length > 0
-                    ? "Ask a follow-up or try another swap..."
-                    : "Ask about a food, meal swap, or care plan..."
-                }
-                aria-label={strings.inputPlaceholder}
-                aria-describedby="char-counter"
-                className="flex-1 py-2 px-1 !border-0 !bg-transparent focus:outline-none text-sm text-[var(--nx-ink)] placeholder:text-[var(--nx-ink-muted)] leading-relaxed resize-none max-h-32 disabled:text-[var(--nx-ink-muted)]"
-              />
-
-              {/* Right Accessories: Counter & Send Button */}
-              <div className="flex items-center gap-2.5 pb-0.5 shrink-0">
+            <ThinkingPromptInput
+              hideTranscript
+              status={thinkingStatus}
+              value={question}
+              onValueChange={setQuestion}
+              think={thinkingEnabled}
+              onThinkChange={setThinkingEnabled}
+              onSubmit={(val) => void handleSend(val)}
+              disabled={consent.isBlocked}
+              inputId="assistant-question-input"
+              inputAriaLabel={strings.inputPlaceholder}
+              inputAriaDescribedBy="char-counter"
+              maxLength={2000}
+              placeholder={
+                consent.isBlocked
+                  ? strings.chatBlockedPlaceholder
+                  : "Ask about a food, meal swap, or care plan..."
+              }
+              followUpPlaceholder={
+                consent.isBlocked
+                  ? strings.chatBlockedPlaceholder
+                  : "Ask a follow-up or try another swap..."
+              }
+              sendButtonAriaLabel={strings.sendButtonLabel}
+              sendButtonTestId="send-question-button"
+              leftActions={
+                <>
+                  <button
+                    type="button"
+                    title="Snap meal/label"
+                    aria-label="Snap meal or label"
+                    onClick={() =>
+                      setComposerHint(
+                        "Meal photo scanning will be available soon — type your food name for now."
+                      )
+                    }
+                    className="p-2 rounded-lg text-[var(--nx-ink-muted)] hover:text-[var(--nx-accent)] hover:bg-[var(--nx-surface-subtle)] transition-colors"
+                  >
+                    <Camera size={18} aria-hidden="true" />
+                  </button>
+                  <VoicePill
+                    size={34}
+                    shape="pill"
+                    background="#5B0F18"
+                    accentColor="#F8F1E7"
+                    iconColor="var(--nx-ink-muted)"
+                    reactive={canCaptureMic ? "mic" : "simulated"}
+                    disabled={submitting || consent.isBlocked}
+                    ariaLabel="Speak your question"
+                    title="Speak"
+                    onStart={handleStartVoice}
+                    onStop={handleStopVoice}
+                  />
+                </>
+              }
+              rightMeta={
                 <span
                   id="char-counter"
                   className={`text-[11px] tabular-nums ${
@@ -1160,28 +1264,8 @@ export function Assistant({
                 >
                   {question.length} / 2000
                 </span>
-                <ClickSpark>
-                  <button
-                    type="button"
-                    aria-label={strings.sendButtonLabel}
-                    onClick={() => void handleSend()}
-                    disabled={submitting || !question.trim() || consent.isBlocked}
-                    className="w-9 h-9 rounded-full bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-[var(--nx-on-accent)] flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
-                    data-testid="send-question-button"
-                  >
-                    {submitting ? (
-                      <Loader2
-                        size={16}
-                        className="animate-spin"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <ArrowRight size={16} aria-hidden="true" />
-                    )}
-                  </button>
-                </ClickSpark>
-              </div>
-            </div>
+              }
+            />
           </div>
 
           <p className="disclaimer text-xs text-[var(--nx-ink-muted)] text-center mt-2 mb-0">

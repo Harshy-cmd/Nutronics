@@ -15,7 +15,7 @@ export function AnimatedList({
   theme,
   accentColor = "var(--nx-accent)",
   animation = "slide",
-  stagger = 28,
+  stagger = 0.04,
   showGradients = false,
   frame = false,
   style,
