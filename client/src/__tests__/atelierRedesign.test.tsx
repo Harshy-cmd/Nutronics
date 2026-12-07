@@ -62,7 +62,7 @@ describe("Atelier Clinical Redesign", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders Landing editorial sections, interactive preview controls, FAQ accordion, and switches Light/Dark theme", async () => {
+  it("renders Landing editorial sections, interactive preview controls, FAQ accordion, and dark-only layout", async () => {
     await act(async () => {
       root.render(
         <MemoryRouter>
@@ -73,14 +73,15 @@ describe("Atelier Clinical Redesign", () => {
 
     expect(container.textContent).toContain("Nutrition guidance your doctor stands behind.");
     expect(container.textContent).toContain("Breakfast · Chole & moong dal");
-    expect(container.textContent).toContain("1,240 kcal");
+    expect(container.textContent).toContain("830 / 1,800 kcal");
+    expect(container.querySelector("#roles")).toBeTruthy();
 
     const markBtn = container.querySelector(".nx-l-eaten-btn") as HTMLButtonElement;
     expect(markBtn).toBeTruthy();
     await act(async () => {
       markBtn.click();
     });
-    expect(container.textContent).toContain("1,650 kcal");
+    expect(container.textContent).toContain("1,240 / 1,800 kcal");
     expect(markBtn.textContent).toBe("Eaten");
 
     const remindersTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
@@ -100,16 +101,13 @@ describe("Atelier Clinical Redesign", () => {
     await act(async () => {
       aiTab.click();
     });
-    expect(container.textContent).toContain("Trusted · reviewed by Dr. Priya Menon");
+    expect(container.textContent).toContain("Approved · Dr. Mehta");
     expect(container.textContent).toContain("Pending review");
 
-    const themeBtn = container.querySelector('button[aria-label="Switch to dark mode"]') as HTMLButtonElement;
-    expect(themeBtn).toBeTruthy();
-    await act(async () => {
-      themeBtn.click();
-    });
-    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
-    expect(localStorage.getItem("nutronics_theme")).toBe("dark");
+    const faqButtons = Array.from(container.querySelectorAll(".nx-l-faq-trigger"));
+    expect(faqButtons).toHaveLength(4);
+    expect(faqButtons[1].getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('button[aria-label="Switch to light mode"]')).toBeNull();
   });
 
   it("renders split-screen AuthPage with distinct role briefings for doctor", async () => {
@@ -279,16 +277,22 @@ describe("Atelier Clinical Redesign", () => {
     await act(async () => {
       root.render(
         <MemoryRouter>
-          <Landing login={vi.fn()} user={null} />
+          <AuthPage
+            login={vi.fn()}
+            register={vi.fn()}
+            loginWithGoogle={vi.fn()}
+            requestOtp={vi.fn()}
+            loginWithOtp={vi.fn()}
+            disclaimer="General guidance"
+          />
         </MemoryRouter>,
       );
     });
 
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(localStorage.getItem("nutronics_theme")).toBe("dark");
-    expect(container.querySelector(".nx-brand-lockup.is-on-dark")).toBeTruthy();
 
-    // Toggle to Light Mode on Landing
+    // Toggle to Light Mode on AuthPage
     const toLightBtn = container.querySelector('button[aria-label="Switch to light mode"]') as HTMLButtonElement;
     expect(toLightBtn).toBeTruthy();
     await act(async () => {
@@ -297,7 +301,6 @@ describe("Atelier Clinical Redesign", () => {
 
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
     expect(localStorage.getItem("nutronics_theme")).toBe("light");
-    expect(container.querySelector(".nx-brand-lockup.is-on-dark")).toBeNull();
 
     // Unmount and remount fresh: persisted light preference must stick
     act(() => root.unmount());
@@ -306,7 +309,14 @@ describe("Atelier Clinical Redesign", () => {
       root = createRoot(container);
       root.render(
         <MemoryRouter>
-          <Landing login={vi.fn()} user={null} />
+          <AuthPage
+            login={vi.fn()}
+            register={vi.fn()}
+            loginWithGoogle={vi.fn()}
+            requestOtp={vi.fn()}
+            loginWithOtp={vi.fn()}
+            disclaimer="General guidance"
+          />
         </MemoryRouter>,
       );
     });
@@ -334,7 +344,14 @@ describe("Atelier Clinical Redesign", () => {
       root = createRoot(container);
       root.render(
         <MemoryRouter>
-          <Landing login={vi.fn()} user={null} />
+          <AuthPage
+            login={vi.fn()}
+            register={vi.fn()}
+            loginWithGoogle={vi.fn()}
+            requestOtp={vi.fn()}
+            loginWithOtp={vi.fn()}
+            disclaimer="General guidance"
+          />
         </MemoryRouter>,
       );
     });
