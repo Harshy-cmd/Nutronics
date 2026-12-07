@@ -13,3 +13,5 @@ export * from "./Stepper";
 export * from "./MagicBento";
 export * from "./AuroraBackground";
 export * from "./DotGridBackground";
+export * from "./SpringCheck";
+export * from "./LineSidebar";
