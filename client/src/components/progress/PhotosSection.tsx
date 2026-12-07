@@ -383,7 +383,7 @@ export function PhotosSection({
 
   return (
     <section
-      className="bg-white border border-[#E2E8F0] rounded-2xl p-4 sm:p-6 space-y-5 shadow-xs"
+      className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 sm:p-6 space-y-5 shadow-xs"
       data-testid="photos-section"
     >
       {/* Header + Actions + Privacy Menu */}
@@ -807,7 +807,7 @@ export function PhotosSection({
             />
 
             <div className="p-4 space-y-3">
-              <div className="relative rounded-2xl overflow-hidden bg-[#0F2F27] aspect-[4/3] flex items-center justify-center">
+              <div className="relative rounded-2xl overflow-hidden bg-[var(--nx-anchor)] aspect-[4/3] flex items-center justify-center">
                 {capturedSnap ? (
                   <img
                     src={capturedSnap.url}

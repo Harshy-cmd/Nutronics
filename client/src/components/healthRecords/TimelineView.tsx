@@ -122,7 +122,7 @@ export function TimelineView({
       {/* Left: Chronological Month-Grouped Feed */}
       <div className="space-y-6 min-w-0">
         {monthGroups.length === 0 ? (
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl p-10 text-center text-xs text-slate-500">
+          <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-10 text-center text-xs text-[var(--nx-ink-muted)]">
             No records match the current filters.
           </div>
         ) : (
@@ -138,7 +138,7 @@ export function TimelineView({
                   return (
                     <div
                       key={r.id}
-                      className="bg-white border border-[#E2E8F0] rounded-2xl p-4 flex items-center gap-3.5 shadow-xs hover:border-[var(--nx-accent-border)] transition-colors"
+                      className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 flex items-center gap-3.5 shadow-xs hover:border-[var(--nx-accent-border)] transition-colors"
                       data-testid={`timeline-card-${r.id}`}
                     >
                       <span
@@ -184,7 +184,7 @@ export function TimelineView({
       <aside className="space-y-4">
         {/* Trend Card */}
         <div
-          className="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3 shadow-xs"
+          className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 space-y-3 shadow-xs"
           data-testid="insights-trend-card"
         >
           <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -221,7 +221,13 @@ export function TimelineView({
               const isLowerBetter = /hba1c|ldl|glucose|cholesterol|creatinine/i.test(
                 activeTrend.metric
               );
-              const barColors = ["#CFE2DA", "#BBD6CB", "#9CC2B3", "#67A491", "var(--nx-accent)"];
+              const barColors = [
+                "var(--nx-surface-sunken)",
+                "var(--nx-accent-soft)",
+                "var(--nx-accent-border)",
+                "var(--nx-accent-bright)",
+                "var(--nx-accent)",
+              ];
 
               return (
                 <div className="space-y-2">
@@ -268,7 +274,7 @@ export function TimelineView({
 
         {/* Emergency Summary Card */}
         <div
-          className="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-3 shadow-xs"
+          className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 space-y-3 shadow-xs"
           data-testid="insights-emergency-card"
         >
           <div className="flex items-center gap-2">
@@ -325,7 +331,7 @@ export function TimelineView({
 
         {/* Needs Attention Card */}
         <div
-          className="bg-white border border-[#E2E8F0] rounded-2xl p-4 space-y-2.5 shadow-xs"
+          className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 space-y-2.5 shadow-xs"
           data-testid="insights-attention-card"
         >
           <h3 className="text-sm font-bold text-[var(--nx-ink)] m-0 flex items-center gap-1.5">

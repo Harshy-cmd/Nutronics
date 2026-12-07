@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   HeartPulse,
@@ -9,6 +10,8 @@ import {
   ArrowRight,
   Utensils,
   Plus,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { api } from "../api";
 import { Stat } from "../components/Stat";
@@ -16,6 +19,12 @@ import { Card } from "../components/Card";
 import { Badge } from "../components/Badge";
 import { QuickLinks } from "../components/QuickLinks";
 import { AdherenceOverview } from "../components/AdherenceOverview";
+import {
+  AnimatedContent,
+  BlurText,
+  ClickSpark,
+  DotGridBackground,
+} from "@/components/motion";
 
 export function PatientDashboard({
   data,
@@ -26,15 +35,64 @@ export function PatientDashboard({
   refresh: () => void;
   notify: (s: string) => void;
 }) {
-  const submit = async (path: string, method = "POST", body: any = {}) => {
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(
+    null
+  );
+
+  const submit = async (path: string, method = "POST", body: any = {}, label?: string) => {
     try {
       await api(path, { method, body: JSON.stringify(body) });
+      const msg = label ? `${label} updated` : "Saved successfully";
+      setFeedback({ kind: "success", text: msg });
       notify("Saved successfully");
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const msg = (e as Error).message || "Unable to save change right now.";
+      setFeedback({ kind: "error", text: msg });
+      notify(msg);
     }
   };
+
+  if (!data) {
+    return (
+      <div className="nx-patient-overview">
+        <DotGridBackground className="nx-dotgrid-layer" opacity={0.11} style={{ zIndex: 0 }} />
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="patient-home-skeleton"
+        >
+          <span className="sr-only">Loading your overview…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-4 w-32" />
+            <div className="nx-skeleton-block h-9 w-72 max-w-full" />
+            <div className="nx-skeleton-block h-4 w-64 max-w-full" />
+          </div>
+          <div className="stat-grid">
+            {[0, 1, 2].map((i) => (
+              <div className="nx-skeleton-panel" key={i}>
+                <div className="nx-skeleton-block h-4 w-24" />
+                <div className="nx-skeleton-block h-7 w-28" />
+                <div className="nx-skeleton-block h-3 w-36" />
+              </div>
+            ))}
+          </div>
+          <div className="dashboard-grid">
+            <div className="nx-skeleton-panel min-h-[220px]">
+              <div className="nx-skeleton-block h-5 w-48" />
+              <div className="nx-skeleton-block h-36 w-full" />
+            </div>
+            <div className="nx-skeleton-panel min-h-[220px]">
+              <div className="nx-skeleton-block h-5 w-44" />
+              <div className="nx-skeleton-block h-12 w-full" />
+              <div className="nx-skeleton-block h-12 w-full" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const reminders = data?.reminders || [];
   const meals = data?.meals || [];
@@ -42,10 +100,12 @@ export function PatientDashboard({
 
   return (
     <div className="nx-patient-overview">
+      <DotGridBackground className="nx-dotgrid-layer" opacity={0.11} style={{ zIndex: 0 }} />
+
       <div className="page-heading nx-editorial-header">
         <div>
           <div className="eyebrow">01 · DAILY OVERVIEW</div>
-          <h1>A calm rhythm for today</h1>
+          <BlurText as="h1" text="A calm rhythm for today" />
           <p>Your meals, reminders, and hydration tracked in one place.</p>
         </div>
         <div className="today-pill">
@@ -53,6 +113,44 @@ export function PatientDashboard({
           <span>{remainingReminders === 0 && reminders.length > 0 ? "All tasks checked off" : `${remainingReminders} scheduled today`}</span>
         </div>
       </div>
+
+      {feedback && (
+        <div
+          className={`nx-inline-feedback ${feedback.kind === "error" ? "is-error" : "is-success"}`}
+          role={feedback.kind === "error" ? "alert" : "status"}
+          data-testid="patient-home-feedback"
+        >
+          <span className="inline-flex items-center gap-2">
+            {feedback.kind === "error" ? (
+              <AlertCircle size={16} aria-hidden="true" />
+            ) : (
+              <Check size={16} aria-hidden="true" />
+            )}
+            <span>{feedback.text}</span>
+          </span>
+          <div className="flex items-center gap-2">
+            {feedback.kind === "error" && (
+              <button
+                type="button"
+                className="button outline small"
+                onClick={() => {
+                  setFeedback(null);
+                  refresh();
+                }}
+              >
+                <RefreshCw size={13} aria-hidden="true" /> Refresh
+              </button>
+            )}
+            <button
+              type="button"
+              className="button subtle small"
+              onClick={() => setFeedback(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="stat-grid">
         <Stat
@@ -118,9 +216,12 @@ export function PatientDashboard({
                     }
                     aria-pressed={Boolean(r.done)}
                     onClick={() =>
-                      submit(`/patient/reminders/${r.id}`, "PATCH", {
-                        done: !r.done,
-                      })
+                      submit(
+                        `/patient/reminders/${r.id}`,
+                        "PATCH",
+                        { done: !r.done },
+                        r.label
+                      )
                     }
                   >
                     {r.done ? <Check size={15} /> : null}
@@ -138,17 +239,19 @@ export function PatientDashboard({
           ) : (
             <div className="empty-state-card">
               <p>No reminders scheduled for today yet.</p>
-              <Link
-                className="button small primary"
-                to="/patient/reminders"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                <Plus size={14} /> Add a reminder
-              </Link>
+              <ClickSpark>
+                <Link
+                  className="button small primary"
+                  to="/patient/reminders"
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 6,
+                  }}
+                >
+                  <Plus size={14} /> Add a reminder
+                </Link>
+              </ClickSpark>
             </div>
           )}
           <Link className="inline-link" to="/patient/reminders">
@@ -186,17 +289,19 @@ export function PatientDashboard({
         ) : (
           <div className="empty-state-card">
             <p>No meals scheduled for today yet.</p>
-            <Link
-              className="button small primary"
-              to="/patient/diet"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-              }}
-            >
-              <Utensils size={14} /> View 7-day diet plan
-            </Link>
+            <ClickSpark>
+              <Link
+                className="button small primary"
+                to="/patient/diet"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <Utensils size={14} /> View 7-day diet plan
+              </Link>
+            </ClickSpark>
           </div>
         )}
         <div style={{ marginTop: 14 }}>
@@ -206,7 +311,9 @@ export function PatientDashboard({
         </div>
       </Card>
 
-      <QuickLinks />
+      <AnimatedContent direction="vertical" distance={10} duration={0.25}>
+        <QuickLinks />
+      </AnimatedContent>
     </div>
   );
 }

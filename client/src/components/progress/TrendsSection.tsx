@@ -211,7 +211,7 @@ export function TrendsSection({
 
   return (
     <section
-      className="bg-white border border-[#E2E8F0] rounded-2xl p-4 sm:p-6 space-y-5 shadow-xs"
+      className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 sm:p-6 space-y-5 shadow-xs"
       data-testid="trends-section"
     >
       {/* Header + Range Switcher */}
@@ -312,9 +312,9 @@ export function TrendsSection({
                 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--nx-border)" />
-                <XAxis dataKey="shortDate" tick={{ fontSize: 11, fill: "#64748B" }} />
+                <XAxis dataKey="shortDate" tick={{ fontSize: 11, fill: "var(--nx-ink-muted)" }} />
                 <YAxis
-                  tick={{ fontSize: 11, fill: "#64748B" }}
+                  tick={{ fontSize: 11, fill: "var(--nx-ink-muted)" }}
                   width={60}
                   unit={` ${unitLabel}`}
                   domain={["auto", "auto"]}
@@ -447,7 +447,7 @@ export function TrendsSection({
       </div>
 
       {/* Plain-Language Insights + Edit Targets */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 bg-[#F4FAF7] border border-[#DCEEE6] rounded-xl p-4">
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 bg-[var(--nx-accent-soft)] border border-[var(--nx-accent-border)] rounded-xl p-4">
         <div className="space-y-1.5">
           <div className="text-xs font-bold text-[var(--nx-accent)] flex items-center gap-1.5">
             <Sparkles size={14} aria-hidden="true" />

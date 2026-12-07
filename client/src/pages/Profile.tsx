@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { api, apiBlob } from "../api";
 import { DISCLAIMER } from "../constants";
+import { AnimatedContent, BlurText, ClickSpark } from "@/components/motion";
 
 const COMMON_CONDITIONS = [
   "DIABETES",
@@ -139,6 +140,7 @@ export function Profile({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [requestingDeletion, setRequestingDeletion] = useState(false);
   const [showAllActivity, setShowAllActivity] = useState(false);
+  const [profileSuccess, setProfileSuccess] = useState<string | null>(null);
 
   const contactNameInputRef = useRef<HTMLInputElement>(null);
 
@@ -261,6 +263,7 @@ export function Profile({
       });
       setConditions(nextConditions);
       setConditionInput("");
+      setProfileSuccess("Health profile updated.");
       notify("Profile updated");
       refresh();
     } catch (err) {
@@ -324,6 +327,7 @@ export function Profile({
       setContactPhone("");
       setContactRel("Family");
       setShowAddContact(false);
+      setProfileSuccess("Emergency contact added.");
       notify("Emergency contact added");
       refresh();
     } catch (err) {
@@ -389,6 +393,7 @@ export function Profile({
     try {
       await api("/patient/deletion-request", { method: "POST", body: "{}" });
       setShowDeleteConfirm(false);
+      setProfileSuccess("Account deletion request recorded.");
       notify("Account deletion request recorded");
       refresh();
     } catch (err) {
@@ -402,8 +407,23 @@ export function Profile({
   if (!user) {
     return (
       <div className="prof-page">
-        <div className="diet-loading-card" role="status" aria-live="polite" data-testid="profile-loading">
-          Loading your profile &amp; settings…
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="profile-loading"
+        >
+          <span className="sr-only">Loading your profile &amp; settings…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-8 w-52" />
+            <div className="nx-skeleton-block h-4 w-80 max-w-full" />
+          </div>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-24 w-full" />
+          </div>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-40 w-full" />
+          </div>
         </div>
         <p className="disclaimer">{DISCLAIMER}</p>
       </div>
@@ -429,7 +449,7 @@ export function Profile({
     <div className="prof-page">
       <header className="prof-header">
         <div>
-          <h1 className="prof-title">Profile &amp; settings</h1>
+          <BlurText as="h1" text="Profile & settings" className="prof-title" />
           <p className="prof-subtitle">
             {user.email || "Patient account"} · Manage your care profile, emergency contacts, and data
           </p>
@@ -460,6 +480,27 @@ export function Profile({
         </span>
       </div>
 
+      {profileSuccess && (
+        <div
+          className="nx-inline-feedback is-success"
+          role="status"
+          data-testid="profile-success-banner"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Check size={16} aria-hidden="true" />
+            <span>{profileSuccess}</span>
+          </span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setProfileSuccess(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <AnimatedContent direction="vertical" distance={10} duration={0.25}>
       <section className="prof-hero-card" aria-label="Patient profile overview">
         <div className="prof-hero-avatar" aria-hidden="true">
           {getInitials(displayName)}
@@ -509,6 +550,7 @@ export function Profile({
           </button>
         </div>
       </section>
+      </AnimatedContent>
 
       <div className="prof-layout">
         <div className="prof-main">
@@ -655,14 +697,16 @@ export function Profile({
                       <RotateCcw size={14} aria-hidden="true" /> Discard
                     </button>
                   )}
-                  <button
-                    type="submit"
-                    className="button primary prof-btn-primary"
-                    disabled={savingProfile}
-                  >
-                    <Check size={15} aria-hidden="true" />
-                    {savingProfile ? "Saving…" : "Save profile"}
-                  </button>
+                  <ClickSpark>
+                    <button
+                      type="submit"
+                      className="button primary prof-btn-primary"
+                      disabled={savingProfile}
+                    >
+                      <Check size={15} aria-hidden="true" />
+                      {savingProfile ? "Saving…" : "Save profile"}
+                    </button>
+                  </ClickSpark>
                 </div>
               </div>
             </form>
@@ -729,18 +773,22 @@ export function Profile({
                 ))}
               </div>
             ) : (
-              <div className="empty-state-card prof-empty-box">
-                <Heart size={28} aria-hidden="true" />
-                <b>No emergency contacts added yet</b>
-                <p>Add a family member or caregiver so they appear in your SOS Emergency sheet.</p>
-                <button
-                  type="button"
-                  className="button primary"
-                  onClick={() => setShowAddContact(true)}
-                >
-                  <Plus size={15} aria-hidden="true" /> Add first contact
-                </button>
-              </div>
+              <AnimatedContent direction="vertical" distance={10} duration={0.25}>
+                <div className="empty-state-card prof-empty-box">
+                  <Heart size={28} aria-hidden="true" />
+                  <b>No emergency contacts added yet</b>
+                  <p>Add a family member or caregiver so they appear in your SOS Emergency sheet.</p>
+                  <ClickSpark>
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={() => setShowAddContact(true)}
+                    >
+                      <Plus size={15} aria-hidden="true" /> Add first contact
+                    </button>
+                  </ClickSpark>
+                </div>
+              </AnimatedContent>
             )}
           </section>
 

@@ -28,7 +28,7 @@
 - **Atelier Clinical Design System & Dual-Theme Parity**: Unified design language centered on **Burgundy Wine (`#5B0F18`)**, **Soft Cream (`#F8F1E7`)**, and **Deep Black (`#0B0B0B`)**, featuring self-hosted `Erode` (display) and `Sentient` (body/UI) variable fonts alongside full **Light, Dark, and High-Contrast** mode support and `A / A+ / A++` text scaling.
 - **Interactive Clinical Telemetry (Doctor Portal)**: Upgraded `Patient clinical detail` with live, hover-inspectable SVG spline `AreaChart` visualizations (Adherence, Blood Pressure, Glucose with normal-range shading), `7D / 14D / 30D` window switching, and interactive weekly nutrition `StackedBarChart` controls (`Zoomed view` / `Limit scale` and day-level click readouts).
 - **Unified 1-Click Notification & Messaging Menus**: Functional notification popovers across **Patient, Doctor, and Admin** portals with unread indicators, category filters (`All`, `Messages`, `Reminders` / `SOS & Alerts`), direct 1-click navigation to AI messages, pending clinical reviews, or patient dossiers, and read-state controls.
-- **Interactive Landing Stage & Portal Polish**: Interactive daily adherence preview directly on the landing hero, consolidated role-isolated navigation chrome, custom SVG `BrandMark` identity, and normalized `inline-flex` alignment for icons, avatars, and status badges across all portals.
+- **Stitch Clinical Nutrition Landing Page & Portal Polish**: Rebuilt the public landing experience in `Landing.tsx` from the Nutronics Clinical Nutrition Platform design with `Newsreader` + `Inter` + `JetBrains Mono` typography, Light/Dark theme parity, a 3D-tilt interactive hero preview (`Reminders` / `AI + Doctor` tabs and role demo switcher), a 6-card Care Suite bento grid with live 7-day meal heatmap filters, a burgundy scroll-drawn timeline, and role-isolated workspace cards.
 - **Auth & Cloud Sync Upgrades**: Added optional **Firebase / Google Auth** sign-in flows, transactional SMTP email support (password reset & staff email-link OTP), and optional **Supabase** synchronization for user records and encrypted health storage.
 
 ---
@@ -117,7 +117,7 @@ npm run dev
 | **Backend** | Node.js (>=22.5), Express 4, TypeScript, Zod, bcryptjs, jsonwebtoken, google-auth-library, `@google/genai`, Sharp, Heic-Convert, Nodemailer, Multer |
 | **Database & Data** | Native `node:sqlite` (WAL mode), optional Supabase sync, ICMR-NIN IFCT 2017 (542 foods + 16 dishes), USDA FoodData Central, openFDA |
 | **Auth & Security** | Dual-token rotation (15m JWT + 7d `httpOnly` refresh cookie), single-flight refresh mutex, SHA-256 token hashing, IP rate limiting, strict role guards |
-| **Testing** | Vitest 5 (`happy-dom`), 17 frontend test suites (123 unit & component tests) |
+| **Testing** | Vitest 5 (`happy-dom`), 17 frontend test suites (131 unit & component tests) |
 
 ---
 

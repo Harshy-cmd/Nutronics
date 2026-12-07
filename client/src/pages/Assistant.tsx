@@ -13,7 +13,6 @@ import {
   Pill,
   GlassWater,
   Camera,
-  Mic,
   Star,
 } from "lucide-react";
 import { api } from "../api";
@@ -22,6 +21,8 @@ import { TagPill } from "../components/TagPill";
 import { CareTeamNotice } from "../components/CareTeamNotice";
 import { EmergencyCard } from "../components/EmergencyCard";
 import { ConsentModal } from "../components/ConsentModal";
+import { LatticeLoader } from "../components/LatticeLoader";
+import { VoicePill, type VoicePillStopReason } from "../components/VoicePill";
 import { useConsent } from "../hooks/useConsent";
 import { getAssistantStrings } from "../i18n/assistantStrings";
 import { DISCLAIMER } from "../constants";
@@ -32,6 +33,13 @@ import {
   type ReviewState,
   type TrustLabel,
 } from "../types";
+import {
+  AnimatedContent,
+  BlurText,
+  ClickSpark,
+  GlassSurface,
+  SpotlightCard,
+} from "@/components/motion";
 
 export interface SwapComparisonData {
   title: string;
@@ -167,22 +175,22 @@ function StarterIcon({ type }: { type: StarterPromptCard["icon"] }) {
 
 function SwapComparisonCard({ data }: { data: SwapComparisonData }) {
   return (
-    <div className="bg-white border border-[#E2E8F0] rounded-xl p-4 my-2 shadow-sm">
+    <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-xl p-4 my-2 shadow-sm">
       <div className="font-semibold text-sm text-[var(--nx-accent)] mb-3">
         {data.title}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="bg-[#F8FAFC] border border-slate-100 rounded-lg p-3 space-y-1.5">
-          <div className="text-xs font-semibold text-slate-700">
+        <div className="bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-lg p-3 space-y-1.5">
+          <div className="text-xs font-semibold text-[var(--nx-ink)]">
             {data.currentLabel}
           </div>
-          <ul className="text-xs text-slate-600 space-y-1 list-disc list-inside m-0 p-0">
+          <ul className="text-xs text-[var(--nx-ink-muted)] space-y-1 list-disc list-inside m-0 p-0">
             {data.currentBullets.map((b) => (
               <li key={b}>{b}</li>
             ))}
           </ul>
         </div>
-        <div className="bg-[#F0FDF4] border border-teal-200 rounded-lg p-3 space-y-1.5">
+        <div className="bg-[var(--nx-success-soft)] border border-[var(--nx-success-border)] rounded-lg p-3 space-y-1.5">
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
             <Star size={11} className="fill-[var(--nx-accent)]" aria-hidden="true" />
             Recommended
@@ -190,7 +198,7 @@ function SwapComparisonCard({ data }: { data: SwapComparisonData }) {
           <div className="text-xs font-semibold text-[var(--nx-accent)]">
             {data.recommendedLabel}
           </div>
-          <ul className="text-xs text-slate-700 space-y-1 list-disc list-inside m-0 p-0">
+          <ul className="text-xs text-[var(--nx-ink-secondary)] space-y-1 list-disc list-inside m-0 p-0">
             {data.recommendedBullets.map((b) => (
               <li key={b}>{b}</li>
             ))}
@@ -198,8 +206,8 @@ function SwapComparisonCard({ data }: { data: SwapComparisonData }) {
         </div>
       </div>
       {data.tip && (
-        <div className="mt-3 bg-[#F8FAFC] border border-slate-100 rounded-lg px-3 py-2 text-xs text-slate-600">
-          <span className="font-semibold text-slate-700">Tip: </span>
+        <div className="mt-3 bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-lg px-3 py-2 text-xs text-[var(--nx-ink-muted)]">
+          <span className="font-semibold text-[var(--nx-ink)]">Tip: </span>
           {data.tip}
         </div>
       )}
@@ -228,9 +236,12 @@ export function Assistant({
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyGroups, setHistoryGroups] = useState<HistoryConversationGroup[]>([]);
   const [viewingHistory, setViewingHistory] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const feedEndRef = useRef<HTMLDivElement>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort: () => void } | null>(null);
+  const voiceBaseQuestionRef = useRef<string>("");
   const userLang = data?.user?.settings?.language;
   const firstName =
     typeof data?.user?.name === "string" && data.user.name.trim()
@@ -286,6 +297,7 @@ export function Assistant({
     setHistoryOpen(false);
     setQuestion("");
     setSuggestions(STARTER_SUGGESTIONS);
+    setStatusFeedback("Started a fresh conversation.");
     setAnnouncement("Started a new chat");
     setTimeout(() => {
       inputRef.current?.focus();
@@ -402,6 +414,91 @@ export function Assistant({
 
   const remainingChars = 2000 - question.length;
 
+  const handleStartVoice = () => {
+    voiceBaseQuestionRef.current = question;
+    setComposerHint("Listening… speak your question or slide left to cancel.");
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: { results: ArrayLike<{ 0: { transcript: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+        abort: () => void;
+      };
+    };
+
+    const SpeechCtor = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      return;
+    }
+
+    try {
+      const rec = new SpeechCtor();
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.lang = userLang === "hi" ? "hi-IN" : userLang === "kn" ? "kn-IN" : "en-IN";
+      rec.onresult = (ev) => {
+        const spoken = Array.from(ev.results)
+          .map((r) => r[0]?.transcript || "")
+          .join(" ")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (!spoken) return;
+        const base = voiceBaseQuestionRef.current.trim();
+        setQuestion(base ? `${base} ${spoken}` : spoken);
+      };
+      rec.onerror = () => {
+        recognitionRef.current = null;
+      };
+      rec.start();
+      recognitionRef.current = rec;
+    } catch {
+      recognitionRef.current = null;
+    }
+  };
+
+  const handleStopVoice = ({ reason }: { reason: VoicePillStopReason; duration: number }) => {
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      try {
+        if (reason === "cancel") rec.abort();
+        else rec.stop();
+      } catch {}
+    }
+
+    if (reason === "cancel") {
+      setQuestion(voiceBaseQuestionRef.current);
+      setComposerHint("Voice input cancelled.");
+      return;
+    }
+    if (reason === "mic-denied") {
+      setComposerHint("Microphone access is blocked or unavailable — please allow mic permission or type below.");
+      return;
+    }
+    setComposerHint((prev) =>
+      prev && prev.startsWith("Listening") ? null : prev,
+    );
+    inputRef.current?.focus();
+  };
+
+  const canCaptureMic =
+    typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getUserMedia === "function";
+
   return (
     <>
       {/* Step 3 Consent Modal */}
@@ -410,6 +507,7 @@ export function Assistant({
         consentData={consent.consentData}
         onAgree={async () => {
           await consent.grantConsent();
+          setStatusFeedback("AI personalized answers enabled.");
         }}
         onDecline={consent.declineConsent}
         loading={consent.loading}
@@ -431,11 +529,15 @@ export function Assistant({
 
       {/* Main Chat Window Workspace */}
       <section
-        className="flex flex-col bg-[var(--nx-surface-subtle)] border border-[#E2E8F0] rounded-2xl shadow-sm overflow-hidden min-h-[680px] w-full max-w-full min-w-0"
+        className="flex flex-col bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-2xl shadow-sm overflow-hidden min-h-[680px] w-full max-w-full min-w-0"
         data-testid="assistant-workspace"
       >
         {/* Top Workspace Bar: History, New Chat & Consent Status */}
-        <div className="px-4 sm:px-6 pt-4 pb-3 bg-white/80 backdrop-blur-sm border-b border-slate-100 space-y-3">
+        <div
+          className="px-4 sm:px-6 pt-4 pb-3 bg-[var(--nx-surface)] border-b border-[var(--nx-border)] space-y-3"
+          style={{ backgroundColor: "var(--nx-surface)", borderColor: "var(--nx-border)" }}
+          data-testid="assistant-top-bar"
+        >
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2">
               <button
@@ -443,7 +545,7 @@ export function Assistant({
                 onClick={handleToggleHistory}
                 aria-expanded={historyOpen}
                 data-testid="open-history-button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[var(--nx-accent)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] text-[var(--nx-ink)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] hover:text-[var(--nx-accent)] transition-colors"
               >
                 <History size={14} aria-hidden="true" />
                 History
@@ -452,13 +554,13 @@ export function Assistant({
                 type="button"
                 onClick={handleNewChat}
                 data-testid="new-chat-button"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 bg-white text-[var(--nx-accent)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-[var(--nx-border)] bg-[var(--nx-surface-subtle)] text-[var(--nx-ink)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] hover:text-[var(--nx-accent)] transition-colors"
               >
                 <Plus size={14} aria-hidden="true" />
                 New chat
               </button>
               {viewingHistory && (
-                <span className="text-[11px] font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-full">
+                <span className="text-[11px] font-medium text-[var(--nx-ink-secondary)] bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] px-2.5 py-1 rounded-full">
                   Viewing past conversation (read-only)
                 </span>
               )}
@@ -467,7 +569,7 @@ export function Assistant({
             {/* Consent Granted Status Strip with Revocation Option */}
             {consent.isGranted && (
               <div className="consent-status-strip flex items-center gap-2 text-xs flex-wrap">
-                <span className="inline-flex items-center gap-1.5 text-[var(--nx-accent)] font-medium bg-[var(--nx-accent-soft)] px-2.5 py-1 rounded-full">
+                <span className="inline-flex items-center gap-1.5 text-[var(--nx-accent)] font-medium bg-[var(--nx-accent-soft)] border border-[var(--nx-accent-border)] px-2.5 py-1 rounded-full">
                   <ShieldCheck size={14} aria-hidden="true" />
                   <span>{strings.consentBadgeGranted}</span>
                 </span>
@@ -475,16 +577,16 @@ export function Assistant({
                   <button
                     type="button"
                     onClick={() => setConfirmWithdraw(true)}
-                    className="text-xs text-slate-500 hover:text-red-700 underline focus-visible:ring-2 focus-visible:ring-teal-600 rounded px-1"
+                    className="text-xs text-[var(--nx-ink-muted)] hover:text-[var(--nx-sos)] underline focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] rounded px-1 transition-colors"
                   >
                     {strings.withdrawConsentButton}
                   </button>
                 ) : (
                   <div
-                    className="flex items-center gap-2 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg flex-wrap"
+                    className="flex items-center gap-2 bg-[var(--nx-warning-soft)] border border-[var(--nx-warning-border)] px-2.5 py-1.5 rounded-lg flex-wrap"
                     role="alert"
                   >
-                    <span className="text-amber-900 font-medium text-[11px]">
+                    <span className="text-[var(--nx-warning)] font-medium text-[11px]">
                       {strings.withdrawConfirmPrompt}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -495,7 +597,7 @@ export function Assistant({
                           await consent.withdrawConsent();
                           setConfirmWithdraw(false);
                         }}
-                        className="text-[11px] py-1 px-2.5 bg-red-600 hover:bg-red-700 text-white rounded font-bold"
+                        className="text-[11px] py-1 px-2.5 bg-[var(--nx-sos)] hover:bg-[var(--nx-sos-hover)] text-white rounded font-bold"
                       >
                         {consent.saving
                           ? strings.withdrawingButton
@@ -505,7 +607,7 @@ export function Assistant({
                         type="button"
                         disabled={consent.saving}
                         onClick={() => setConfirmWithdraw(false)}
-                        className="text-[11px] py-1 px-2 rounded bg-white border border-slate-200 text-slate-700 font-medium"
+                        className="text-[11px] py-1 px-2 rounded bg-[var(--nx-surface)] border border-[var(--nx-border)] text-[var(--nx-ink)] font-medium"
                       >
                         {strings.withdrawConfirmCancel}
                       </button>
@@ -532,7 +634,7 @@ export function Assistant({
                 <strong className="font-semibold">
                   A little clarity, whenever you need it.
                 </strong>{" "}
-                <span className="text-[#1b5e4e]">
+                <span className="text-[var(--nx-ink-secondary)]">
                   Ask about foods, meal swaps, or medication timing. New guidance
                   may need your doctor&apos;s review.
                 </span>
@@ -552,14 +654,14 @@ export function Assistant({
           {/* Persistent AI-Off Banner (when declined/revoked) */}
           {consent.showAiOffBanner && (
             <div
-              className="ai-off-banner p-3.5 rounded-xl bg-slate-100 border border-slate-300 text-slate-800 flex items-center justify-between gap-3 flex-wrap"
+              className="ai-off-banner p-3.5 rounded-xl bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] text-[var(--nx-ink)] flex items-center justify-between gap-3 flex-wrap"
               role="status"
               data-testid="ai-off-banner"
             >
               <div className="flex items-center gap-2.5">
                 <Info
                   size={18}
-                  className="text-slate-600 shrink-0"
+                  className="text-[var(--nx-ink-muted)] shrink-0"
                   aria-hidden="true"
                 />
                 <p className="text-xs sm:text-sm font-medium m-0">
@@ -569,96 +671,122 @@ export function Assistant({
               <button
                 type="button"
                 onClick={consent.openModal}
-                className="text-xs py-1.5 px-3 rounded-lg bg-[var(--nx-accent)] text-white hover:bg-[var(--nx-accent-hover)] font-semibold whitespace-nowrap transition-colors"
+                className="text-xs py-1.5 px-3 rounded-lg bg-[var(--nx-accent)] text-[var(--nx-on-accent)] hover:bg-[var(--nx-accent-hover)] font-semibold whitespace-nowrap transition-colors"
               >
                 {strings.turnOnAiButton}
               </button>
             </div>
           )}
 
+          {statusFeedback && (
+            <div
+              className="nx-inline-feedback is-success !mb-0"
+              role="status"
+              data-testid="assistant-status-feedback"
+            >
+              <span>{statusFeedback}</span>
+              <button
+                type="button"
+                onClick={() => setStatusFeedback(null)}
+                className="text-xs underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {/* Lazy History Drawer / Panel */}
           {historyOpen && (
-            <div
-              className="p-3.5 rounded-xl border border-slate-200 bg-white shadow-sm space-y-2"
-              data-testid="history-panel"
-            >
-              <div className="flex items-center justify-between">
-                <b className="text-xs text-slate-800">Past conversations</b>
-                <button
-                  type="button"
-                  aria-label="Close history"
-                  onClick={() => setHistoryOpen(false)}
-                  className="text-slate-500 hover:text-slate-800 p-1 rounded"
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </div>
-
-              {historyLoading && (
-                <div
-                  className="flex items-center gap-2 text-xs text-slate-600 py-2"
-                  role="status"
-                >
-                  <Loader2
-                    size={14}
-                    className="animate-spin"
-                    aria-hidden="true"
-                  />
-                  <span>Loading past chats…</span>
-                </div>
-              )}
-
-              {!historyLoading && historyError && (
-                <div
-                  className="flex items-center justify-between gap-2 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg p-2"
-                  role="alert"
-                >
-                  <span>{historyError}</span>
+            <GlassSurface blur={10} backgroundOpacity={0.92} borderRadius={14}>
+              <div
+                className="p-3.5 space-y-2"
+                data-testid="history-panel"
+              >
+                <div className="flex items-center justify-between">
+                  <b className="text-xs text-[var(--nx-ink)]">Past conversations</b>
                   <button
                     type="button"
-                    onClick={() => void fetchHistoryOnDemand()}
-                    className="underline font-semibold"
+                    aria-label="Close history"
+                    onClick={() => setHistoryOpen(false)}
+                    className="text-[var(--nx-ink-muted)] hover:text-[var(--nx-ink)] p-1 rounded"
                   >
-                    Retry
+                    <X size={14} aria-hidden="true" />
                   </button>
                 </div>
-              )}
 
-              {!historyLoading && !historyError && historyGroups.length === 0 && (
-                <p
-                  className="text-xs text-slate-500 py-2 m-0"
-                  data-testid="history-empty"
-                >
-                  No past chats yet
-                </p>
-              )}
-
-              {!historyLoading && !historyError && historyGroups.length > 0 && (
-                <div className="space-y-2 max-h-56 overflow-y-auto">
-                  {historyGroups.map((group) => (
-                    <div key={group.id} className="space-y-1">
-                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-1">
-                        {group.dateLabel}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleOpenHistoryGroup(group)}
-                        data-testid="history-group-item"
-                        className="w-full text-left p-2.5 rounded-lg bg-[var(--nx-surface-subtle)] border border-slate-200 hover:border-[var(--nx-accent)] transition-colors flex items-center justify-between gap-2"
-                      >
-                        <span className="text-xs font-medium text-slate-800 truncate">
-                          {group.title}
-                        </span>
-                        <span className="text-[11px] text-slate-500 shrink-0">
-                          {group.messages.length}{" "}
-                          {group.messages.length === 1 ? "turn" : "turns"}
-                        </span>
-                      </button>
+                {historyLoading && (
+                  <div className="space-y-2 py-2" data-testid="history-skeleton">
+                    <div className="flex items-center gap-2 text-xs text-[var(--nx-ink-muted)]">
+                      <LatticeLoader
+                        label="Loading past chats"
+                        status="working"
+                        pattern="orbit"
+                        grid={3}
+                        shape="round"
+                        color="var(--nx-accent)"
+                        cellSize={4}
+                        gap={2}
+                        fontSize={12}
+                        showTimer={false}
+                      />
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
+                    <div className="nx-skeleton-block h-8 w-full" />
+                    <div className="nx-skeleton-block h-8 w-4/5" />
+                  </div>
+                )}
+
+                {!historyLoading && historyError && (
+                  <div
+                    className="flex items-center justify-between gap-2 text-xs text-[var(--nx-sos)] bg-[var(--nx-sos-soft)] border border-[var(--nx-sos-border)] rounded-lg p-2"
+                    role="alert"
+                  >
+                    <span>{historyError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void fetchHistoryOnDemand()}
+                      className="underline font-semibold"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+
+                {!historyLoading && !historyError && historyGroups.length === 0 && (
+                  <p
+                    className="text-xs text-[var(--nx-ink-muted)] py-2 m-0"
+                    data-testid="history-empty"
+                  >
+                    No past chats yet
+                  </p>
+                )}
+
+                {!historyLoading && !historyError && historyGroups.length > 0 && (
+                  <div className="space-y-2 max-h-56 overflow-y-auto">
+                    {historyGroups.map((group) => (
+                      <div key={group.id} className="space-y-1">
+                        <div className="text-[10px] font-bold uppercase tracking-wider text-[var(--nx-ink-muted)] px-1">
+                          {group.dateLabel}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenHistoryGroup(group)}
+                          data-testid="history-group-item"
+                          className="w-full text-left p-2.5 rounded-lg bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] transition-colors flex items-center justify-between gap-2"
+                        >
+                          <span className="text-xs font-medium text-[var(--nx-ink)] truncate">
+                            {group.title}
+                          </span>
+                          <span className="text-[11px] text-[var(--nx-ink-muted)] shrink-0">
+                            {group.messages.length}{" "}
+                            {group.messages.length === 1 ? "turn" : "turns"}
+                          </span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </GlassSurface>
           )}
         </div>
 
@@ -675,59 +803,72 @@ export function Assistant({
             >
               {/* Glowing Mint Avatar Illustration */}
               <div className="relative mb-5">
-                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[var(--nx-accent-soft)] to-[#d2eee2] border border-[var(--nx-accent-border)]/40 shadow-sm flex items-center justify-center">
-                  <div className="w-11 h-11 rounded-2xl bg-[var(--nx-accent)] text-white flex items-center justify-center shadow-sm">
+                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[var(--nx-accent-soft)] to-[var(--nx-surface-sunken)] border border-[var(--nx-accent-border)]/40 shadow-sm flex items-center justify-center">
+                  <div className="w-11 h-11 rounded-2xl bg-[var(--nx-accent)] text-[var(--nx-on-accent)] flex items-center justify-center shadow-sm">
                     <Sparkles size={22} aria-hidden="true" />
                   </div>
                 </div>
                 <span
-                  className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-white border border-[var(--nx-accent-border)]/50 flex items-center justify-center text-[var(--nx-accent)] shadow-xs"
+                  className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-[var(--nx-surface)] border border-[var(--nx-accent-border)]/50 flex items-center justify-center text-[var(--nx-accent)] shadow-xs"
                   aria-hidden="true"
                 >
                   <Sparkles size={12} />
                 </span>
               </div>
 
-              <h2 className="text-2xl sm:text-3xl font-semibold text-[var(--nx-accent)] tracking-tight m-0">
-                {firstName
-                  ? `Hi ${firstName}, I'm Nutronics AI`
-                  : "Hi there, I'm Nutronics AI"}
-              </h2>
-              <p className="text-gray-500 text-sm max-w-xl mx-auto mt-2.5 mb-8 leading-relaxed">
+              <BlurText
+                as="h2"
+                text={
+                  firstName
+                    ? `Hi ${firstName}, I'm Nutronics AI`
+                    : "Hi there, I'm Nutronics AI"
+                }
+                className="text-2xl sm:text-3xl font-semibold text-[var(--nx-accent)] tracking-tight m-0 justify-center"
+              />
+              <p className="text-[var(--nx-ink-muted)] text-sm max-w-xl mx-auto mt-2.5 mb-8 leading-relaxed">
                 Ask about Indian foods, portion sizes, diabetes or
                 kidney-friendly swaps, hydration, and meal timing.
               </p>
 
               {/* Quick-Starter Prompt Cards (2x2 Grid) */}
               <div className="w-full" data-testid="suggestion-chips">
-                <div className="text-xs tracking-wider uppercase text-gray-400 font-semibold mb-3">
+                <div className="text-xs tracking-wider uppercase text-[var(--nx-ink-muted)] font-semibold mb-3">
                   Try asking about:
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-                  {WELCOME_STARTER_CARDS.map((card) => (
-                    <button
+                  {WELCOME_STARTER_CARDS.map((card, idx) => (
+                    <AnimatedContent
                       key={card.id}
-                      type="button"
-                      disabled={submitting || consent.isBlocked}
-                      onClick={() => {
-                        if (!submitting && !consent.isBlocked) {
-                          void handleSend(card.prompt);
-                        }
-                      }}
-                      className="bg-white border border-[#E2E8F0] rounded-xl p-4 hover:border-teal-500 hover:shadow-md transition-all cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed group"
+                      direction="vertical"
+                      distance={10}
+                      delay={idx * 0.04}
+                      duration={0.22}
                     >
-                      <div className="w-10 h-10 rounded-xl bg-[var(--nx-accent-soft)] flex items-center justify-center shrink-0 group-hover:bg-[var(--nx-accent-soft)] transition-colors">
-                        <StarterIcon type={card.icon} />
-                      </div>
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="text-sm font-semibold text-slate-800 leading-snug">
-                          {card.title}
-                        </div>
-                        <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
-                          {card.tag}
-                        </span>
-                      </div>
-                    </button>
+                      <SpotlightCard className="!p-0 !rounded-xl">
+                        <button
+                          type="button"
+                          disabled={submitting || consent.isBlocked}
+                          onClick={() => {
+                            if (!submitting && !consent.isBlocked) {
+                              void handleSend(card.prompt);
+                            }
+                          }}
+                          className="w-full bg-transparent border-0 rounded-xl p-4 hover:bg-[var(--nx-accent-soft)]/30 transition-all cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed group"
+                        >
+                          <div className="w-10 h-10 rounded-xl bg-[var(--nx-accent-soft)] flex items-center justify-center shrink-0 transition-colors">
+                            <StarterIcon type={card.icon} />
+                          </div>
+                          <div className="min-w-0 space-y-1.5">
+                            <div className="text-sm font-semibold text-[var(--nx-ink)] leading-snug">
+                              {card.title}
+                            </div>
+                            <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
+                              {card.tag}
+                            </span>
+                          </div>
+                        </button>
+                      </SpotlightCard>
+                    </AnimatedContent>
                   ))}
                 </div>
               </div>
@@ -748,7 +889,7 @@ export function Assistant({
                     {/* User Message (Right-aligned) */}
                     <div className="flex justify-end">
                       <div
-                        className="bg-[#E2F2ED] text-[var(--nx-accent)] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-relaxed max-w-[85%] sm:max-w-[70%] shadow-xs"
+                        className="bg-[var(--nx-accent-soft)] border border-[var(--nx-accent-border)] text-[var(--nx-ink)] rounded-2xl rounded-tr-sm px-4 py-3 text-sm leading-relaxed max-w-[85%] sm:max-w-[70%] shadow-xs"
                         style={{ whiteSpace: "pre-wrap" }}
                         data-testid="user-bubble"
                       >
@@ -759,20 +900,25 @@ export function Assistant({
                     {/* Pending Assistant Indicator */}
                     {m.isPending && (
                       <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-full bg-[var(--nx-accent)] text-white flex items-center justify-center shrink-0 mt-0.5">
+                        <div className="w-8 h-8 rounded-full bg-[var(--nx-accent)] text-[var(--nx-on-accent)] flex items-center justify-center shrink-0 mt-0.5">
                           <Sparkles size={15} aria-hidden="true" />
                         </div>
                         <div
-                          className="bg-white border border-[#E2E8F0] text-slate-600 px-4 py-3 rounded-2xl rounded-tl-sm text-sm flex items-center gap-2.5 shadow-xs"
-                          role="status"
+                          className="bg-[var(--nx-surface)] border border-[var(--nx-border)] text-[var(--nx-ink-muted)] px-4 py-3 rounded-2xl rounded-tl-sm text-sm flex items-center gap-2.5 shadow-xs"
                           data-testid="assistant-loading-indicator"
                         >
-                          <Loader2
-                            size={16}
-                            className="animate-spin text-[var(--nx-accent)] shrink-0"
-                            aria-hidden="true"
+                          <LatticeLoader
+                            label={strings.assistantLoading}
+                            status="working"
+                            pattern="orbit"
+                            grid={3}
+                            shape="round"
+                            color="var(--nx-accent)"
+                            cellSize={5}
+                            gap={2}
+                            fontSize={14}
+                            showTimer
                           />
-                          <span>{strings.assistantLoading}</span>
                         </div>
                       </div>
                     )}
@@ -791,7 +937,7 @@ export function Assistant({
                           <Sparkles size={15} aria-hidden="true" />
                         </div>
                         <div className="flex-1 min-w-0 space-y-2.5">
-                          <div className="text-xs text-slate-500 font-medium px-0.5">
+                          <div className="text-xs text-[var(--nx-ink-muted)] font-medium px-0.5">
                             <span className="text-[var(--nx-accent)] font-semibold">
                               Nutronics AI
                             </span>{" "}
@@ -799,7 +945,7 @@ export function Assistant({
                           </div>
 
                           <div
-                            className="bg-white border border-[#E2E8F0] text-slate-800 p-4 rounded-2xl rounded-tl-sm text-sm leading-relaxed space-y-3 shadow-xs"
+                            className="bg-[var(--nx-surface)] border border-[var(--nx-border)] text-[var(--nx-ink)] p-4 rounded-2xl rounded-tl-sm text-sm leading-relaxed space-y-3 shadow-xs"
                             data-testid="assistant-bubble"
                           >
                             <div
@@ -808,6 +954,18 @@ export function Assistant({
                             >
                               {m.answer}
                             </div>
+
+                            {m.isError && (
+                              <button
+                                type="button"
+                                disabled={submitting || consent.isBlocked}
+                                onClick={() => void handleSend(m.question)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-[var(--nx-accent-border)] bg-[var(--nx-accent-soft)] text-xs font-semibold text-[var(--nx-accent)]"
+                                data-testid="assistant-retry-button"
+                              >
+                                Retry question
+                              </button>
+                            )}
 
                             {m.swapComparison && (
                               <SwapComparisonCard data={m.swapComparison} />
@@ -860,7 +1018,7 @@ export function Assistant({
                                       void handleSend(suggestion);
                                     }
                                   }}
-                                  className="bg-white border border-[#E2E8F0] rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--nx-accent)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                  className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-full px-3.5 py-1.5 text-xs font-medium text-[var(--nx-accent)] hover:bg-[var(--nx-accent-soft)] hover:border-[var(--nx-accent-border)] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                   {suggestion}
                                 </button>
@@ -880,7 +1038,7 @@ export function Assistant({
 
         {/* Bottom Unified Chat Composer (Sticky) */}
         <div className="px-4 sm:px-8 pb-4 pt-2 bg-gradient-to-t from-[var(--nx-surface-subtle)] via-[var(--nx-surface-subtle)] to-transparent">
-          <div className="bg-white border border-[#E2E8F0] rounded-2xl shadow-lg p-2.5 max-w-3xl mx-auto w-full">
+          <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl shadow-lg p-2.5 max-w-3xl mx-auto w-full">
             {composerHint && (
               <div className="px-2 pb-1.5 text-[11px] text-[var(--nx-accent)] font-medium">
                 {composerHint}
@@ -898,23 +1056,23 @@ export function Assistant({
                       "Meal photo scanning will be available soon — type your food name for now."
                     )
                   }
-                  className="p-2 rounded-lg text-slate-500 hover:text-[var(--nx-accent)] hover:bg-slate-100 transition-colors"
+                  className="p-2 rounded-lg text-[var(--nx-ink-muted)] hover:text-[var(--nx-accent)] hover:bg-[var(--nx-surface-subtle)] transition-colors"
                 >
                   <Camera size={18} aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
+                <VoicePill
+                  size={34}
+                  shape="pill"
+                  background="#5B0F18"
+                  accentColor="#F8F1E7"
+                  iconColor="var(--nx-ink-muted)"
+                  reactive={canCaptureMic ? "mic" : "simulated"}
+                  disabled={submitting || consent.isBlocked}
+                  ariaLabel="Speak your question"
                   title="Speak"
-                  aria-label="Speak your question"
-                  onClick={() =>
-                    setComposerHint(
-                      "Voice input is coming soon — please type your question below."
-                    )
-                  }
-                  className="p-2 rounded-lg text-slate-500 hover:text-[var(--nx-accent)] hover:bg-slate-100 transition-colors"
-                >
-                  <Mic size={18} aria-hidden="true" />
-                </button>
+                  onStart={handleStartVoice}
+                  onStop={handleStopVoice}
+                />
               </div>
 
               {/* Central Input */}
@@ -944,7 +1102,7 @@ export function Assistant({
                 }
                 aria-label={strings.inputPlaceholder}
                 aria-describedby="char-counter"
-                className="flex-1 py-2 px-1 border-0 bg-transparent focus:outline-none text-sm text-slate-800 placeholder:text-slate-400 leading-relaxed resize-none max-h-32 disabled:text-slate-400"
+                className="flex-1 py-2 px-1 !border-0 !bg-transparent focus:outline-none text-sm text-[var(--nx-ink)] placeholder:text-[var(--nx-ink-muted)] leading-relaxed resize-none max-h-32 disabled:text-[var(--nx-ink-muted)]"
               />
 
               {/* Right Accessories: Counter & Send Button */}
@@ -953,36 +1111,38 @@ export function Assistant({
                   id="char-counter"
                   className={`text-[11px] tabular-nums ${
                     remainingChars < 100
-                      ? "text-amber-700 font-bold"
-                      : "text-slate-400"
+                      ? "text-[var(--nx-warning)] font-bold"
+                      : "text-[var(--nx-ink-muted)]"
                   }`}
                   aria-live="polite"
                 >
                   {question.length} / 2000
                 </span>
-                <button
-                  type="button"
-                  aria-label={strings.sendButtonLabel}
-                  onClick={() => void handleSend()}
-                  disabled={submitting || !question.trim() || consent.isBlocked}
-                  className="w-9 h-9 rounded-full bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-white flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
-                  data-testid="send-question-button"
-                >
-                  {submitting ? (
-                    <Loader2
-                      size={16}
-                      className="animate-spin"
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <ArrowRight size={16} aria-hidden="true" />
-                  )}
-                </button>
+                <ClickSpark>
+                  <button
+                    type="button"
+                    aria-label={strings.sendButtonLabel}
+                    onClick={() => void handleSend()}
+                    disabled={submitting || !question.trim() || consent.isBlocked}
+                    className="w-9 h-9 rounded-full bg-[var(--nx-accent)] hover:bg-[var(--nx-accent-hover)] text-[var(--nx-on-accent)] flex items-center justify-center shrink-0 disabled:opacity-40 disabled:cursor-not-allowed transition-colors shadow-xs"
+                    data-testid="send-question-button"
+                  >
+                    {submitting ? (
+                      <Loader2
+                        size={16}
+                        className="animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ArrowRight size={16} aria-hidden="true" />
+                    )}
+                  </button>
+                </ClickSpark>
               </div>
             </div>
           </div>
 
-          <p className="disclaimer text-xs text-gray-400 text-center mt-2 mb-0">
+          <p className="disclaimer text-xs text-[var(--nx-ink-muted)] text-center mt-2 mb-0">
             {DISCLAIMER}
           </p>
         </div>

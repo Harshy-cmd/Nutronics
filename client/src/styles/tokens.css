@@ -82,6 +82,8 @@
   --nx-accent-soft: #F5E5E7;
   --nx-accent-border: #DEC0C4;
   --nx-on-accent: #F8F1E7;
+  --nx-brand-stroke: #5B0F18;
+  --nx-brand-dot: #F47D84;
 
   /* Secondary Warm Accent */
   --nx-ochre: #8A5311;
@@ -125,12 +127,42 @@
   --nx-radius-control: 10px;
   --nx-radius-pill: 999px;
 
-  /* Motion */
+  /* Motion (150 / 250 / 400 / 700 ms + 2 easing curves) */
   --nx-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --nx-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --nx-duration-fast: 150ms;
-  --nx-duration-base: 240ms;
-  --nx-duration-slow: 380ms;
+  --nx-duration-base: 250ms;
+  --nx-duration-slow: 400ms;
+  --nx-duration-enter: 700ms;
+
+  /* Default & Patient Portal Accent Hue (Burgundy Wine) */
+  --nx-portal-accent: var(--nx-accent);
+  --nx-portal-accent-soft: var(--nx-accent-soft);
+  --nx-portal-accent-border: var(--nx-accent-border);
+
+  /* shadcn / Tailwind Semantic Token Bridge (derived strictly from --nx-*) */
+  --background: var(--nx-canvas);
+  --foreground: var(--nx-ink);
+  --card: var(--nx-surface);
+  --card-foreground: var(--nx-ink);
+  --popover: var(--nx-surface-elevated);
+  --popover-foreground: var(--nx-ink);
+  --primary: var(--nx-accent-fill);
+  --primary-foreground: var(--nx-on-accent);
+  --secondary: var(--nx-surface-subtle);
+  --secondary-foreground: var(--nx-ink-secondary);
+  --muted: var(--nx-surface-subtle);
+  --muted-foreground: var(--nx-ink-muted);
+  --accent: var(--nx-accent-soft);
+  --accent-foreground: var(--nx-accent);
+  --destructive: var(--nx-sos);
+  --destructive-foreground: #FFFFFF;
+  --success: var(--nx-success);
+  --warning: var(--nx-warning);
+  --border: var(--nx-border);
+  --input: var(--nx-border-strong);
+  --ring: var(--nx-accent);
+  --radius: var(--nx-radius-md);
 
   /* Legacy CSS variable bridges */
   --ink: var(--nx-ink);
@@ -182,6 +214,8 @@
   --nx-accent-soft: #2B1015;
   --nx-accent-border: #5E222B;
   --nx-on-accent: #F8F1E7;
+  --nx-brand-stroke: #F8F1E7;
+  --nx-brand-dot: #F08A9B;
 
   --nx-ochre: #EAB354;
   --nx-ochre-soft: #2B200E;
@@ -244,6 +278,25 @@
   --nx-ink-muted: #EFE5D8;
 }
 
+/* Portal-specific accent hues layered on the shared palette */
+.app-shell {
+  --nx-portal-accent: var(--nx-accent);
+  --nx-portal-accent-soft: var(--nx-accent-soft);
+  --nx-portal-accent-border: var(--nx-accent-border);
+}
+
+.app-shell.doc-shell {
+  --nx-portal-accent: var(--nx-info);
+  --nx-portal-accent-soft: var(--nx-info-soft);
+  --nx-portal-accent-border: var(--nx-info-border);
+}
+
+.app-shell.admin-shell {
+  --nx-portal-accent: var(--nx-ochre);
+  --nx-portal-accent-soft: var(--nx-ochre-soft);
+  --nx-portal-accent-border: var(--nx-warning-border);
+}
+
 /* Signature Editorial Pulse Rule */
 .nx-pulse-rule {
   display: flex;
@@ -261,6 +314,31 @@
 /* Tabular numerals everywhere data lives */
 .nx-num {
   font-variant-numeric: tabular-nums;
+}
+
+/* Smooth theme transitions (automatically suppressed under prefers-reduced-motion) */
+body,
+.app-shell,
+.sidebar,
+.topbar,
+.card,
+.nx-l-page,
+.nx-l-hero-band,
+.nx-l-facts-strip,
+.nx-l-cream-band,
+.nx-l-dark-band,
+.nx-l-cta-band,
+.nx-l-footer,
+.nx-l-preview-card,
+.nx-l-preview-panel,
+.nx-auth-shell,
+.nx-auth-card,
+.nx-auth-aside {
+  transition:
+    background-color 0.22s var(--nx-ease-out),
+    color 0.18s var(--nx-ease-out),
+    border-color 0.22s var(--nx-ease-out),
+    box-shadow 0.22s var(--nx-ease-out);
 }
 
 @media (prefers-reduced-motion: reduce) {

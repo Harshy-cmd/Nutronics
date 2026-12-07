@@ -120,7 +120,7 @@ export function RecordDetailPanel({
   if (!record) {
     return (
       <aside
-        className="hidden lg:flex flex-col items-center justify-center bg-white border border-[#E2E8F0] rounded-2xl p-6 text-center min-h-[420px] text-slate-500"
+        className="hidden lg:flex flex-col items-center justify-center bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-6 text-center min-h-[420px] text-[var(--nx-ink-muted)]"
         data-testid="record-detail-empty"
       >
         <FileText size={34} className="text-[var(--nx-accent)]/40 mb-3" aria-hidden="true" />
@@ -211,8 +211,8 @@ export function RecordDetailPanel({
       </div>
 
       {/* Document Preview Box with Zoom & Rotate */}
-      <div className="bg-[#EEF4F1] border border-slate-200 rounded-xl overflow-hidden flex flex-col">
-        <div className="flex items-center justify-between px-3 py-2 bg-white/80 border-b border-slate-200 text-xs text-slate-600">
+      <div className="bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-xl overflow-hidden flex flex-col">
+        <div className="flex items-center justify-between px-3 py-2 bg-[var(--nx-surface)] border-b border-[var(--nx-border)] text-xs text-[var(--nx-ink-secondary)]">
           <span className="font-medium">Document preview</span>
           <div className="flex items-center gap-1">
             <button
@@ -245,7 +245,7 @@ export function RecordDetailPanel({
           </div>
         </div>
 
-        <div className="h-56 overflow-auto flex items-center justify-center p-3 bg-[#EBF2EE]">
+        <div className="h-56 overflow-auto flex items-center justify-center p-3 bg-[var(--nx-surface-sunken)]">
           {previewLoading && (
             <div className="flex items-center gap-2 text-xs text-slate-600" role="status">
               <Loader2 size={16} className="animate-spin text-[var(--nx-accent)]" aria-hidden="true" />
@@ -329,7 +329,7 @@ export function RecordDetailPanel({
           {/* Extracted Key Values */}
           {record.extractedValues && record.extractedValues.length > 0 && (
             <div
-              className="bg-[#F8FAFC] border border-slate-200 rounded-xl p-3 space-y-1.5"
+              className="bg-[var(--nx-surface-subtle)] border border-[var(--nx-border)] rounded-xl p-3 space-y-1.5"
               data-testid="detail-extracted-values"
             >
               <div className="flex items-center justify-between gap-2">
@@ -543,7 +543,7 @@ export function RecordDetailPanel({
     <>
       {/* Desktop Sticky Right-Hand Detail Panel */}
       <aside
-        className="hidden lg:block bg-white border border-[#E2E8F0] rounded-2xl p-5 shadow-xs sticky top-24 self-start"
+        className="hidden lg:block bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-5 shadow-xs sticky top-24 self-start"
         data-testid="record-detail-panel"
       >
         {panelInner}

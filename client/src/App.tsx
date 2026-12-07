@@ -38,7 +38,7 @@ import { DISCLAIMER } from "./constants";
 import type { User } from "./types";
 import { Card } from "./components/Card";
 import { Breadcrumbs } from "./components/Breadcrumbs";
-import { BrandLockup } from "./components/BrandMark";
+import { BrandLockup, NutronicsMark } from "./components/BrandMark";
 import { useTheme } from "./hooks/useTheme";
 import { Landing } from "./pages/Landing";
 import { AuthPage } from "./components/AuthPage";
@@ -893,6 +893,19 @@ export default function App() {
           >
             {isDoctor ? <MenuIcon size={19} /> : <Menu />}
           </button>
+          <Link
+            to={
+              role === "PATIENT"
+                ? "/patient/home"
+                : isDoctor
+                  ? "/doctor/dashboard"
+                  : "/admin/dashboard"
+            }
+            className="nx-topbar-mobile-mark"
+            aria-label="Nutronics home"
+          >
+            <NutronicsMark size={30} />
+          </Link>
           {isDoctor ? (
             <div className="doc-topbar-left">
               <form
@@ -1225,7 +1238,7 @@ export default function App() {
           />
         </section>
         <footer className="footer-disclaimer">
-          <p>{isAdmin && <Heart size={14} aria-hidden="true" />}{DISCLAIMER}</p>
+          <p><NutronicsMark size={18} />{DISCLAIMER}</p>
           {isAdmin && <span className="adm-footer-version">Nutronics Admin · v3</span>}
         </footer>
       </main>

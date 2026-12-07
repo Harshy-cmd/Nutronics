@@ -171,7 +171,7 @@ export function UploadDropzone({
         className={`relative rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--nx-accent)] ${
           dragging
             ? "border-[var(--nx-accent)] bg-[var(--nx-accent-soft)]"
-            : "border-[#CBD5E1] bg-white hover:border-[var(--nx-accent-border)] hover:bg-[var(--nx-surface-subtle)]"
+            : "border-[var(--nx-border-strong)] bg-[var(--nx-surface)] hover:border-[var(--nx-accent-border)] hover:bg-[var(--nx-surface-subtle)]"
         }`}
         data-testid="records-dropzone"
       >

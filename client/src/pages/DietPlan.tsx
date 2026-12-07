@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertCircle, RefreshCw, ShieldCheck, Sparkles, Utensils } from "lucide-react";
+import { AlertCircle, Check, RefreshCw, ShieldCheck, Sparkles, Utensils } from "lucide-react";
 import { api } from "../api";
 import { DishPickerSheet, type DishPickerTarget } from "../components/diet/DishPickerSheet";
 import { MealCard } from "../components/diet/MealCard";
@@ -10,6 +10,7 @@ import { WeekGridView, getWeekDayDates } from "../components/diet/WeekGridView";
 import { WeekMealDetailModal } from "../components/diet/WeekMealDetailModal";
 import type { DietDishItem, DietMealSlot, DietPlanResponse } from "../components/diet/types";
 import { DISCLAIMER } from "../constants";
+import { AnimatedContent, BlurText, ClickSpark } from "@/components/motion";
 
 export function DietPlan({
   data,
@@ -26,6 +27,10 @@ export function DietPlan({
   );
   const [loading, setLoading] = useState(!data?.today);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
   const [busyItemId, setBusyItemId] = useState<number | null>(null);
   const [togglingSlot, setTogglingSlot] = useState<string | null>(null);
   const [regenOpen, setRegenOpen] = useState(false);
@@ -79,10 +84,14 @@ export function DietPlan({
         body: JSON.stringify({ eaten }),
       });
       if (res?.diet) setPlan(res.diet);
-      notify(eaten ? `${slot} marked as eaten` : `${slot} marked as upcoming`);
+      const msg = eaten ? `${slot} marked as eaten` : `${slot} marked as upcoming`;
+      setActionFeedback({ kind: "success", text: msg });
+      notify(msg);
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const msg = (e as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setTogglingSlot(null);
     }
@@ -93,10 +102,14 @@ export function DietPlan({
     try {
       const res = await api(`/patient/diet/items/${dish.itemId}`, { method: "DELETE" });
       if (res?.diet) setPlan(res.diet);
-      notify(`Removed ${dish.name}`);
+      const msg = `Removed ${dish.name}`;
+      setActionFeedback({ kind: "success", text: msg });
+      notify(msg);
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const msg = (e as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setBusyItemId(null);
     }
@@ -123,10 +136,14 @@ export function DietPlan({
       });
       if (res?.diet) setPlan(res.diet);
       setPickerTarget(null);
-      notify(`Added ${foodIds.length} ${foodIds.length === 1 ? "dish" : "dishes"} to ${slot}`);
+      const msg = `Added ${foodIds.length} ${foodIds.length === 1 ? "dish" : "dishes"} to ${slot}`;
+      setActionFeedback({ kind: "success", text: msg });
+      notify(msg);
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const msg = (e as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setPickerBusy(false);
     }
@@ -141,10 +158,13 @@ export function DietPlan({
       });
       if (res?.diet) setPlan(res.diet);
       setPickerTarget(null);
+      setActionFeedback({ kind: "success", text: "Dish swapped" });
       notify("Dish swapped");
       refresh();
     } catch (e) {
-      notify((e as Error).message);
+      const msg = (e as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setPickerBusy(false);
     }
@@ -157,6 +177,7 @@ export function DietPlan({
       const res = await api("/patient/diet/generate", { method: "POST" });
       if (res?.diet) setPlan(res.diet);
       setRegenOpen(false);
+      setActionFeedback({ kind: "success", text: "Generated new 7-day draft plan" });
       notify("Generated new 7-day draft plan");
       refresh();
     } catch (e) {
@@ -169,8 +190,26 @@ export function DietPlan({
   if (loading && !plan) {
     return (
       <div className="diet-page">
-        <div className="diet-loading-card" role="status" aria-live="polite">
-          Loading your personalized diet plan…
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="diet-skeleton"
+        >
+          <span className="sr-only">Loading your personalized diet plan…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-8 w-44" />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="nx-skeleton-block h-36 w-full" />
+              <div className="nx-skeleton-block h-36 w-full" />
+            </div>
+          </div>
+          {[0, 1, 2].map((i) => (
+            <div className="nx-skeleton-panel" key={i}>
+              <div className="nx-skeleton-block h-5 w-40" />
+              <div className="nx-skeleton-block h-12 w-full" />
+            </div>
+          ))}
         </div>
         <p className="disclaimer">{DISCLAIMER}</p>
       </div>
@@ -201,7 +240,12 @@ export function DietPlan({
     <div className="diet-page">
       <header className="diet-header">
         <div>
-          <h1 className="diet-page-title">{tab === "today" ? "Today's plan" : "This week"}</h1>
+          <BlurText
+            as="h1"
+            key={tab}
+            text={tab === "today" ? "Today's plan" : "This week"}
+            className="diet-page-title"
+          />
         </div>
         <div className="diet-header-controls">
           <div className="diet-tab-pills" role="tablist" aria-label="Diet plan view">
@@ -239,20 +283,48 @@ export function DietPlan({
         </div>
       </header>
 
+      {actionFeedback && (
+        <div
+          className={`nx-inline-feedback ${actionFeedback.kind === "error" ? "is-error" : "is-success"}`}
+          role={actionFeedback.kind === "error" ? "alert" : "status"}
+          data-testid="diet-feedback"
+        >
+          <span className="inline-flex items-center gap-2">
+            {actionFeedback.kind === "error" ? (
+              <AlertCircle size={16} aria-hidden="true" />
+            ) : (
+              <Check size={16} aria-hidden="true" />
+            )}
+            <span>{actionFeedback.text}</span>
+          </span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setActionFeedback(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {plan && !plan.onboardingComplete ? (
-        <section className="diet-empty-onboarding" aria-label="Health profile required">
-          <div className="diet-empty-icon" aria-hidden="true">
-            <Utensils size={26} />
-          </div>
-          <h2>Complete your health profile first</h2>
-          <p>
-            {plan.missingProfileHint ||
-              "Add your health conditions, allergies, or medications in Profile & settings so Nutronics can build a tailored meal plan."}
-          </p>
-          <Link to="/patient/profile" className="button primary">
-            Complete health profile
-          </Link>
-        </section>
+        <AnimatedContent direction="vertical" distance={12} duration={0.25}>
+          <section className="diet-empty-onboarding" aria-label="Health profile required">
+            <div className="diet-empty-icon" aria-hidden="true">
+              <Utensils size={26} />
+            </div>
+            <h2>Complete your health profile first</h2>
+            <p>
+              {plan.missingProfileHint ||
+                "Add your health conditions, allergies, or medications in Profile & settings so Nutronics can build a tailored meal plan."}
+            </p>
+            <ClickSpark>
+              <Link to="/patient/profile" className="button primary">
+                Complete health profile
+              </Link>
+            </ClickSpark>
+          </section>
+        </AnimatedContent>
       ) : (
         <>
           <div

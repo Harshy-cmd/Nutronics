@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   ChevronDown,
   ChevronUp,
@@ -14,6 +15,8 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { getInitials, parseUtcDate } from "../components/admin/adminActivityUtils";
+import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
+import { AnimatedContent, BlurText, GlassSurface } from "@/components/motion";
 
 type RoleFilter = "ALL" | "PATIENT" | "DOCTOR" | "ADMIN";
 
@@ -54,6 +57,10 @@ export function AdminUsers({
   const [staffRole, setStaffRole] = useState<"DOCTOR" | "ADMIN">("DOCTOR");
   const [submitting, setSubmitting] = useState(false);
   const [assignPopoverUserId, setAssignPopoverUserId] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -142,11 +149,14 @@ export function AdminUsers({
   const submit = async (path: string, method = "POST", body: any = {}, successMsg = "Saved successfully") => {
     try {
       await api(path, { method, body: JSON.stringify(body) });
+      setActionFeedback({ kind: "success", text: successMsg });
       notify(successMsg);
       refresh();
       return true;
     } catch (e) {
-      notify((e as Error).message);
+      const msg = (e as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
       return false;
     }
   };
@@ -176,12 +186,66 @@ export function AdminUsers({
     }
   };
 
+  if (!data) {
+    return (
+      <div className="adm-page">
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="admin-users-skeleton"
+        >
+          <span className="sr-only">Loading user directory…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-8 w-52" />
+            <div className="nx-skeleton-block h-4 w-80 max-w-full" />
+          </div>
+          <div className="adm-summary-grid">
+            {[0, 1, 2].map((i) => (
+              <div className="nx-skeleton-panel" key={i}>
+                <div className="nx-skeleton-block h-6 w-20" />
+                <div className="nx-skeleton-block h-4 w-32" />
+              </div>
+            ))}
+          </div>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-12 w-full" />
+            <div className="nx-skeleton-block h-12 w-full" />
+            <div className="nx-skeleton-block h-12 w-full" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (data?.error) {
+    return (
+      <div className="adm-page">
+        <div className="adm-card p-6 text-center space-y-2" role="alert" data-testid="admin-users-error">
+          <AlertCircle size={24} className="mx-auto text-[var(--nx-sos)]" aria-hidden="true" />
+          <h2 className="text-base font-bold text-[var(--nx-ink)] m-0">Could not load users</h2>
+          <p className="text-xs text-[var(--nx-ink-muted)] m-0">{String(data.error)}</p>
+          <button type="button" className="adm-btn primary" onClick={refresh}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const roleFilterItems: JellyRadioItem[] = [
+    { value: "ALL", label: `All ${summary.total}`, testId: "adm-role-all" },
+    { value: "PATIENT", label: `Patients ${summary.patientsTotal}`, testId: "adm-role-patient" },
+    { value: "DOCTOR", label: `Doctors ${summary.doctorsTotal}`, testId: "adm-role-doctor" },
+    { value: "ADMIN", label: `Admins ${summary.adminsTotal}`, testId: "adm-role-admin" },
+  ];
+
   return (
     <div className="adm-page">
       <div className="adm-page-header">
         <div>
           <div className="adm-eyebrow">PLATFORM</div>
-          <h1 className="adm-page-title">User management</h1>
+          <BlurText as="h1" text="User management" className="adm-page-title" />
           <p className="adm-page-subtitle">
             Provision staff, control account access and assign patients to doctors.
           </p>
@@ -195,7 +259,25 @@ export function AdminUsers({
         </button>
       </div>
 
-      <div className="adm-summary-grid">
+      {actionFeedback && (
+        <div
+          className={`nx-inline-feedback ${actionFeedback.kind === "error" ? "is-error" : "is-success"} !mb-0`}
+          role={actionFeedback.kind === "error" ? "alert" : "status"}
+          data-testid="admin-users-feedback"
+        >
+          <span>{actionFeedback.text}</span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setActionFeedback(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      <AnimatedContent direction="vertical" distance={8} duration={0.2}>
+        <div className="adm-summary-grid">
         <button
           type="button"
           className={`adm-summary-card ${filter === "ALL" ? "selected" : ""}`}
@@ -237,7 +319,8 @@ export function AdminUsers({
             <span>Doctors · {summary.doctorsActive} active</span>
           </div>
         </button>
-      </div>
+        </div>
+      </AnimatedContent>
 
       <section className="adm-card">
         <div className="adm-table-toolbar">
@@ -254,23 +337,20 @@ export function AdminUsers({
             <span className="adm-search-kbd" aria-hidden="true">/</span>
           </div>
 
-          <div className="adm-filter-pills" role="group" aria-label="Filter users by role">
-            {[
-              { key: "ALL" as RoleFilter, label: "All", count: summary.total },
-              { key: "PATIENT" as RoleFilter, label: "Patients", count: summary.patientsTotal },
-              { key: "DOCTOR" as RoleFilter, label: "Doctors", count: summary.doctorsTotal },
-              { key: "ADMIN" as RoleFilter, label: "Admins", count: summary.adminsTotal },
-            ].map((pill) => (
-              <button
-                key={pill.key}
-                type="button"
-                className={`adm-filter-pill ${filter === pill.key ? "active" : ""}`}
-                onClick={() => setFilter(pill.key)}
-              >
-                {pill.label} <span>{pill.count}</span>
-              </button>
-            ))}
-          </div>
+          <JellyRadio
+            items={roleFilterItems}
+            value={filter}
+            onChange={(val) => setFilter(val as RoleFilter)}
+            chipColor="var(--nx-surface-subtle)"
+            activeColor="var(--nx-accent-fill)"
+            textColor="var(--nx-ink-secondary)"
+            activeTextColor="var(--nx-on-accent)"
+            size="sm"
+            gap={6}
+            radius={999}
+            wrap
+            ariaLabel="Filter users by role"
+          />
         </div>
 
         <div className="adm-table-scroll">
@@ -462,7 +542,9 @@ export function AdminUsers({
             aria-modal="true"
             aria-labelledby="provision-drawer-title"
           >
-            <div className="adm-drawer-head">
+            <GlassSurface blur={14} backgroundOpacity={0.96} borderRadius={0} width="100%" height="100%">
+              <div style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%" }}>
+                <div className="adm-drawer-head">
               <span className="adm-kpi-icon mint">
                 <Plus size={18} />
               </span>
@@ -568,6 +650,8 @@ export function AdminUsers({
                 </button>
               </div>
             </form>
+              </div>
+            </GlassSurface>
           </aside>
         </div>
       )}

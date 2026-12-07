@@ -1,44 +1,55 @@
 import type { ReactNode } from "react";
 
+export type BrandTone = "auto" | "on-light" | "on-dark";
+
 export function NutronicsMark({
   size = 40,
-  variant = "anchor",
+  tone = "auto",
+  variant: _variant,
 }: {
   size?: number;
+  tone?: BrandTone;
+  /** @deprecated Kept for backwards compatibility; use `tone` instead. */
   variant?: "anchor" | "saffron";
 }) {
-  const bg = variant === "saffron" ? "var(--nx-accent-fill)" : "var(--nx-anchor)";
-  const stroke = "#F8F1E7";
-  const dot = variant === "saffron" ? "#F8F1E7" : "var(--nx-accent-bright)";
+  const stroke =
+    tone === "on-dark"
+      ? "#F8F1E7"
+      : tone === "on-light"
+        ? "#5B0F18"
+        : "var(--nx-brand-stroke, #5B0F18)";
+  const dot =
+    tone === "on-dark"
+      ? "#F08A9B"
+      : tone === "on-light"
+        ? "#F47D84"
+        : "var(--nx-brand-dot, #F47D84)";
 
   return (
     <svg
       width={size}
       height={size}
-      viewBox="0 0 48 48"
+      viewBox="0 0 100 100"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       aria-hidden="true"
       className="nx-mark-svg"
     >
-      <rect width="48" height="48" rx="14" fill={bg} />
-      <rect
-        x="1"
-        y="1"
-        width="46"
-        height="46"
-        rx="13"
-        stroke="rgba(248,241,231,0.16)"
-        strokeWidth="1"
-      />
       <path
-        d="M8 26.5H15L19.5 15L26.5 34L32.5 19.5L36 26.5H40"
+        d="M59.5 22.4 A33 33 0 1 0 80.15 40.58"
         stroke={stroke}
-        strokeWidth="3.2"
+        strokeWidth="7.2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
-      <circle cx="40.5" cy="26.5" r="2.5" fill={dot} />
+      <path
+        d="M37 64 V40 L62.5 64 V23"
+        stroke={stroke}
+        strokeWidth="7.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="70.5" cy="15.5" r="5.2" fill={dot} />
     </svg>
   );
 }
@@ -47,19 +58,21 @@ export function BrandLockup({
   subtitle = "ATELIER CLINICAL",
   compact = false,
   markSize = 40,
+  tone = "auto",
 }: {
   subtitle?: string;
   compact?: boolean;
   markSize?: number;
+  tone?: BrandTone;
 }) {
   return (
-    <span className="nx-brand-lockup">
+    <span className={`nx-brand-lockup ${tone === "on-dark" ? "is-on-dark" : ""}`}>
       <span className="brand-mark nx-brand-mark">
-        <NutronicsMark size={markSize} />
+        <NutronicsMark size={markSize} tone={tone} />
       </span>
       <span className="nx-brand-text">
-        <b>nutronics</b>
-        {!compact && <small>{subtitle}</small>}
+        <b>Nutronics</b>
+        {!compact && subtitle && <small>{subtitle}</small>}
       </span>
     </span>
   );
@@ -87,16 +100,7 @@ export function PulseDivider({ label }: { label?: string }) {
 export function PulseLoader({ label = "Syncing your care notes…" }: { label?: string }) {
   return (
     <div className="nx-pulse-loader" role="status" aria-live="polite">
-      <svg width="72" height="28" viewBox="0 0 72 28" fill="none" aria-hidden="true">
-        <path
-          className="nx-pulse-trace"
-          d="M2 15H18L24 4L33 24L42 8L48 15H70"
-          stroke="var(--nx-accent)"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      <NutronicsMark size={38} />
       <span>{label}</span>
     </div>
   );

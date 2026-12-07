@@ -16,6 +16,7 @@ import {
   ShieldIcon,
   getConditionTone,
 } from "../components/doctor";
+import { BlurText, ClickSpark } from "@/components/motion";
 
 export type ReviewTab = "PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP" | "LEGACY";
 
@@ -375,7 +376,7 @@ export function DoctorQueue({
     <div className="doc-page">
       <header className="doc-page-header">
         <div>
-          <h1 className="doc-page-title">Review queue</h1>
+          <BlurText as="h1" text="Review queue" className="doc-page-title" />
           <p className="doc-page-subtitle">
             AI nutrition answers awaiting your clinical judgement
           </p>
@@ -449,6 +450,15 @@ export function DoctorQueue({
               <ClockIcon size={16} />
             )}
             <span>{feedback.text}</span>
+            {feedback.type === "error" && activeTab !== "LEGACY" && (
+              <button
+                type="button"
+                className="doc-btn-outline doc-row-btn-sm ml-auto"
+                onClick={() => void loadReviews(activeTab)}
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -538,9 +548,20 @@ export function DoctorQueue({
                 </div>
               )
             ) : loading ? (
-              <div className="doc-surface doc-loading-card">
-                <ClockIcon size={26} />
-                <p>Loading reviews…</p>
+              <div
+                className="space-y-4"
+                role="status"
+                aria-live="polite"
+                data-testid="doctor-queue-skeleton"
+              >
+                <span className="sr-only">Loading reviews…</span>
+                {[0, 1].map((i) => (
+                  <div className="nx-skeleton-panel" key={i}>
+                    <div className="nx-skeleton-block h-5 w-48" />
+                    <div className="nx-skeleton-block h-14 w-full" />
+                    <div className="nx-skeleton-block h-20 w-full" />
+                  </div>
+                ))}
               </div>
             ) : visibleReviews.length > 0 ? (
               visibleReviews.map((item) => {
@@ -700,14 +721,16 @@ export function DoctorQueue({
                           Are you sure you want to approve this advice for the patient?
                         </span>
                         <div className="doc-confirm-actions">
-                          <button
-                            type="button"
-                            className="doc-btn-primary"
-                            disabled={isSubmitting}
-                            onClick={() => handleApprove(item.id)}
-                          >
-                            Confirm Approve
-                          </button>
+                          <ClickSpark>
+                            <button
+                              type="button"
+                              className="doc-btn-primary"
+                              disabled={isSubmitting}
+                              onClick={() => handleApprove(item.id)}
+                            >
+                              Confirm Approve
+                            </button>
+                          </ClickSpark>
                           <button
                             type="button"
                             className="doc-btn-outline"
@@ -836,14 +859,16 @@ export function DoctorQueue({
                         {item.status === "PENDING" && (
                           <>
                             {!item.isOfflineGuidance && (
-                              <button
-                                type="button"
-                                className="doc-btn-primary"
-                                disabled={submittingId !== null}
-                                onClick={() => setConfirmApproveId(item.id)}
-                              >
-                                <CheckIcon size={15} /> Approve
-                              </button>
+                              <ClickSpark>
+                                <button
+                                  type="button"
+                                  className="doc-btn-primary"
+                                  disabled={submittingId !== null}
+                                  onClick={() => setConfirmApproveId(item.id)}
+                                >
+                                  <CheckIcon size={15} /> Approve
+                                </button>
+                              </ClickSpark>
                             )}
                             {item.isOfflineGuidance ? (
                               <button

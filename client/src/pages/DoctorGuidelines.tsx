@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { DISCLAIMER } from "../constants";
 import {
+  AlertIcon,
   BookIcon,
   ChipEditor,
   ConditionIcon,
@@ -10,6 +11,7 @@ import {
   Pill,
   RangeSlider,
 } from "../components/doctor";
+import { AnimatedContent, BlurText } from "@/components/motion";
 
 interface GuidelineDraft {
   maxSugarGPerMeal: number;
@@ -92,6 +94,10 @@ export function DoctorGuidelines({
   const [drafts, setDrafts] = useState<Record<string, GuidelineDraft>>({});
   const [saving, setSaving] = useState(false);
   const [assignedCounts, setAssignedCounts] = useState<Record<string, number>>({});
+  const [saveFeedback, setSaveFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
 
   // Sync baseline drafts when guidelines load/refresh
   useEffect(() => {
@@ -188,14 +194,17 @@ export function DoctorGuidelines({
           }),
         });
       }
-      notify(
+      const okMsg =
         dirtyEntries.length === 1
           ? "Guideline saved"
-          : `${dirtyEntries.length} guidelines saved`,
-      );
+          : `${dirtyEntries.length} guidelines saved`;
+      setSaveFeedback({ kind: "success", text: okMsg });
+      notify(okMsg);
       refresh();
     } catch (error) {
-      notify((error as Error).message || "Failed to save guidelines");
+      const errMsg = (error as Error).message || "Failed to save guidelines";
+      setSaveFeedback({ kind: "error", text: errMsg });
+      notify(errMsg);
     } finally {
       setSaving(false);
     }
@@ -214,18 +223,88 @@ export function DoctorGuidelines({
     ? countFieldChanges(activeDraft!, activeGuideline)
     : 0;
 
+  if (!data) {
+    return (
+      <div className="doc-page">
+        <div
+          className="space-y-4"
+          role="status"
+          aria-live="polite"
+          data-testid="doctor-guidelines-skeleton"
+        >
+          <span className="sr-only">Loading care guidelines…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-8 w-48" />
+            <div className="nx-skeleton-block h-4 w-80 max-w-full" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-4">
+            <div className="nx-skeleton-panel">
+              <div className="nx-skeleton-block h-10 w-full" />
+              <div className="nx-skeleton-block h-10 w-full" />
+              <div className="nx-skeleton-block h-10 w-full" />
+            </div>
+            <div className="nx-skeleton-panel">
+              <div className="nx-skeleton-block h-6 w-44" />
+              <div className="nx-skeleton-block h-24 w-full" />
+              <div className="nx-skeleton-block h-24 w-full" />
+            </div>
+          </div>
+        </div>
+        <p className="disclaimer">{DISCLAIMER}</p>
+      </div>
+    );
+  }
+
+  if (data?.error) {
+    return (
+      <div className="doc-page">
+        <div className="doc-surface" role="alert" data-testid="doctor-guidelines-error">
+          <EmptyState
+            icon={<AlertIcon size={22} />}
+            title="Could not load care guidelines"
+            description={String(data.error)}
+            action={
+              <button type="button" className="doc-btn-primary" onClick={refresh}>
+                Retry
+              </button>
+            }
+          />
+        </div>
+        <p className="disclaimer">{DISCLAIMER}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="doc-page">
       <header className="doc-page-header">
         <div>
-          <h1 className="doc-page-title">Care guidelines</h1>
+          <BlurText as="h1" text="Care guidelines" className="doc-page-title" />
           <p className="doc-page-subtitle">
             Clinical limits that drive the nutrition assistant and diet plan safety checks
           </p>
         </div>
       </header>
 
+      {saveFeedback && (
+        <div
+          className={`nx-inline-feedback ${saveFeedback.kind === "error" ? "is-error" : "is-success"} !mb-0`}
+          role={saveFeedback.kind === "error" ? "alert" : "status"}
+          data-testid="guidelines-feedback"
+        >
+          <span>{saveFeedback.text}</span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setSaveFeedback(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {guidelines.length > 0 && activeGuideline && activeDraft ? (
+        <AnimatedContent direction="vertical" distance={8} duration={0.2}>
         <div className="doc-protocol-layout">
           <nav
             className="doc-condition-nav"
@@ -413,6 +492,7 @@ export function DoctorGuidelines({
             />
           </article>
         </div>
+        </AnimatedContent>
       ) : (
         <div className="doc-surface">
           <EmptyState

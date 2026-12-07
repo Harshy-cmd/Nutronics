@@ -18,6 +18,13 @@ import { firebaseAuthEnabled } from '../auth/firebaseAuth';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../demoAccounts';
 import { BrandLockup, NutronicsMark } from './BrandMark';
 import { useTheme } from '../hooks/useTheme';
+import {
+  AnimatedContent,
+  AuroraBackground,
+  BlurText,
+  ClickSpark,
+  Magnet,
+} from '@/components/motion';
 
 interface AuthPageProps {
   login: (email: string, password?: string, portalRole?: 'DOCTOR' | 'ADMIN') => Promise<void>;
@@ -253,6 +260,7 @@ export function AuthPage({
 
   return (
     <div className={`landing auth-view nx-auth-shell ${roleMood.className}`}>
+      <AuroraBackground opacity={0.22} />
       <header className="landing-nav nx-landing-nav">
         <div className="nx-landing-nav-inner">
           <Link className="brand" to="/">
@@ -276,16 +284,17 @@ export function AuthPage({
 
       <div className="nx-auth-split">
         <aside className={`nx-auth-aside ${roleMood.className}`}>
-          <div className="nx-auth-aside-top">
+          <AuroraBackground opacity={0.26} />
+          <div className="nx-auth-aside-top relative z-10">
             <span className="nx-auth-role-pill">
               <roleMood.icon size={15} aria-hidden="true" />
               {roleMood.eyebrow}
             </span>
-            <h2>{roleMood.heading}</h2>
+            <BlurText as="h2" text={roleMood.heading} className="m-0 font-inherit" />
             <p>{roleMood.copy}</p>
           </div>
 
-          <ul className="nx-auth-aside-list">
+          <ul className="nx-auth-aside-list relative z-10">
             {roleMood.bullets.map((b) => (
               <li key={b}>
                 <Check size={16} aria-hidden="true" />
@@ -294,15 +303,16 @@ export function AuthPage({
             ))}
           </ul>
 
-          <div className="nx-auth-aside-footer">
+          <div className="nx-auth-aside-footer relative z-10">
             <ShieldCheck size={16} aria-hidden="true" />
             <span>WCAG 2.2 AA · Explicit consent · Role-isolated sessions</span>
           </div>
         </aside>
 
         <main className="auth-card nx-auth-card">
+          <AnimatedContent direction="vertical" distance={10} duration={0.25}>
           <span className="card-icon">
-            <NutronicsMark size={28} variant="saffron" />
+            <NutronicsMark size={44} />
           </span>
           <div className="eyebrow">
             {portalRole ? `${portalRole} PORTAL` : tab === 'signin' ? 'WELCOME BACK' : 'GET STARTED'}
@@ -411,9 +421,13 @@ export function AuthPage({
                 </div>
               </label>
 
-              <button className="button primary" disabled={submitting} style={{ width: '100%' }}>
-                {submitting ? 'Signing in…' : 'Sign in'} <ArrowRight size={16} />
-              </button>
+              <ClickSpark>
+                <Magnet className="w-full" innerClassName="w-full">
+                  <button className="button primary" disabled={submitting} style={{ width: '100%' }}>
+                    {submitting ? 'Signing in…' : 'Sign in'} <ArrowRight size={16} />
+                  </button>
+                </Magnet>
+              </ClickSpark>
             </form>
           )}
 
@@ -561,10 +575,14 @@ export function AuthPage({
                 <span>I understand this is a demonstration, not a medical service. Health details and uploaded record metadata are stored by Nutronics on its hosted backend. I will not enter real patient data. I can export my data in Profile or request account deletion.</span>
               </label>
 
-              <button className="button primary" disabled={submitting} style={{ width: '100%' }}>
-                {submitting ? 'Creating account…' : 'Create patient account'}{' '}
-                <ArrowRight size={16} />
-              </button>
+              <ClickSpark>
+                <Magnet className="w-full" innerClassName="w-full">
+                  <button className="button primary" disabled={submitting} style={{ width: '100%' }}>
+                    {submitting ? 'Creating account…' : 'Create patient account'}{' '}
+                    <ArrowRight size={16} />
+                  </button>
+                </Magnet>
+              </ClickSpark>
             </form>
           )}
 
@@ -618,6 +636,7 @@ export function AuthPage({
           )}
 
           <p className="disclaimer">{disclaimer}</p>
+          </AnimatedContent>
         </main>
       </div>
     </div>

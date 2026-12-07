@@ -20,6 +20,8 @@ import {
   type EventRailItem,
   type StackedBarDay,
 } from "../components/doctor";
+import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
+import { AnimatedContent, BlurText } from "@/components/motion";
 
 const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 type NutritionMetric = "calories" | "sugar" | "sodium";
@@ -98,6 +100,10 @@ export function DoctorPatientDetail({
   const [nutritionMetric, setNutritionMetric] = useState<NutritionMetric>("sodium");
   const [biometricWindow, setBiometricWindow] = useState<7 | 14 | 30>(14);
   const [guidelines, setGuidelines] = useState<any[]>([]);
+  const [actionFeedback, setActionFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -259,9 +265,12 @@ export function DoctorPatientDetail({
       anchor.download = record.name || "patient-record";
       anchor.click();
       URL.revokeObjectURL(url);
+      setActionFeedback({ kind: "success", text: "Record download started" });
       notify("Record download started");
     } catch (error) {
-      notify((error as Error).message);
+      const msg = (error as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setDownloadingRecordId(null);
     }
@@ -285,13 +294,16 @@ export function DoctorPatientDetail({
         anchor.click();
         URL.revokeObjectURL(url);
       }
-      notify(
+      const msg =
         records.length === 1
           ? "Record download started"
-          : `Downloading ${records.length} records`,
-      );
+          : `Downloading ${records.length} records`;
+      setActionFeedback({ kind: "success", text: msg });
+      notify(msg);
     } catch (error) {
-      notify((error as Error).message);
+      const msg = (error as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setDownloadingRecordId(null);
     }
@@ -308,24 +320,55 @@ export function DoctorPatientDetail({
       anchor.download = `patient-${patient.id}-export.csv`;
       anchor.click();
       URL.revokeObjectURL(url);
+      setActionFeedback({ kind: "success", text: "Patient CSV exported" });
       notify("Patient CSV exported");
     } catch (error) {
-      notify((error as Error).message);
+      const msg = (error as Error).message;
+      setActionFeedback({ kind: "error", text: msg });
+      notify(msg);
     } finally {
       setExportingCsv(false);
     }
   };
 
+  if (data?.error) {
+    return (
+      <div className="doc-page">
+        <div className="doc-surface" role="alert" data-testid="patient-detail-error">
+          <EmptyState
+            icon={<AlertIcon size={22} />}
+            title="Could not load patient chart"
+            description={String(data.error)}
+          />
+        </div>
+        <p className="disclaimer">{DISCLAIMER}</p>
+      </div>
+    );
+  }
+
   if (!patient) {
     return (
       <div className="doc-page">
         <div
-          className="doc-surface doc-loading-card"
+          className="space-y-4"
           role="status"
           aria-live="polite"
           data-testid="patient-detail-loading"
         >
-          Loading patient clinical detail…
+          <span className="sr-only">Loading patient clinical detail…</span>
+          <div className="nx-skeleton-panel">
+            <div className="nx-skeleton-block h-8 w-56" />
+            <div className="nx-skeleton-block h-5 w-72 max-w-full" />
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {[0, 1, 2].map((i) => (
+              <div className="nx-skeleton-panel" key={i}>
+                <div className="nx-skeleton-block h-4 w-28" />
+                <div className="nx-skeleton-block h-8 w-24" />
+                <div className="nx-skeleton-block h-24 w-full" />
+              </div>
+            ))}
+          </div>
         </div>
         <p className="disclaimer">{DISCLAIMER}</p>
       </div>
@@ -411,6 +454,12 @@ export function DoctorPatientDetail({
               : undefined,
           };
 
+  const windowItems: JellyRadioItem[] = [
+    { value: "7", label: "7D", testId: "doc-window-7" },
+    { value: "14", label: "14D", testId: "doc-window-14" },
+    { value: "30", label: "30D", testId: "doc-window-30" },
+  ];
+
   return (
     <div className="doc-page">
       {inRouter ? (
@@ -423,17 +472,35 @@ export function DoctorPatientDetail({
         </a>
       )}
 
-      <section className="doc-surface doc-detail-hero" aria-label="Patient summary">
-        <AdherenceRing
-          name={patient.name}
-          percent={latestAdherence}
-          size="lg"
-          target={85}
-          sos={recentSos.length > 0}
-        />
+      {actionFeedback && (
+        <div
+          className={`nx-inline-feedback ${actionFeedback.kind === "error" ? "is-error" : "is-success"} !mb-0`}
+          role={actionFeedback.kind === "error" ? "alert" : "status"}
+          data-testid="patient-detail-feedback"
+        >
+          <span>{actionFeedback.text}</span>
+          <button
+            type="button"
+            className="button subtle small"
+            onClick={() => setActionFeedback(null)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
-        <div className="doc-detail-identity">
-          <h1>{patient.name}</h1>
+      <AnimatedContent direction="vertical" distance={8} duration={0.2}>
+        <section className="doc-surface doc-detail-hero" aria-label="Patient summary">
+          <AdherenceRing
+            name={patient.name}
+            percent={latestAdherence}
+            size="lg"
+            target={85}
+            sos={recentSos.length > 0}
+          />
+
+          <div className="doc-detail-identity">
+            <BlurText as="h1" text={patient.name} />
           <div className="doc-detail-pills">
             {patient.age != null && <Pill tone="neutral">{patient.age} yrs</Pill>}
             {conditions.map((c) => (
@@ -452,27 +519,28 @@ export function DoctorPatientDetail({
           </div>
         </div>
 
-        <div className="doc-detail-actions">
-          <button
-            type="button"
-            className="doc-btn-outline"
-            disabled={exportingCsv}
-            onClick={() => void exportPatientCsv()}
-          >
-            <DownloadIcon size={15} />
-            {exportingCsv ? "Exporting…" : "Export CSV"}
-          </button>
-          <button
-            type="button"
-            className="doc-btn-primary"
-            disabled={downloadingRecordId !== null || records.length === 0}
-            onClick={() => void downloadAllRecords()}
-          >
-            <DownloadIcon size={15} />
-            Download records
-          </button>
-        </div>
-      </section>
+          <div className="doc-detail-actions">
+            <button
+              type="button"
+              className="doc-btn-outline"
+              disabled={exportingCsv}
+              onClick={() => void exportPatientCsv()}
+            >
+              <DownloadIcon size={15} />
+              {exportingCsv ? "Exporting…" : "Export CSV"}
+            </button>
+            <button
+              type="button"
+              className="doc-btn-primary"
+              disabled={downloadingRecordId !== null || records.length === 0}
+              onClick={() => void downloadAllRecords()}
+            >
+              <DownloadIcon size={15} />
+              Download records
+            </button>
+          </div>
+        </section>
+      </AnimatedContent>
 
       <div className="doc-detail-grid">
         <div className="doc-detail-main">
@@ -480,19 +548,19 @@ export function DoctorPatientDetail({
             <span className="doc-live-chip">
               <i aria-hidden="true" /> Live patient vitals · {recentLogs.length} {recentLogs.length === 1 ? "log" : "logs"}
             </span>
-            <div className="doc-bar-toggle" role="group" aria-label="Biometric window">
-              {([7, 14, 30] as const).map((win) => (
-                <button
-                  key={win}
-                  type="button"
-                  aria-pressed={biometricWindow === win}
-                  className={`doc-bar-toggle-btn ${biometricWindow === win ? "is-active" : ""}`}
-                  onClick={() => setBiometricWindow(win)}
-                >
-                  {win}D
-                </button>
-              ))}
-            </div>
+            <JellyRadio
+              items={windowItems}
+              value={String(biometricWindow)}
+              onChange={(val) => setBiometricWindow(Number(val) as 7 | 14 | 30)}
+              chipColor="var(--doc-surface-subtle)"
+              activeColor="var(--nx-accent-fill)"
+              textColor="var(--doc-muted)"
+              activeTextColor="var(--nx-on-accent)"
+              size="sm"
+              gap={4}
+              radius={8}
+              ariaLabel="Biometric window"
+            />
           </div>
 
           <div className="doc-biometric-grid">

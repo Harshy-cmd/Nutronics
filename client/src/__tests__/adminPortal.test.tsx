@@ -112,9 +112,7 @@ describe("Admin Portal Redesign", () => {
     expect(container.textContent).toContain("AI engine on");
     expect(container.textContent).toContain("Auto-verify on");
 
-    const btn30 = Array.from(container.querySelectorAll(".adm-seg-btn")).find((b) =>
-      b.textContent?.includes("30 days"),
-    ) as HTMLButtonElement;
+    const btn30 = container.querySelector('[data-testid="adm-range-30"]') as HTMLButtonElement;
     await act(async () => {
       btn30.click();
     });

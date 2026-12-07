@@ -1,6 +1,7 @@
 import { Check } from "lucide-react";
 import { DishPhotoTile } from "./DishPhotoTile";
 import type { DietMealSlot, DietPlanResponse, NutritionTotals } from "./types";
+import { ClickSpark } from "@/components/motion";
 
 function pct(value: number, max: number): number {
   if (!Number.isFinite(max) || max <= 0) return 0;
@@ -90,21 +91,23 @@ export function TodayHeroAndProgress({
               <p className="diet-hero-meta">
                 {Math.round(heroMeal.totals.calories)} kcal · {Math.round(heroMeal.totals.proteinG)}g protein
               </p>
-              <button
-                type="button"
-                className={`button ${heroMeal.eaten ? "outline" : "primary"} diet-hero-cta`}
-                disabled={togglingSlot === `${heroMeal.day}:${heroMeal.slot}` || heroMeal.dishes.length === 0}
-                onClick={() => onToggleEaten(heroMeal.day, heroMeal.slot, !heroMeal.eaten)}
-              >
-                {heroMeal.eaten ? (
-                  <>
-                    <Check size={16} aria-hidden="true" />
-                    {heroMeal.slot} eaten (undo)
-                  </>
-                ) : (
-                  `Mark ${heroMeal.slot.toLowerCase()} as eaten`
-                )}
-              </button>
+              <ClickSpark>
+                <button
+                  type="button"
+                  className={`button ${heroMeal.eaten ? "outline" : "primary"} diet-hero-cta`}
+                  disabled={togglingSlot === `${heroMeal.day}:${heroMeal.slot}` || heroMeal.dishes.length === 0}
+                  onClick={() => onToggleEaten(heroMeal.day, heroMeal.slot, !heroMeal.eaten)}
+                >
+                  {heroMeal.eaten ? (
+                    <>
+                      <Check size={16} aria-hidden="true" />
+                      {heroMeal.slot} eaten (undo)
+                    </>
+                  ) : (
+                    `Mark ${heroMeal.slot.toLowerCase()} as eaten`
+                  )}
+                </button>
+              </ClickSpark>
             </div>
           </>
         ) : (

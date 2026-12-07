@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, AlertCircle, Moon, Sun } from 'luc
 import { api } from '../api';
 import { BrandLockup, NutronicsMark } from './BrandMark';
 import { useTheme } from '../hooks/useTheme';
+import { AnimatedContent, AuroraBackground, BlurText, ClickSpark, Magnet } from '@/components/motion';
 
 export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
   const [email, setEmail] = useState('');
@@ -31,6 +32,7 @@ export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
 
   return (
     <div className="landing auth-view nx-auth-shell">
+      <AuroraBackground opacity={0.22} />
       <header className="landing-nav nx-landing-nav">
         <div className="nx-landing-nav-inner">
           <Link className="brand" to="/">
@@ -53,11 +55,12 @@ export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
       </header>
 
       <main className="auth-card nx-auth-card nx-auth-single">
+        <AnimatedContent direction="vertical" distance={10} duration={0.25}>
         <span className="card-icon">
-          <NutronicsMark size={28} variant="saffron" />
+          <NutronicsMark size={44} />
         </span>
         <div className="eyebrow">RECOVERY</div>
-        <h1>Reset your password</h1>
+        <BlurText as="h1" text="Reset your password" className="justify-center" />
         <p>
           Enter the email associated with your account, and we will send you instructions
           to reset your password.
@@ -101,13 +104,17 @@ export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
               />
             </label>
 
-            <button
-              className="button primary"
-              disabled={loading}
-              style={{ width: '100%', marginTop: '8px' }}
-            >
-              {loading ? 'Sending link…' : 'Send reset link'} <ArrowRight size={16} />
-            </button>
+            <ClickSpark>
+              <Magnet className="w-full" innerClassName="w-full">
+                <button
+                  className="button primary"
+                  disabled={loading}
+                  style={{ width: '100%', marginTop: '8px' }}
+                >
+                  {loading ? 'Sending link…' : 'Send reset link'} <ArrowRight size={16} />
+                </button>
+              </Magnet>
+            </ClickSpark>
           </form>
         )}
 
@@ -118,6 +125,7 @@ export function ForgotPasswordPage({ disclaimer }: { disclaimer: string }) {
         </div>
 
         <p className="disclaimer">{disclaimer}</p>
+        </AnimatedContent>
       </main>
     </div>
   );

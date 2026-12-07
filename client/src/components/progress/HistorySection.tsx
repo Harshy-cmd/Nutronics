@@ -45,7 +45,7 @@ export function HistorySection({
 
   return (
     <section
-      className="bg-white border border-[#E2E8F0] rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs"
+      className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 sm:p-6 space-y-4 shadow-xs"
       data-testid="history-section"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
