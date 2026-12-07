@@ -1,4 +1,5 @@
 import React, { useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import { UploadCloud, X, RotateCcw, CheckCircle2, AlertCircle } from "lucide-react";
 import { getAccessToken } from "../../api";
 
@@ -40,6 +41,7 @@ export function UploadDropzone({
 }) {
   const internalInputRef = useRef<HTMLInputElement>(null);
   const inputRef = fileInputRef || internalInputRef;
+  const prefersReduced = useReducedMotion();
   const [dragging, setDragging] = useState(false);
   const [tasks, setTasks] = useState<UploadTask[]>([]);
 
@@ -147,10 +149,12 @@ export function UploadDropzone({
 
   return (
     <div className="space-y-3">
-      <div
+      <motion.div
         role="region"
         aria-label="Upload health record dropzone"
         tabIndex={0}
+        animate={prefersReduced ? undefined : { scale: dragging ? 1.015 : 1 }}
+        transition={{ duration: 0.18 }}
         onPaste={handlePaste}
         onDragOver={(e) => {
           e.preventDefault();
@@ -191,28 +195,28 @@ export function UploadDropzone({
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="w-full flex flex-col sm:flex-row items-center justify-center gap-2 text-sm text-slate-700 bg-transparent border-0 cursor-pointer min-h-[44px]"
+          className="w-full flex flex-col sm:flex-row items-center justify-center gap-2 text-sm text-[var(--nx-ink)] bg-transparent border-0 cursor-pointer min-h-[44px]"
         >
           <UploadCloud size={18} className="text-[var(--nx-accent)] shrink-0" aria-hidden="true" />
           <span>
             <strong className="font-semibold text-[var(--nx-accent)]">Drag files here</strong>{" "}
-            <span className="text-slate-500">
+            <span className="text-[var(--nx-ink-muted)]">
               or paste from clipboard · PDF, JPG, PNG, HEIC, TXT · up to 20 MB each
             </span>
           </span>
         </button>
-      </div>
+      </motion.div>
 
       {tasks.length > 0 && (
         <ul className="space-y-2 m-0 p-0 list-none" aria-label="Upload progress list">
           {tasks.map((t) => (
             <li
               key={t.id}
-              className="bg-white border border-slate-200 rounded-xl p-3 flex flex-col gap-2 text-xs"
+              className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-xl p-3 flex flex-col gap-2 text-xs"
               data-testid={`upload-task-${t.status}`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-800 truncate">{t.file.name}</span>
+                <span className="font-semibold text-[var(--nx-ink)] truncate">{t.file.name}</span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {t.status === "uploading" && (
                     <button

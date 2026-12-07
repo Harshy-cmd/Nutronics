@@ -1,4 +1,5 @@
 import React from "react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   Scale,
   Droplets,
@@ -18,7 +19,7 @@ import {
   type ProgressSummary,
   type WeightUnit,
 } from "./types";
-import { BlurText, ClickSpark } from "@/components/motion";
+import { BlurText, ClickSpark, MagicBento } from "@/components/motion";
 
 export function TodayHome({
   summary,
@@ -45,6 +46,7 @@ export function TodayHome({
   onOpenExport: () => void;
   waterSaving?: boolean;
 }) {
+  const prefersReduced = useReducedMotion();
   if (loading && !summary) {
     return (
       <section
@@ -96,13 +98,14 @@ export function TodayHome({
       {/* Top Header + Unit Switches */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
+          <div className="nx-patient-eyebrow mb-1">04 · VITALS &amp; TRENDS</div>
           <div className="text-xs font-semibold text-[var(--nx-ink-muted)]">
             {formatTodayHeading(todayIso)}
           </div>
           <BlurText
             as="h2"
             text="Today's progress"
-            className="text-xl sm:text-2xl font-bold text-[var(--nx-ink)] m-0 mt-0.5"
+            className="nx-patient-serif text-2xl sm:text-3xl font-semibold text-[var(--nx-ink)] m-0 mt-0.5"
           />
         </div>
 
@@ -160,7 +163,7 @@ export function TodayHome({
               stroke="var(--nx-border)"
               strokeWidth="5"
             />
-            <circle
+            <motion.circle
               cx="30"
               cy="30"
               r={radius}
@@ -169,11 +172,13 @@ export function TodayHome({
               strokeWidth="5"
               strokeLinecap="round"
               strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
+              initial={prefersReduced ? false : { strokeDashoffset: circumference }}
+              animate={{ strokeDashoffset: dashOffset }}
+              transition={prefersReduced ? { duration: 0 } : { duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
             />
           </svg>
           <span
-            className="absolute text-xs font-bold text-[var(--nx-accent)] tabular-nums"
+            className="absolute text-xs font-bold text-[var(--nx-accent)] tabular-nums nx-patient-mono"
             data-testid="today-ring-count"
           >
             {doneCount}/{totalItems}
@@ -184,162 +189,171 @@ export function TodayHome({
         </p>
       </div>
 
-      {/* 6 Quick-Log Tiles (2 cols mobile, 3 cols desktop) */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        {/* Weight Tile */}
-        <button
-          type="button"
-          onClick={() => onOpenCheckIn(1)}
-          className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
-            todayEntry?.weight != null
-              ? "bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] shadow-xs"
-              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-[var(--nx-border)] hover:border-[var(--nx-accent)]"
-          }`}
-          data-testid="tile-weight"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
-            <Scale size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
-            Weight
-          </div>
-          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
-            {todayEntry?.weight != null
-              ? formatWeightDisplay(todayEntry.weight, weightUnit)
-              : "Tap to log"}
-          </div>
-        </button>
-
-        {/* Water Tile (+250 / +500 quick buttons) */}
-        <div
-          className={`rounded-2xl p-4 min-h-[112px] flex flex-col justify-between gap-2 transition-all ${
-            todayEntry?.water != null && todayEntry.water > 0
-              ? "bg-[var(--nx-surface)] border border-[var(--nx-border)] shadow-xs"
-              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-[var(--nx-border)]"
-          }`}
-          data-testid="tile-water"
-        >
-          <button
-            type="button"
-            onClick={() => onOpenCheckIn(2)}
-            className="text-left bg-transparent border-0 p-0 cursor-pointer space-y-1 w-full"
-          >
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
-              <Droplets size={15} className="text-sky-600" aria-hidden="true" />
-              Water
-            </div>
-            <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
-              {todayEntry?.water != null && todayEntry.water > 0
-                ? `${todayEntry.water} ml`
-                : "Tap to log"}
-            </div>
-          </button>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              disabled={waterSaving}
-              onClick={() => onQuickWater(250)}
-              className="min-h-[36px] px-2.5 rounded-full border border-[var(--nx-border)] bg-[var(--nx-surface)] hover:bg-[var(--nx-accent-soft)] text-[11px] font-semibold text-[var(--nx-accent)] disabled:opacity-50"
-              data-testid="quick-water-250"
-            >
-              +250
-            </button>
-            <button
-              type="button"
-              disabled={waterSaving}
-              onClick={() => onQuickWater(500)}
-              className="min-h-[36px] px-2.5 rounded-full border border-[var(--nx-border)] bg-[var(--nx-surface)] hover:bg-[var(--nx-accent-soft)] text-[11px] font-semibold text-[var(--nx-accent)] disabled:opacity-50"
-              data-testid="quick-water-500"
-            >
-              +500
-            </button>
-          </div>
-        </div>
-
-        {/* Calories Tile */}
-        <button
-          type="button"
-          onClick={() => onOpenCheckIn(2)}
-          className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
-            todayEntry?.calories != null && todayEntry.calories > 0
-              ? "bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] shadow-xs"
-              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-[var(--nx-border)] hover:border-[var(--nx-accent)]"
-          }`}
-          data-testid="tile-calories"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
-            <Flame size={15} className="text-amber-600" aria-hidden="true" />
-            Calories
-          </div>
-          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
-            {todayEntry?.calories != null && todayEntry.calories > 0
-              ? `${todayEntry.calories} kcal`
-              : "Tap to log"}
-          </div>
-        </button>
-
-        {/* Blood Pressure Tile */}
-        <button
-          type="button"
-          onClick={() => onOpenCheckIn(3)}
-          className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
-            todayEntry?.systolic != null && todayEntry?.diastolic != null
-              ? "bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] shadow-xs"
-              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-[var(--nx-border)] hover:border-[var(--nx-accent)]"
-          }`}
-          data-testid="tile-bp"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
-            <HeartPulse size={15} className="text-rose-600" aria-hidden="true" />
-            Blood pressure
-          </div>
-          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
-            {todayEntry?.systolic != null && todayEntry?.diastolic != null
-              ? `${todayEntry.systolic}/${todayEntry.diastolic}`
-              : "Tap to log"}
-          </div>
-        </button>
-
-        {/* Glucose Tile */}
-        <button
-          type="button"
-          onClick={() => onOpenCheckIn(3)}
-          className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
-            todayEntry?.glucose != null
-              ? "bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] shadow-xs"
-              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-[var(--nx-border)] hover:border-[var(--nx-accent)]"
-          }`}
-          data-testid="tile-glucose"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
-            <Activity size={15} className="text-teal-700" aria-hidden="true" />
-            Glucose
-          </div>
-          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
-            {todayEntry?.glucose != null
-              ? formatGlucoseDisplay(todayEntry.glucose, glucoseUnit)
-              : "Tap to log"}
-          </div>
-        </button>
-
-        {/* Photo Tile */}
-        <button
-          type="button"
-          onClick={onOpenPhotos}
-          className={`text-left rounded-2xl p-4 min-h-[112px] flex flex-col justify-between transition-all cursor-pointer ${
-            summary?.photoLoggedToday
-              ? "bg-[var(--nx-surface)] border border-[var(--nx-border)] hover:border-[var(--nx-accent)] shadow-xs"
-              : "bg-[var(--nx-surface-subtle)] border-2 border-dashed border-[var(--nx-border)] hover:border-[var(--nx-accent)]"
-          }`}
-          data-testid="tile-photo"
-        >
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
-            <Camera size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
-            Photo
-          </div>
-          <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)]">
-            {summary?.photoLoggedToday ? "Added today" : "Add"}
-          </div>
-        </button>
-      </div>
+      {/* 6 Quick-Log Tiles (MagicBento) */}
+      <MagicBento
+        columns={3}
+        rowHeight={124}
+        gap={12}
+        radius={16}
+        enableBorderGlow
+        enableSpotlight
+        spotlightRadius={260}
+        clickEffect
+        textAutoHide={false}
+        items={[
+          {
+            id: "weight",
+            title: "Weight",
+            content: (
+              <button
+                type="button"
+                onClick={() => onOpenCheckIn(1)}
+                className="w-full h-full text-left bg-transparent border-0 p-0 flex flex-col justify-between cursor-pointer"
+                data-testid="tile-weight"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
+                  <Scale size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
+                  Weight
+                </div>
+                <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
+                  {todayEntry?.weight != null
+                    ? formatWeightDisplay(todayEntry.weight, weightUnit)
+                    : "Tap to log"}
+                </div>
+              </button>
+            ),
+          },
+          {
+            id: "water",
+            title: "Water",
+            content: (
+              <div className="w-full h-full flex flex-col justify-between gap-2" data-testid="tile-water">
+                <button
+                  type="button"
+                  onClick={() => onOpenCheckIn(2)}
+                  className="text-left bg-transparent border-0 p-0 cursor-pointer space-y-1 w-full"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
+                    <Droplets size={15} className="text-sky-500" aria-hidden="true" />
+                    Water
+                  </div>
+                  <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
+                    {todayEntry?.water != null && todayEntry.water > 0
+                      ? `${todayEntry.water} ml`
+                      : "Tap to log"}
+                  </div>
+                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={waterSaving}
+                    onClick={() => onQuickWater(250)}
+                    className="min-h-[32px] px-2.5 rounded-full border border-[var(--nx-border)] bg-[var(--nx-surface)] hover:bg-[var(--nx-accent-soft)] text-[11px] font-semibold text-[var(--nx-accent)] disabled:opacity-50"
+                    data-testid="quick-water-250"
+                  >
+                    +250
+                  </button>
+                  <button
+                    type="button"
+                    disabled={waterSaving}
+                    onClick={() => onQuickWater(500)}
+                    className="min-h-[32px] px-2.5 rounded-full border border-[var(--nx-border)] bg-[var(--nx-surface)] hover:bg-[var(--nx-accent-soft)] text-[11px] font-semibold text-[var(--nx-accent)] disabled:opacity-50"
+                    data-testid="quick-water-500"
+                  >
+                    +500
+                  </button>
+                </div>
+              </div>
+            ),
+          },
+          {
+            id: "calories",
+            title: "Calories",
+            content: (
+              <button
+                type="button"
+                onClick={() => onOpenCheckIn(2)}
+                className="w-full h-full text-left bg-transparent border-0 p-0 flex flex-col justify-between cursor-pointer"
+                data-testid="tile-calories"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
+                  <Flame size={15} className="text-amber-500" aria-hidden="true" />
+                  Calories
+                </div>
+                <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
+                  {todayEntry?.calories != null && todayEntry.calories > 0
+                    ? `${todayEntry.calories} kcal`
+                    : "Tap to log"}
+                </div>
+              </button>
+            ),
+          },
+          {
+            id: "bp",
+            title: "Blood pressure",
+            content: (
+              <button
+                type="button"
+                onClick={() => onOpenCheckIn(3)}
+                className="w-full h-full text-left bg-transparent border-0 p-0 flex flex-col justify-between cursor-pointer"
+                data-testid="tile-bp"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
+                  <HeartPulse size={15} className="text-rose-500" aria-hidden="true" />
+                  Blood pressure
+                </div>
+                <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
+                  {todayEntry?.systolic != null && todayEntry?.diastolic != null
+                    ? `${todayEntry.systolic}/${todayEntry.diastolic}`
+                    : "Tap to log"}
+                </div>
+              </button>
+            ),
+          },
+          {
+            id: "glucose",
+            title: "Glucose",
+            content: (
+              <button
+                type="button"
+                onClick={() => onOpenCheckIn(3)}
+                className="w-full h-full text-left bg-transparent border-0 p-0 flex flex-col justify-between cursor-pointer"
+                data-testid="tile-glucose"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
+                  <Activity size={15} className="text-teal-500" aria-hidden="true" />
+                  Glucose
+                </div>
+                <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)] tabular-nums">
+                  {todayEntry?.glucose != null
+                    ? formatGlucoseDisplay(todayEntry.glucose, glucoseUnit)
+                    : "Tap to log"}
+                </div>
+              </button>
+            ),
+          },
+          {
+            id: "photo",
+            title: "Photo",
+            content: (
+              <button
+                type="button"
+                onClick={onOpenPhotos}
+                className="w-full h-full text-left bg-transparent border-0 p-0 flex flex-col justify-between cursor-pointer"
+                data-testid="tile-photo"
+              >
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--nx-ink-muted)]">
+                  <Camera size={15} className="text-[var(--nx-accent)]" aria-hidden="true" />
+                  Photo
+                </div>
+                <div className="text-base sm:text-lg font-bold text-[var(--nx-ink)]">
+                  {summary?.photoLoggedToday ? "Added today" : "Add"}
+                </div>
+              </button>
+            ),
+          },
+        ]}
+      />
     </section>
   );
 }

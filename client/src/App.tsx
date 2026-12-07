@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertTriangle,
   Bell,
   CalendarCheck,
   ChevronRight,
   CircleHelp,
-  Eye,
   FileText,
   Heart,
   Home,
@@ -25,7 +25,6 @@ import {
   BellIcon,
   BookIcon,
   ChevronIcon,
-  EyeIcon,
   HomeIcon,
   LogOutIcon,
   MenuIcon,
@@ -39,7 +38,12 @@ import type { User } from "./types";
 import { Card } from "./components/Card";
 import { Breadcrumbs } from "./components/Breadcrumbs";
 import { BrandLockup, NutronicsMark } from "./components/BrandMark";
+import { CommandPalette } from "./components/CommandPalette";
 import { useTheme } from "./hooks/useTheme";
+import { useMagicBentoCursor } from "./hooks/useMagicBentoCursor";
+import { AnimatedList, StarBorder } from "@/components/motion";
+import { MenuContainer, MenuItem } from "@/components/ui/fluid-menu";
+import "./styles/patientStitch.css";
 import { Landing } from "./pages/Landing";
 import { AuthPage } from "./components/AuthPage";
 import { ForgotPasswordPage } from "./components/ForgotPasswordPage";
@@ -145,9 +149,6 @@ export default function App() {
   const [large, setLarge] = useState(
     localStorage.getItem("textSize") || "16px",
   );
-  const [contrast, setContrast] = useState(
-    localStorage.getItem("contrast") === "true",
-  );
   const [mobile, setMobile] = useState(false);
   const [doctorQueueCount, setDoctorQueueCount] = useState(0);
   const [doctorTopSearch, setDoctorTopSearch] = useState("");
@@ -167,6 +168,9 @@ export default function App() {
   const [maintenanceBanner, setMaintenanceBanner] = useState("");
   const [portalNotifOpen, setPortalNotifOpen] = useState(false);
   const [portalNotifTab, setPortalNotifTab] = useState<"all" | "messages" | "alerts">("all");
+  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false);
+  const sosModalRef = useRef<HTMLDivElement>(null);
+  const prefersReduced = useReducedMotion();
   const [patientMeta, setPatientMeta] = useState<{ reminders: any[]; notifications: any[]; messages: any[] }>({
     reminders: [],
     notifications: [],
@@ -205,7 +209,57 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (me?.role !== "PATIENT") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [me?.role]);
+
+  useEffect(() => {
+    if (!sos) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const modal = sosModalRef.current;
+    const focusables = modal
+      ? Array.from(
+          modal.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        )
+      : [];
+    focusables[0]?.focus();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSos(false);
+        return;
+      }
+      if (e.key === "Tab" && focusables.length > 0) {
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      prevFocus?.focus?.();
+    };
+  }, [sos]);
+
   const role = me?.role || "PATIENT";
+  useMagicBentoCursor(Boolean(me && role === "PATIENT"));
   const groups: Record<
     string,
     { key: string; label: string; icon: any; url: string }[]
@@ -462,10 +516,8 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.style.setProperty("--base-size", large);
-    document.documentElement.classList.toggle("high-contrast", contrast);
     localStorage.setItem("textSize", large);
-    localStorage.setItem("contrast", String(contrast));
-  }, [large, contrast]);
+  }, [large]);
 
   useEffect(() => {
     if (role !== "DOCTOR") return;
@@ -796,7 +848,9 @@ export default function App() {
       : "SMART HEALTH COMPANION";
 
   return (
-    <div className={`app-shell ${isDoctor ? "doc-shell" : ""} ${isAdmin ? "admin-shell" : ""}`}>
+    <div
+      className={`app-shell ${role === "PATIENT" ? "nx-patient-shell" : ""} ${isDoctor ? "doc-shell" : ""} ${isAdmin ? "admin-shell" : ""}`}
+    >
       {mobile && (
         <div
           className="nx-mobile-backdrop"
@@ -805,84 +859,137 @@ export default function App() {
         />
       )}
       <aside className={`sidebar ${mobile ? "mobile-open" : ""}`}>
-        <Link
-          className="brand"
-          to={
-            role === "PATIENT"
-              ? "/patient/home"
-              : isDoctor
-                ? "/doctor/dashboard"
-                : "/admin/dashboard"
-          }
-          onClick={() => setMobile(false)}
-        >
-          <BrandLockup subtitle={brandSubtitle} compact={isDoctor} markSize={38} />
-        </Link>
-        <div className="workspace-label">
-          {role === "PATIENT"
-            ? "YOUR HEALTH"
-            : isDoctor
-              ? "CLINICAL WORKSPACE"
-              : "PLATFORM"}
-        </div>
-        <nav aria-label="Workspace navigation">
-          {nav.map((item) => (
+        {role === "PATIENT" ? (
+          <>
             <Link
-              key={item.key}
-              to={item.url}
+              className="brand nx-fluid-brand"
+              to="/patient/home"
+              aria-label="Nutronics home"
+              title="Nutronics — Smart Health Companion"
               onClick={() => setMobile(false)}
-              className={`nav-link ${key === item.key ? "active" : ""}`}
             >
-              <item.icon size={19} aria-hidden="true" />
-              <span>{item.label}</span>
-              {item.key === "verification" && doctorQueueCount > 0 && (
-                <em className="doc-nav-badge">{doctorQueueCount}</em>
-              )}
-              {isAdmin && item.key === "users" && adminBadges.unassigned > 0 && (
-                <em className="adm-nav-badge" aria-label={`${adminBadges.unassigned} unassigned patients`}>{adminBadges.unassigned}</em>
-              )}
-              {isAdmin && item.key === "config" && adminBadges.settings > 0 && (
-                <em className="adm-nav-badge" aria-label={`${adminBadges.settings} pending settings items`}>{adminBadges.settings}</em>
-              )}
+              <NutronicsMark size={38} />
             </Link>
-          ))}
-        </nav>
-        <div className="side-bottom">
-          {role === "PATIENT" && (
-            <div className="care-card">
-              <div className="care-icon">
-                <Heart size={17} aria-hidden="true" />
+            <nav aria-label="Workspace navigation" className="nx-fluid-nav">
+              <MenuContainer>
+                <MenuItem
+                  ariaLabel="Toggle navigation menu"
+                  icon={
+                    <div className="relative w-5 h-5">
+                      <div className="absolute inset-0 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] origin-center opacity-100 scale-100 rotate-0 [div[data-expanded=true]_&]:opacity-0 [div[data-expanded=true]_&]:scale-0 [div[data-expanded=true]_&]:rotate-180">
+                        <Menu size={19} strokeWidth={1.75} aria-hidden="true" />
+                      </div>
+                      <div className="absolute inset-0 flex items-center justify-center transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] origin-center opacity-0 scale-0 -rotate-180 [div[data-expanded=true]_&]:opacity-100 [div[data-expanded=true]_&]:scale-100 [div[data-expanded=true]_&]:rotate-0">
+                        <X size={19} strokeWidth={1.75} aria-hidden="true" />
+                      </div>
+                    </div>
+                  }
+                />
+                {nav.map((item) => (
+                  <MenuItem
+                    key={item.key}
+                    label={item.label}
+                    isActive={key === item.key}
+                    icon={<item.icon size={19} strokeWidth={1.75} aria-hidden="true" />}
+                    onClick={() => {
+                      navigate(item.url);
+                      setMobile(false);
+                    }}
+                  />
+                ))}
+              </MenuContainer>
+            </nav>
+            <div className="side-bottom nx-fluid-bottom">
+              <div
+                className="care-card nx-fluid-care-card"
+                title="Care, made personal. Your health journey is yours. We’re here to help."
+              >
+                <div className="care-icon">
+                  <Heart size={16} aria-hidden="true" />
+                </div>
+                <div className="sr-only">
+                  <b>Care, made personal.</b>
+                  <p>Your health journey is yours. We’re here to help.</p>
+                </div>
               </div>
-              <div>
-                <b>Care, made personal.</b>
-                <p>Your health journey is yours. We’re here to help.</p>
+              <button
+                type="button"
+                className="nx-fluid-rail-btn"
+                onClick={logout}
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut size={18} aria-hidden="true" />
+              </button>
+              <div className="user-mini nx-fluid-avatar" title={`${me.name} · Patient account`}>
+                <div className="avatar">
+                  {me.name
+                    .split(" ")
+                    .map((x) => x[0])
+                    .slice(0, 2)
+                    .join("")}
+                </div>
               </div>
             </div>
-          )}
-          <button className="nav-link logout" onClick={logout}>
-            {isDoctor ? <LogOutIcon size={18} /> : <LogOut size={18} aria-hidden="true" />} Sign out
-          </button>
-          <div className="user-mini">
-            <div className="avatar">
-              {me.name
-                .split(" ")
-                .map((x) => x[0])
-                .slice(0, 2)
-                .join("")}
+          </>
+        ) : (
+          <>
+            <Link
+              className="brand"
+              to={isDoctor ? "/doctor/dashboard" : "/admin/dashboard"}
+              onClick={() => setMobile(false)}
+            >
+              <BrandLockup subtitle={brandSubtitle} compact={isDoctor} markSize={38} />
+            </Link>
+            <div className="workspace-label">
+              {isDoctor ? "CLINICAL WORKSPACE" : "PLATFORM"}
             </div>
-            <div>
-              <b>{me.name}</b>
-              <small>
-                {role === "PATIENT"
-                  ? "Patient account"
-                  : isDoctor
-                    ? "Care team"
-                    : "Administrator"}
-              </small>
+            <nav aria-label="Workspace navigation">
+              {nav.map((item) => {
+                const isActive = key === item.key;
+                return (
+                  <Link
+                    key={item.key}
+                    to={item.url}
+                    onClick={() => setMobile(false)}
+                    className={`nav-link ${isActive ? "active" : ""}`}
+                  >
+                    <item.icon size={19} aria-hidden="true" />
+                    <span>{item.label}</span>
+                    {item.key === "verification" && doctorQueueCount > 0 && (
+                      <em className="doc-nav-badge">{doctorQueueCount}</em>
+                    )}
+                    {isAdmin && item.key === "users" && adminBadges.unassigned > 0 && (
+                      <em className="adm-nav-badge" aria-label={`${adminBadges.unassigned} unassigned patients`}>{adminBadges.unassigned}</em>
+                    )}
+                    {isAdmin && item.key === "config" && adminBadges.settings > 0 && (
+                      <em className="adm-nav-badge" aria-label={`${adminBadges.settings} pending settings items`}>{adminBadges.settings}</em>
+                    )}
+                  </Link>
+                );
+              })}
+            </nav>
+            <div className="side-bottom">
+              <button className="nav-link logout" onClick={logout}>
+                {isDoctor ? <LogOutIcon size={18} /> : <LogOut size={18} aria-hidden="true" />} Sign out
+              </button>
+              <div className="user-mini">
+                <div className="avatar">
+                  {me.name
+                    .split(" ")
+                    .map((x) => x[0])
+                    .slice(0, 2)
+                    .join("")}
+                </div>
+                <div>
+                  <b>{me.name}</b>
+                  <small>{isDoctor ? "Care team" : "Administrator"}</small>
+                </div>
+                {isDoctor ? <ChevronIcon size={16} /> : <ChevronRight size={16} aria-hidden="true" />}
+              </div>
             </div>
-            {isDoctor ? <ChevronIcon size={16} /> : <ChevronRight size={16} aria-hidden="true" />}
-          </div>
-        </div>
+          </>
+        )}
       </aside>
       <main className="main-area">
         <header className="topbar">
@@ -954,6 +1061,18 @@ export default function App() {
             />
           )}
           <div className="top-actions">
+            {role === "PATIENT" && (
+              <button
+                type="button"
+                className="nx-pill-trigger hidden sm:inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium"
+                onClick={() => setCmdPaletteOpen(true)}
+                aria-label="Open command palette"
+                title="Command palette (⌘K)"
+              >
+                <span>Search</span>
+                <kbd className="nx-patient-mono text-[11px] opacity-75">⌘K</kbd>
+              </button>
+            )}
             {isAdmin && (
               <button
                 type="button"
@@ -1012,14 +1131,6 @@ export default function App() {
               title={theme === "dark" ? "Light mode" : "Dark mode"}
             >
               {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-            </button>
-            <button
-              className={`${isAdmin ? "adm-icon-btn" : "icon-button"} ${contrast ? "on" : ""}`}
-              onClick={() => setContrast(!contrast)}
-              aria-label="Toggle high contrast"
-              aria-pressed={contrast}
-            >
-              {isDoctor ? <EyeIcon size={18} /> : <Eye size={18} />}
             </button>
             <div className="adm-notif-wrap">
               <button
@@ -1093,7 +1204,7 @@ export default function App() {
               {!isAdmin && portalNotifOpen && (
                 <div
                   ref={portalNotifRef}
-                  className="adm-notif-popover"
+                  className={`adm-notif-popover ${role === "PATIENT" ? "nx-glass-notif" : ""}`}
                   role="dialog"
                   aria-label="Notifications"
                 >
@@ -1162,23 +1273,18 @@ export default function App() {
                         <div className="adm-notif-empty">No pending clinical reviews right now.</div>
                       )
                     ) : visiblePortalNotifications.length > 0 ? (
-                      visiblePortalNotifications.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          className="adm-notif-item nx-notif-action"
-                          onClick={() => {
+                      <AnimatedList
+                        items={visiblePortalNotifications.map((item) => ({
+                          id: item.id,
+                          title: item.title,
+                          subtitle: item.meta,
+                          onSelect: () => {
                             setPortalNotifOpen(false);
                             navigate(item.to);
-                          }}
-                        >
-                          <div className="adm-notif-body">
-                            <div className="adm-notif-title">{item.title}</div>
-                            <div className="adm-notif-meta">{item.meta}</div>
-                          </div>
-                          <ChevronRight size={14} className="nx-notif-arrow" aria-hidden="true" />
-                        </button>
-                      ))
+                          },
+                        }))}
+                        stagger={24}
+                      />
                     ) : (
                       <div className="adm-notif-empty">You’re all caught up.</div>
                     )}
@@ -1225,17 +1331,41 @@ export default function App() {
               <span>{maintenanceBanner}</span>
             </div>
           )}
-          <PageRouter
-            page={key}
-            data={data}
-            role={role}
-            doctorName={me.name}
-            adminName={me.name}
-            currentUserId={me.id}
-            refresh={load}
-            notify={msg}
-            onAdminMetaUpdate={loadAdminMeta}
-          />
+          {role === "PATIENT" ? (
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={loc.pathname}
+                initial={prefersReduced ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+              >
+                <PageRouter
+                  page={key}
+                  data={data}
+                  role={role}
+                  doctorName={me.name}
+                  adminName={me.name}
+                  currentUserId={me.id}
+                  refresh={load}
+                  notify={msg}
+                  onAdminMetaUpdate={loadAdminMeta}
+                />
+              </motion.div>
+            </AnimatePresence>
+          ) : (
+            <PageRouter
+              page={key}
+              data={data}
+              role={role}
+              doctorName={me.name}
+              adminName={me.name}
+              currentUserId={me.id}
+              refresh={load}
+              notify={msg}
+              onAdminMetaUpdate={loadAdminMeta}
+            />
+          )}
         </section>
         <footer className="footer-disclaimer">
           <p><NutronicsMark size={18} />{DISCLAIMER}</p>
@@ -1279,9 +1409,35 @@ export default function App() {
         </div>
       )}
 
+      {role === "PATIENT" && (
+        <CommandPalette
+          open={cmdPaletteOpen}
+          onClose={() => setCmdPaletteOpen(false)}
+          onOpenSos={openSos}
+          onToggleTheme={toggleTheme}
+          onLogout={logout}
+          theme={theme}
+        />
+      )}
+
       {sos && (
         <div className="modal-back">
-          <div className="modal sos-modal" role="dialog" aria-modal="true" aria-labelledby="sos-title" aria-describedby="sos-description">
+          <StarBorder
+            as="div"
+            radius={22}
+            color="#D75D68"
+            trailColor="#FFB2B8"
+            backgroundColor="transparent"
+            className="!p-[1.5px] max-w-[460px] w-full"
+          >
+            <div
+              ref={sosModalRef}
+              className="modal sos-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="sos-title"
+              aria-describedby="sos-description"
+            >
             <button
               className="close"
               onClick={() => setSos(false)}
@@ -1316,7 +1472,8 @@ export default function App() {
               </button>
             </div>
             <small>For urgent danger, contact your local emergency number directly.</small>
-          </div>
+            </div>
+          </StarBorder>
         </div>
       )}
     </div>

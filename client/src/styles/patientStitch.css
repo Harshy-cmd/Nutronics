@@ -1,0 +1,473 @@
+/* ==========================================================================
+   Nutronics Clinical Patient Portal — Stitch Design System Tokens & Overrides
+   Scoped to .nx-patient-shell so Doctor/Admin portals remain untouched.
+   ========================================================================== */
+
+.nx-patient-shell {
+  --nx-wine: #6D001F;
+  --nx-wine-bright: #8F1A33;
+  --nx-coral: #D75D68;
+  --nx-pink: #8F1A33;
+  --nx-wine-tint: #F9F2F3;
+  --nx-emerald: #059669;
+  --nx-amber: #D97706;
+  --nx-blue: #0284C7;
+
+  --nx-canvas: #FEF8F9;
+  --nx-surface: #FFFFFF;
+  --nx-surface-lowest: #FFFFFF;
+  --nx-surface-low: #F9F2F3;
+  --nx-surface-mid: #F3ECED;
+  --nx-surface-high: #EBE2E4;
+  --nx-surface-highest: #E2D6D8;
+  --nx-border: #DEBFC0;
+  --nx-ink: #1D1B1C;
+  --nx-ink-muted: #574143;
+  --nx-outline: #8B7172;
+  --nx-accent: #8F1A33;
+  --nx-accent-hover: #6D001F;
+  --nx-accent-soft: rgba(143, 26, 51, 0.12);
+  --nx-accent-border: rgba(143, 26, 51, 0.3);
+
+  --nx-font-serif: "Crimson Pro", Georgia, serif;
+  --nx-font-sans: "Commissioner", system-ui, -apple-system, sans-serif;
+  --nx-font-mono: "Source Code Pro", ui-monospace, monospace;
+
+  background-color: var(--nx-canvas);
+  color: var(--nx-ink);
+  font-family: var(--nx-font-sans);
+}
+
+[data-theme="dark"] .nx-patient-shell {
+  --nx-wine: #8F1A33;
+  --nx-wine-bright: #A82240;
+  --nx-coral: #D75D68;
+  --nx-pink: #E8788A;
+  --nx-wine-tint: #201011;
+  --nx-emerald: #10B981;
+  --nx-amber: #F59E0B;
+  --nx-blue: #38BDF8;
+
+  --nx-canvas: #0E0D0B;
+  --nx-surface: #151314;
+  --nx-surface-lowest: #100E0F;
+  --nx-surface-low: #191516;
+  --nx-surface-mid: #1F1A1B;
+  --nx-surface-high: #282123;
+  --nx-surface-highest: #332B2D;
+  --nx-border: #3D2E30;
+  --nx-ink: #F3ECEE;
+  --nx-ink-muted: #D5BFC1;
+  --nx-outline: #9D8284;
+  --nx-accent: #D75D68;
+  --nx-accent-hover: #E8788A;
+  --nx-accent-soft: rgba(143, 26, 51, 0.28);
+  --nx-accent-border: rgba(215, 93, 104, 0.35);
+}
+
+.nx-patient-shell .sidebar {
+  width: 88px;
+  padding: 20px 12px 18px;
+  background: var(--nx-surface-lowest);
+  border-right: 1px solid var(--nx-border);
+  align-items: center;
+  overflow: visible;
+}
+
+.nx-patient-shell .nx-fluid-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+
+.nx-patient-shell .nx-fluid-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+.nx-patient-shell .nx-fluid-bottom {
+  align-items: center;
+  justify-items: center;
+  gap: 10px;
+}
+
+.nx-patient-shell .nx-fluid-care-card {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  margin: 0;
+  border-radius: 999px;
+  align-items: center;
+  justify-content: center;
+}
+
+.nx-patient-shell .nx-fluid-care-card .care-icon {
+  margin-top: 0;
+}
+
+.nx-patient-shell .nx-fluid-rail-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  border: 1px solid var(--nx-border);
+  background: var(--nx-surface);
+  color: var(--nx-ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 180ms ease, border-color 180ms ease, background-color 180ms ease;
+}
+
+.nx-patient-shell .nx-fluid-rail-btn:hover {
+  color: var(--nx-accent);
+  border-color: var(--nx-accent-border);
+  background: var(--nx-accent-soft);
+}
+
+.nx-patient-shell .nx-fluid-avatar {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  justify-content: center;
+}
+
+@media (min-width: 761px) {
+  .nx-patient-shell .main-area {
+    margin-left: 88px;
+  }
+}
+
+.nx-patient-shell .sidebar nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nx-patient-shell .sidebar .nav-link {
+  position: relative;
+  border-radius: 12px;
+  color: var(--nx-ink-muted);
+  transition: color 180ms ease, background-color 180ms ease;
+  z-index: 1;
+}
+
+.nx-patient-shell .sidebar .nav-link:hover {
+  color: var(--nx-ink);
+  background: rgba(143, 26, 51, 0.08);
+}
+
+.nx-patient-shell .sidebar .nav-link.active {
+  color: #FFFFFF;
+  background: transparent;
+}
+
+.nx-patient-nav-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #8F1A33 0%, #701227 100%);
+  box-shadow: 0 6px 20px -6px rgba(143, 26, 51, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  z-index: -1;
+}
+
+.nx-patient-shell .care-card {
+  background: var(--nx-wine-tint);
+  border: 1px solid var(--nx-border);
+  border-radius: 14px;
+}
+
+.nx-patient-shell .topbar {
+  background: color-mix(in srgb, var(--nx-surface) 82%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-bottom: 1px solid var(--nx-border);
+}
+
+.nx-patient-shell .top-actions .icon-button,
+.nx-patient-shell .nx-pill-trigger {
+  background: var(--nx-surface-low);
+  border: 1px solid var(--nx-border);
+  color: var(--nx-ink);
+  border-radius: 9999px;
+  transition: border-color 180ms ease, background-color 180ms ease, transform 150ms ease;
+}
+
+.nx-patient-shell .top-actions .icon-button:hover,
+.nx-patient-shell .nx-pill-trigger:hover {
+  border-color: var(--nx-coral);
+  background: var(--nx-surface-mid);
+}
+
+@keyframes nxSosPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(215, 93, 104, 0.48);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(215, 93, 104, 0);
+  }
+}
+
+.nx-patient-shell .sos-button {
+  background: var(--nx-coral);
+  color: #1D1D1D;
+  border: none;
+  border-radius: 9999px;
+  font-weight: 600;
+  animation: nxSosPulse 2.6s ease-in-out infinite;
+}
+
+.nx-patient-shell .sos-button:hover {
+  background: #E8788A;
+}
+
+.nx-patient-shell .nx-glass-notif {
+  background: color-mix(in srgb, var(--nx-surface-low) 88%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--nx-border);
+  box-shadow: 0 24px 48px -16px rgba(0, 0, 0, 0.45);
+}
+
+.nx-patient-serif {
+  font-family: var(--nx-font-serif);
+}
+
+.nx-patient-mono {
+  font-family: var(--nx-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.nx-patient-eyebrow {
+  font-family: var(--nx-font-sans);
+  font-size: 11px;
+  line-height: 16px;
+  letter-spacing: 0.12em;
+  font-weight: 600;
+  text-transform: uppercase;
+  color: var(--nx-pink);
+}
+
+.nx-patient-card {
+  background: var(--nx-surface);
+  border: 1px solid var(--nx-border);
+  border-radius: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-patient-shell .sos-button {
+    animation: none !important;
+  }
+}
+
+/* ---------- Diet Plan Stitch Overrides ---------- */
+.nx-patient-shell .diet-hero-card,
+.nx-patient-shell .diet-progress-card,
+.nx-patient-shell .diet-meal-card,
+.nx-patient-shell .week-grid-card,
+.nx-patient-shell .diet-empty-onboarding {
+  background: var(--nx-surface);
+  border-color: var(--nx-border);
+}
+
+.nx-patient-shell .diet-tab-pills {
+  background: var(--nx-surface-low);
+  border: 1px solid var(--nx-border);
+}
+
+.nx-patient-shell .diet-tab-pill {
+  position: relative;
+  z-index: 1;
+  color: var(--nx-ink-muted);
+}
+
+.nx-patient-shell .diet-tab-pill.active {
+  background: transparent;
+  color: #FFFFFF;
+}
+
+.nx-patient-shell .diet-macro-tile {
+  background: var(--nx-surface-low);
+  border-color: var(--nx-border);
+}
+
+.nx-patient-shell .diet-dish-chip {
+  background: var(--nx-surface-low);
+  border-color: var(--nx-border);
+}
+
+/* ---------- Reminders Stitch Overrides ---------- */
+.nx-patient-shell .rem-hero-card,
+.nx-patient-shell .rem-card,
+.nx-patient-shell .rem-rail-card,
+.nx-patient-shell .rem-notice-pill {
+  background: var(--nx-surface);
+  border-color: var(--nx-border);
+}
+
+.nx-patient-shell .rem-filter-pill {
+  background: var(--nx-surface-low);
+  border-color: var(--nx-border);
+  color: var(--nx-ink-muted);
+}
+
+.nx-patient-shell .rem-filter-pill.active {
+  background: var(--nx-wine-bright);
+  border-color: var(--nx-wine-bright);
+  color: #FFFFFF;
+}
+
+/* ---------- Profile & Settings Stitch Overrides ---------- */
+.nx-patient-shell .prof-hero-card,
+.nx-patient-shell .prof-card,
+.nx-patient-shell .prof-rail-card {
+  background: var(--nx-surface);
+  border-color: var(--nx-border);
+}
+
+.nx-patient-shell .prof-hero-avatar {
+  background: var(--nx-wine-bright);
+  color: #FFFFFF;
+}
+
+.nx-patient-shell .prof-hero-tag {
+  background: var(--nx-accent-soft);
+  border-color: var(--nx-accent-border);
+  color: var(--nx-ink);
+}
+
+.nx-patient-shell .rem-hero-copy h2 {
+  color: var(--nx-ink);
+  font-family: var(--nx-font-serif);
+}
+
+.nx-patient-shell .rem-hero-copy p {
+  color: var(--nx-ink-muted);
+}
+
+.nx-patient-shell .rem-hero-eyebrow {
+  color: var(--nx-pink);
+}
+
+.nx-patient-shell .rem-hero-card.is-complete .rem-hero-eyebrow {
+  color: var(--nx-emerald);
+}
+
+.nx-patient-shell .rem-hero-snooze {
+  color: var(--nx-ink);
+  border-color: var(--nx-border);
+  background: var(--nx-surface-low);
+}
+
+.nx-patient-shell .rem-ring-fill {
+  stroke: var(--nx-wine-bright);
+  transition: stroke-dashoffset 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------- Universal MagicBento Spotlight + Border Glow on Tabs & Cards ---------- */
+.nx-patient-shell {
+  --nx-mb-glow-rgb: 143, 26, 51;
+  --nx-mb-spot-alpha: 0.085;
+  --nx-mb-glow-alpha: 0.72;
+}
+
+[data-theme="dark"] .nx-patient-shell {
+  --nx-mb-glow-rgb: 215, 93, 104;
+  --nx-mb-spot-alpha: 0.14;
+  --nx-mb-glow-alpha: 0.92;
+}
+
+:where(
+  .nx-patient-shell .sidebar .nav-link,
+  .nx-patient-shell .care-card,
+  .nx-patient-shell .nx-patient-card,
+  .nx-patient-shell .diet-meal-card,
+  .nx-patient-shell .week-grid-card,
+  .nx-patient-shell .rem-hero-card,
+  .nx-patient-shell .rem-card,
+  .nx-patient-shell .rem-side-card,
+  .nx-patient-shell .prof-card,
+  .nx-patient-shell .prof-rail-card,
+  .nx-patient-shell .content section.rounded-2xl,
+  .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-2xl,
+  .nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-xl.border,
+  .nx-patient-shell .content [data-testid="records-dropzone"]
+) {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.nx-patient-shell .sidebar .nav-link::before,
+.nx-patient-shell .care-card::before,
+.nx-patient-shell .nx-patient-card::before,
+.nx-patient-shell .diet-meal-card::before,
+.nx-patient-shell .week-grid-card::before,
+.nx-patient-shell .rem-hero-card::before,
+.nx-patient-shell .rem-card::before,
+.nx-patient-shell .rem-side-card::before,
+.nx-patient-shell .prof-card::before,
+.nx-patient-shell .prof-rail-card::before,
+.nx-patient-shell .content section.rounded-2xl::before,
+.nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-2xl::before,
+.nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-xl.border::before,
+.nx-patient-shell .content [data-testid="records-dropzone"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: radial-gradient(
+    240px circle at var(--mb-x, -999px) var(--mb-y, -999px),
+    rgba(var(--nx-mb-glow-rgb), calc(var(--nx-mb-spot-alpha) * var(--mb-hot, 0))),
+    transparent 70%
+  );
+  transition: opacity 180ms ease;
+}
+
+.nx-patient-shell .sidebar .nav-link::after,
+.nx-patient-shell .care-card::after,
+.nx-patient-shell .nx-patient-card::after,
+.nx-patient-shell .diet-meal-card::after,
+.nx-patient-shell .week-grid-card::after,
+.nx-patient-shell .rem-hero-card::after,
+.nx-patient-shell .rem-card::after,
+.nx-patient-shell .rem-side-card::after,
+.nx-patient-shell .prof-card::after,
+.nx-patient-shell .prof-rail-card::after,
+.nx-patient-shell .content section.rounded-2xl::after,
+.nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-2xl::after,
+.nx-patient-shell .content [class*="bg-[var(--nx-surface)]"].rounded-xl.border::after,
+.nx-patient-shell .content [data-testid="records-dropzone"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  padding: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      200px circle at var(--mb-x, -999px) var(--mb-y, -999px),
+      rgba(var(--nx-mb-glow-rgb), calc(var(--nx-mb-glow-alpha) * var(--mb-near, 0))) 0%,
+      rgba(var(--nx-mb-glow-rgb), calc(var(--nx-mb-glow-alpha) * var(--mb-near, 0) * 0.45)) 45%,
+      transparent 75%
+    ),
+    radial-gradient(
+      circle at var(--mb-wx, -999px) var(--mb-wy, -999px),
+      transparent calc(var(--mb-wr, 0px) - 80px),
+      rgba(var(--nx-mb-glow-rgb), calc(var(--nx-mb-glow-alpha) * var(--mb-wa, 0) * 0.75)) calc(var(--mb-wr, 0px) - 20px),
+      transparent var(--mb-wr, 0px)
+    );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+}

@@ -16,6 +16,7 @@ import {
   Video as Video01Icon,
   type LucideIcon
 } from 'lucide-react';
+import './AnimatedList.css';
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 

@@ -86,7 +86,7 @@ describe("Doctor Portal Phase 1 – Foundation", () => {
     expect(container.querySelector('input[aria-label="Search patients or records"]')).toBeTruthy();
     expect(container.querySelector('nav[aria-label="Breadcrumb"]')).toBeTruthy();
     expect(container.querySelector('select[aria-label="Text size"]')).toBeTruthy();
-    expect(container.querySelector('button[aria-label="Toggle high contrast"]')).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Toggle high contrast"]')).toBeNull();
     expect(container.querySelector('button[aria-label="Notifications"]')).toBeTruthy();
     expect(container.querySelector(".doc-nav-badge")?.textContent).toBe("2");
   });

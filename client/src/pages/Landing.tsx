@@ -6,16 +6,14 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { Link } from "react-router-dom";
-import { useReducedMotion } from "motion/react";
+import { motion, useReducedMotion, useScroll, useSpring } from "motion/react";
 import {
   Activity,
   AlertTriangle,
   ArrowRight,
   ArrowUp,
-  ArrowUpRight,
   BellRing,
   Check,
-  CheckCircle2,
   ChevronDown,
   EyeOff,
   FileText,
@@ -34,8 +32,8 @@ import {
 } from "lucide-react";
 
 import type { User } from "../types";
-import { DEMO_ACCOUNTS } from "../demoAccounts";
 import { DISCLAIMER } from "../constants";
+import { NutronicsMark } from "../components/BrandMark";
 import { useTheme } from "../hooks/useTheme";
 
 type HeroTab = "reminders" | "ai";
@@ -401,13 +399,14 @@ const LANDING_STYLES = `
   [data-theme="dark"] .nx-stitch .st-breathing-glow { animation: stBreathingGlowDark 5s ease-in-out infinite; }
 
   @keyframes stMarqueeScroll {
-    0% { transform: translateX(0); }
-    100% { transform: translateX(-50%); }
+    0% { transform: translate3d(0, 0, 0); }
+    100% { transform: translate3d(-50%, 0, 0); }
   }
   .st-marquee-track {
     display: flex;
     width: max-content;
-    animation: stMarqueeScroll var(--marquee-duration, 32s) linear infinite;
+    will-change: transform;
+    animation: stMarqueeScroll 42s linear infinite;
   }
   .st-marquee-wrap:hover .st-marquee-track {
     animation-play-state: paused;
@@ -489,11 +488,14 @@ const LANDING_STYLES = `
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .nx-stitch *, .nx-stitch *::before, .nx-stitch *::after {
+    .nx-stitch *:not(.st-marquee-track), .nx-stitch *::before, .nx-stitch *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
+    }
+    .nx-stitch .st-marquee-track {
+      animation: stMarqueeScroll 42s linear infinite !important;
     }
     .st-sr-item, .st-reveal-line, .st-hero-stagger {
       opacity: 1 !important;
@@ -511,7 +513,7 @@ function portalPathForUser(user?: User | null): string {
 }
 
 export function Landing({
-  login,
+  login: _login,
   user,
 }: {
   login: (email: string) => Promise<void>;
@@ -524,18 +526,14 @@ export function Landing({
   const [activeNav, setActiveNav] = useState<string>("");
   const [scrolledPast40, setScrolledPast40] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
 
   const [heroTab, setHeroTab] = useState<HeroTab>("reminders");
-  const [activeDemo, setActiveDemo] = useState<DemoRole>("patient");
+  const [activeDemo] = useState<DemoRole>("patient");
   const [lunchEaten, setLunchEaten] = useState(false);
   const [displayCalories, setDisplayCalories] = useState(830);
   const [confettiParticles, setConfettiParticles] = useState<
     { id: number; tx: string; ty: string; color: string }[]
   >([]);
-
-  const [demoBusy, setDemoBusy] = useState<string | null>(null);
-  const [demoError, setDemoError] = useState<string | null>(null);
 
   const [activeMealFilter, setActiveMealFilter] = useState<MealFilterKey>("low-sodium");
   const [hoveredWorkspace, setHoveredWorkspace] = useState<DemoRole | null>(null);
@@ -545,9 +543,7 @@ export function Landing({
   const [safetyTilt, setSafetyTilt] = useState({ rx: 0, ry: 0 });
   const [ctaGlowPos, setCtaGlowPos] = useState({ x: "50%", y: "40%", active: false });
 
-  const [timelinePct, setTimelinePct] = useState(0);
   const [activeStepIdx, setActiveStepIdx] = useState<number>(-1);
-  const [marqueeDuration, setMarqueeDuration] = useState(32);
 
   const [statsCounted, setStatsCounted] = useState(false);
   const [statCounts, setStatCounts] = useState({ foods: 542, portals: 3, days: 30 });
@@ -559,7 +555,23 @@ export function Landing({
   const howSectionRef = useRef<HTMLElement | null>(null);
   const stepRefs = useRef<(HTMLDivElement | null)[]>([]);
   const statsSectionRef = useRef<HTMLElement | null>(null);
-  const lastScrollYRef = useRef(0);
+
+  const { scrollYProgress } = useScroll();
+  const smoothScrollProgress = useSpring(scrollYProgress, {
+    stiffness: 160,
+    damping: 28,
+    restDelta: 0.001,
+  });
+
+  const { scrollYProgress: howSectionProgress } = useScroll({
+    target: howSectionRef,
+    offset: ["start 70%", "end 65%"],
+  });
+  const smoothHowProgress = useSpring(howSectionProgress, {
+    stiffness: 130,
+    damping: 26,
+    restDelta: 0.001,
+  });
 
   const demoCfg = DEMO_CONFIGS[activeDemo];
   const highlightedWorkspace = hoveredWorkspace ?? "doctor";
@@ -569,13 +581,12 @@ export function Landing({
     [activeMealFilter]
   );
 
-  // Scroll progress, navbar shrink, parallax, timeline draw, marquee velocity
+  // Navbar shrink, parallax, active step highlight, marquee velocity
   useEffect(() => {
-    const onScroll = () => {
+    let rafId: number | null = null;
+    const update = () => {
+      rafId = null;
       const scrollY = window.scrollY;
-      const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-      const progress = docHeight > 0 ? Math.min(1, Math.max(0, scrollY / docHeight)) : 0;
-      setScrollProgress(progress);
       setScrolledPast40(scrollY > 40);
       setShowBackToTop(scrollY > 600);
 
@@ -588,11 +599,6 @@ export function Landing({
       if (howSectionRef.current) {
         const rect = howSectionRef.current.getBoundingClientRect();
         howSectionRef.current.style.setProperty("--lines-offset", `${scrollY * 0.06}px`);
-        const viewMid = window.innerHeight * 0.55;
-        const total = rect.height * 0.72;
-        const passed = Math.min(total, Math.max(0, viewMid - rect.top));
-        const pct = total > 0 ? Math.round((passed / total) * 100) : 0;
-        setTimelinePct(pct);
 
         let closestIdx = -1;
         let minDist = Infinity;
@@ -611,16 +617,20 @@ export function Landing({
           setActiveStepIdx(-1);
         }
       }
-
-      const velocity = Math.abs(scrollY - lastScrollYRef.current);
-      lastScrollYRef.current = scrollY;
-      const dur = Math.max(18, 32 - Math.min(14, velocity * 0.35));
-      setMarqueeDuration(Number(dur.toFixed(1)));
     };
 
-    onScroll();
+    const onScroll = () => {
+      if (rafId === null) {
+        rafId = requestAnimationFrame(update);
+      }
+    };
+
+    update();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
   }, [prefersReduced]);
 
   // Active nav section observer
@@ -730,27 +740,6 @@ export function Landing({
     requestAnimationFrame(step);
   };
 
-  const handleSelectDemo = (role: DemoRole) => {
-    setActiveDemo(role);
-    setDemoError(null);
-    if (role === "patient") {
-      setDisplayCalories(lunchEaten ? 1240 : 830);
-    }
-  };
-
-  const startDemoSession = async (role: DemoRole) => {
-    const email = DEMO_ACCOUNTS[role];
-    setDemoError(null);
-    setDemoBusy(role);
-    try {
-      await login(email);
-    } catch (err) {
-      setDemoError(err instanceof Error ? err.message : "Could not launch demo session.");
-    } finally {
-      setDemoBusy(null);
-    }
-  };
-
   const handleBentoMove = (e: ReactMouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     e.currentTarget.style.setProperty("--mx", `${e.clientX - rect.left}px`);
@@ -807,13 +796,10 @@ export function Landing({
           {/* Left: Logo */}
           <Link
             to="/"
-            className="group inline-flex items-center gap-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 rounded-full"
+            className="group inline-flex items-center gap-2.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 rounded-full"
           >
-            <span
-              className="w-9 h-9 rounded-full inline-flex items-center justify-center st-font-display text-lg font-medium transition-transform duration-300 group-hover:rotate-12 group-hover:scale-105"
-              style={{ backgroundColor: "var(--st-primary)", color: "var(--st-on-primary)" }}
-            >
-              N
+            <span className="inline-flex items-center justify-center transition-transform duration-300 group-hover:scale-105">
+              <NutronicsMark size={38} tone={theme === "dark" ? "on-dark" : "on-light"} />
             </span>
             <span className="st-title-lg tracking-tight" style={{ color: "var(--st-ink)" }}>
               Nutronics
@@ -895,11 +881,11 @@ export function Landing({
 
         {/* Thin gold scroll-progress bar */}
         <div className="w-full h-0.5 bg-transparent overflow-hidden">
-          <div
-            className="h-full origin-left"
+          <motion.div
+            className="h-full origin-left will-change-transform"
             style={{
               backgroundColor: "var(--st-gold)",
-              transform: `scaleX(${scrollProgress})`,
+              scaleX: prefersReduced ? scrollYProgress : smoothScrollProgress,
             }}
           />
         </div>
@@ -954,7 +940,7 @@ export function Landing({
 
       <main>
         {/* HERO SECTION */}
-        <section className="relative overflow-hidden pt-12 pb-20 lg:pt-20 lg:pb-28">
+        <section className="relative overflow-hidden min-h-[calc(100svh-72px)] flex items-center py-16 lg:py-24">
           <div ref={heroGridRef} className="st-hero-grid-bg absolute inset-0 pointer-events-none" />
           <div
             ref={heroGlow1Ref}
@@ -967,7 +953,7 @@ export function Landing({
             style={{ backgroundColor: "var(--st-gold)", opacity: theme === "dark" ? 0.1 : 0.14 }}
           />
 
-          <div className="relative max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+          <div className="relative w-full max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
             {/* Left Column */}
             <div className="lg:col-span-6 flex flex-col items-start gap-6">
               <div className="st-hero-stagger inline-flex items-center gap-3" style={{ animationDelay: "60ms" }}>
@@ -1015,143 +1001,6 @@ export function Landing({
                 Indian meal plans, daily check-ins and AI answers reviewed by physicians — built for people managing
                 diabetes, hypertension, kidney and heart conditions.
               </p>
-
-              {/* Primary CTA Buttons */}
-              <div className="st-hero-stagger flex flex-wrap items-center gap-4 pt-1" style={{ animationDelay: "500ms" }}>
-                <div className="relative group">
-                  <Link
-                    to="/auth/register"
-                    className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full text-sm font-medium shadow-md hover:shadow-lg st-btn-tactile"
-                    style={{ backgroundColor: "var(--st-primary)", color: "var(--st-on-primary)" }}
-                  >
-                    <span>Create your account</span>
-                    <ArrowRight size={16} className="st-arrow-slide" aria-hidden="true" />
-                  </Link>
-                  <span
-                    className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-200 absolute left-1/2 -translate-x-1/2 -bottom-8 px-2.5 py-0.5 rounded-full st-font-mono text-xs whitespace-nowrap shadow-sm"
-                    style={{
-                      backgroundColor: theme === "dark" ? "var(--st-surface-high)" : "var(--st-ink)",
-                      color: theme === "dark" ? "var(--st-ink)" : "var(--st-surface)",
-                    }}
-                  >
-                    /auth/register
-                  </span>
-                </div>
-
-                <div className="relative group">
-                  <Link
-                    to={portalPathForUser(user)}
-                    className="inline-flex items-center gap-2 px-7 py-3.5 rounded-full border text-sm font-medium st-btn-tactile"
-                    style={{
-                      borderColor: "var(--st-outline-variant)",
-                      backgroundColor: "var(--st-surface-low)",
-                      color: "var(--st-ink)",
-                    }}
-                  >
-                    <span>{user ? "Open portal" : "Sign in"}</span>
-                  </Link>
-                  <span
-                    className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-200 absolute left-1/2 -translate-x-1/2 -bottom-8 px-2.5 py-0.5 rounded-full st-font-mono text-xs whitespace-nowrap shadow-sm"
-                    style={{
-                      backgroundColor: theme === "dark" ? "var(--st-surface-high)" : "var(--st-ink)",
-                      color: theme === "dark" ? "var(--st-ink)" : "var(--st-surface)",
-                    }}
-                  >
-                    {portalPathForUser(user)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Trust chips row */}
-              <div className="st-hero-stagger flex flex-wrap items-center gap-2.5 pt-2" style={{ animationDelay: "580ms" }}>
-                {["Physician-reviewed AI", "ICMR-NIN food data", "Consent-gated personalization"].map((label) => (
-                  <span
-                    key={label}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-medium"
-                    style={{
-                      borderColor: "var(--st-outline-variant)",
-                      backgroundColor: "var(--st-surface-low)",
-                      color: "var(--st-ink-muted)",
-                    }}
-                  >
-                    <CheckCircle2 size={13} style={{ color: "var(--st-live)" }} aria-hidden="true" />
-                    <span>{label}</span>
-                  </span>
-                ))}
-              </div>
-
-              {/* Care team links + Demo chips */}
-              <div
-                className="st-hero-stagger flex flex-col gap-3 pt-3 border-t w-full max-w-lg"
-                style={{ borderColor: "var(--st-outline-variant)", animationDelay: "660ms" }}
-              >
-                <div className="flex flex-wrap items-center gap-4 text-[13px]" style={{ color: "var(--st-ink-muted)" }}>
-                  <span className="font-medium" style={{ color: "var(--st-ink)" }}>
-                    Care team:
-                  </span>
-                  <Link to="/doctor/login" className="inline-flex items-center gap-1 hover:opacity-80 transition-opacity">
-                    <span>Doctor sign in</span>
-                    <ArrowUpRight size={14} aria-hidden="true" />
-                  </Link>
-                  <Link to="/admin/login" className="inline-flex items-center gap-1 hover:opacity-80 transition-opacity">
-                    <span>Admin sign in</span>
-                    <ArrowUpRight size={14} aria-hidden="true" />
-                  </Link>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] mr-1" style={{ color: "var(--st-ink-muted)" }}>
-                    Explore a demo:
-                  </span>
-                  {(["patient", "doctor", "admin"] as DemoRole[]).map((role) => {
-                    const isSelected = activeDemo === role;
-                    const label =
-                      role === "patient" ? "Patient demo" : role === "doctor" ? "Doctor demo" : "Admin demo";
-                    return (
-                      <button
-                        key={role}
-                        type="button"
-                        onClick={() => handleSelectDemo(role)}
-                        className="st-chip-tactile px-3 py-1 rounded-full text-xs font-medium border"
-                        style={
-                          isSelected
-                            ? {
-                                borderColor: "var(--st-primary)",
-                                backgroundColor: "var(--st-primary)",
-                                color: "var(--st-on-primary)",
-                              }
-                            : {
-                                borderColor: "var(--st-outline-variant)",
-                                backgroundColor: "var(--st-surface-low)",
-                                color: "var(--st-ink)",
-                              }
-                        }
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    disabled={demoBusy !== null}
-                    onClick={() => void startDemoSession(activeDemo)}
-                    className="st-chip-tactile inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-medium border"
-                    style={{
-                      borderColor: "var(--st-gold)",
-                      color: "var(--st-secondary)",
-                      backgroundColor: "transparent",
-                    }}
-                  >
-                    <span>{demoBusy === activeDemo ? "Opening…" : `Launch ${activeDemo}`}</span>
-                    <ArrowRight size={12} aria-hidden="true" />
-                  </button>
-                </div>
-                {demoError && (
-                  <span role="alert" className="text-xs" style={{ color: "var(--st-sos)" }}>
-                    {demoError}
-                  </span>
-                )}
-              </div>
             </div>
 
             {/* Right Column: Floating 3D Tilt Live Preview Card */}
@@ -1514,11 +1363,8 @@ export function Landing({
         >
           <div className="st-marquee-mask w-full overflow-hidden">
             <div
-              className="st-marquee-track items-center gap-6 st-title-lg whitespace-nowrap"
-              style={{
-                color: "var(--st-ink-muted)",
-                ["--marquee-duration" as string]: `${marqueeDuration}s`,
-              }}
+              className="st-marquee-track items-center gap-6 pr-6 st-title-lg whitespace-nowrap"
+              style={{ color: "var(--st-ink-muted)" }}
             >
               {[0, 1].map((dup) =>
                 MARQUEE_DISHES.map((dish) => (
@@ -1855,9 +1701,12 @@ export function Landing({
                 className="absolute left-3 top-2 bottom-2 w-px"
                 style={{ backgroundColor: "rgba(245, 240, 232, 0.2)" }}
               />
-              <div
-                className="absolute left-3 top-2 w-px origin-top transition-all duration-150"
-                style={{ backgroundColor: "var(--st-gold)", height: `${timelinePct}%` }}
+              <motion.div
+                className="absolute left-3 top-2 bottom-2 w-px origin-top will-change-transform"
+                style={{
+                  backgroundColor: "var(--st-gold)",
+                  scaleY: prefersReduced ? howSectionProgress : smoothHowProgress,
+                }}
               />
 
               <div className="space-y-8">
@@ -1869,30 +1718,40 @@ export function Landing({
                       ref={(el) => {
                         stepRefs.current[idx] = el;
                       }}
-                      className="relative st-sr-item transition-all duration-300"
+                      className="relative st-sr-item"
                       style={{ transitionDelay: `${idx * 80}ms` }}
                     >
                       <span
-                        className={`absolute -left-8 sm:-left-10 top-6 w-6 h-6 rounded-full border flex items-center justify-center transition-all duration-300 ${
-                          isFocused ? "scale-110" : ""
+                        className={`absolute -left-8 sm:-left-10 top-6 w-6 h-6 rounded-full border flex items-center justify-center ${
+                          isFocused ? "scale-110" : "scale-100"
                         }`}
                         style={{
                           backgroundColor: "var(--st-burgundy)",
-                          borderColor: isFocused ? "var(--st-gold)" : "rgba(201, 166, 107, 0.5)",
+                          borderColor: isFocused ? "var(--st-gold)" : "rgba(201, 166, 107, 0.45)",
+                          boxShadow: isFocused ? "0 0 0 4px rgba(201, 166, 107, 0.14)" : "none",
+                          transition:
+                            "transform 500ms cubic-bezier(0.22, 1, 0.36, 1), border-color 500ms ease, box-shadow 500ms ease",
                         }}
                       >
                         <span
                           className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: "rgba(201, 166, 107, 0.8)" }}
+                          style={{
+                            backgroundColor: isFocused ? "var(--st-gold)" : "rgba(201, 166, 107, 0.65)",
+                            transform: isFocused ? "scale(1.15)" : "scale(1)",
+                            transition: "transform 500ms cubic-bezier(0.22, 1, 0.36, 1), background-color 500ms ease",
+                          }}
                         />
                       </span>
                       <div
-                        className={`rounded-2xl border backdrop-blur-sm p-6 transition-all duration-300 ${
-                          isFocused ? "scale-[1.02]" : "opacity-70"
-                        }`}
+                        className="rounded-2xl border backdrop-blur-sm p-6"
                         style={{
-                          borderColor: isFocused ? "rgba(201, 166, 107, 0.5)" : "rgba(245, 240, 232, 0.15)",
-                          backgroundColor: isFocused ? "rgba(245, 240, 232, 0.1)" : "rgba(245, 240, 232, 0.05)",
+                          borderColor: isFocused ? "rgba(201, 166, 107, 0.55)" : "rgba(245, 240, 232, 0.14)",
+                          backgroundColor: isFocused ? "rgba(245, 240, 232, 0.1)" : "rgba(245, 240, 232, 0.045)",
+                          opacity: isFocused ? 1 : 0.72,
+                          transform: isFocused ? "translateX(4px) scale(1.015)" : "translateX(0px) scale(1)",
+                          boxShadow: isFocused ? "0 16px 36px -18px rgba(0, 0, 0, 0.45)" : "none",
+                          transition:
+                            "transform 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 520ms cubic-bezier(0.22, 1, 0.36, 1), background-color 520ms ease, border-color 520ms ease, box-shadow 520ms ease",
                         }}
                       >
                         <span className="st-font-mono text-xs block mb-2" style={{ color: "var(--st-gold)" }}>
@@ -2313,13 +2172,8 @@ export function Landing({
       <footer className="border-t py-10" style={{ borderColor: "var(--st-outline-variant)" }}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-6">
           <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
-            <div className="inline-flex items-center gap-2 shrink-0">
-              <span
-                className="w-8 h-8 rounded-full inline-flex items-center justify-center st-font-display text-base font-medium"
-                style={{ backgroundColor: "var(--st-primary)", color: "var(--st-on-primary)" }}
-              >
-                N
-              </span>
+            <div className="inline-flex items-center gap-2.5 shrink-0">
+              <NutronicsMark size={34} tone={theme === "dark" ? "on-dark" : "on-light"} />
               <span className="st-title-lg" style={{ color: "var(--st-ink)" }}>
                 Nutronics
               </span>

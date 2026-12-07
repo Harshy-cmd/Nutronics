@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   Sparkles,
   ArrowRight,
@@ -34,11 +35,10 @@ import {
   type TrustLabel,
 } from "../types";
 import {
-  AnimatedContent,
   BlurText,
   ClickSpark,
   GlassSurface,
-  SpotlightCard,
+  MagicBento,
 } from "@/components/motion";
 
 export interface SwapComparisonData {
@@ -229,6 +229,7 @@ export function Assistant({
   const [suggestions, setSuggestions] = useState<string[]>(STARTER_SUGGESTIONS);
   const [confirmWithdraw, setConfirmWithdraw] = useState(false);
   const [announcement, setAnnouncement] = useState("");
+  const prefersReduced = useReducedMotion();
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [composerHint, setComposerHint] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -801,10 +802,45 @@ export function Assistant({
               className="flex flex-col items-center justify-center text-center py-6 sm:py-10 max-w-2xl mx-auto"
               data-testid="assistant-welcome"
             >
-              {/* Glowing Mint Avatar Illustration */}
+              {/* Glowing AI Orb with Ambient Particles */}
               <div className="relative mb-5">
-                <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[var(--nx-accent-soft)] to-[var(--nx-surface-sunken)] border border-[var(--nx-accent-border)]/40 shadow-sm flex items-center justify-center">
-                  <div className="w-11 h-11 rounded-2xl bg-[var(--nx-accent)] text-[var(--nx-on-accent)] flex items-center justify-center shadow-sm">
+                {!prefersReduced && (
+                  <>
+                    <motion.span
+                      aria-hidden="true"
+                      className="absolute -top-2 -left-3 w-2 h-2 rounded-full"
+                      style={{ backgroundColor: "var(--nx-coral)" }}
+                      animate={{ y: [0, -7, 0], opacity: [0.35, 0.9, 0.35] }}
+                      transition={{ duration: 3.2, repeat: Infinity, ease: "easeInOut" }}
+                    />
+                    <motion.span
+                      aria-hidden="true"
+                      className="absolute bottom-1 -right-4 w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: "var(--nx-pink)" }}
+                      animate={{ y: [0, 6, 0], opacity: [0.3, 0.85, 0.3] }}
+                      transition={{ duration: 2.8, repeat: Infinity, ease: "easeInOut", delay: 0.7 }}
+                    />
+                    <motion.span
+                      aria-hidden="true"
+                      className="absolute -bottom-2 left-2 w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: "#C9A66B" }}
+                      animate={{ y: [0, -5, 0], opacity: [0.25, 0.8, 0.25] }}
+                      transition={{ duration: 3.6, repeat: Infinity, ease: "easeInOut", delay: 1.3 }}
+                    />
+                  </>
+                )}
+                <div
+                  className="w-20 h-20 rounded-full border shadow-sm flex items-center justify-center"
+                  style={{
+                    background: "radial-gradient(circle at 30% 30%, rgba(215, 93, 104, 0.28), rgba(143, 26, 51, 0.14))",
+                    borderColor: "var(--nx-accent-border)",
+                    boxShadow: "0 0 36px -8px rgba(215, 93, 104, 0.45)",
+                  }}
+                >
+                  <div
+                    className="w-11 h-11 rounded-2xl flex items-center justify-center shadow-sm"
+                    style={{ backgroundColor: "var(--nx-wine-bright)", color: "#FFFFFF" }}
+                  >
                     <Sparkles size={22} aria-hidden="true" />
                   </div>
                 </div>
@@ -823,54 +859,57 @@ export function Assistant({
                     ? `Hi ${firstName}, I'm Nutronics AI`
                     : "Hi there, I'm Nutronics AI"
                 }
-                className="text-2xl sm:text-3xl font-semibold text-[var(--nx-accent)] tracking-tight m-0 justify-center"
+                className="nx-patient-serif text-3xl sm:text-4xl font-semibold text-[var(--nx-ink)] tracking-tight m-0 justify-center"
               />
               <p className="text-[var(--nx-ink-muted)] text-sm max-w-xl mx-auto mt-2.5 mb-8 leading-relaxed">
                 Ask about Indian foods, portion sizes, diabetes or
                 kidney-friendly swaps, hydration, and meal timing.
               </p>
 
-              {/* Quick-Starter Prompt Cards (2x2 Grid) */}
+              {/* Quick-Starter Prompt Cards (2x2 MagicBento Grid) */}
               <div className="w-full" data-testid="suggestion-chips">
                 <div className="text-xs tracking-wider uppercase text-[var(--nx-ink-muted)] font-semibold mb-3">
                   Try asking about:
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left">
-                  {WELCOME_STARTER_CARDS.map((card, idx) => (
-                    <AnimatedContent
-                      key={card.id}
-                      direction="vertical"
-                      distance={10}
-                      delay={idx * 0.04}
-                      duration={0.22}
-                    >
-                      <SpotlightCard className="!p-0 !rounded-xl">
-                        <button
-                          type="button"
-                          disabled={submitting || consent.isBlocked}
-                          onClick={() => {
-                            if (!submitting && !consent.isBlocked) {
-                              void handleSend(card.prompt);
-                            }
-                          }}
-                          className="w-full bg-transparent border-0 rounded-xl p-4 hover:bg-[var(--nx-accent-soft)]/30 transition-all cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed group"
-                        >
-                          <div className="w-10 h-10 rounded-xl bg-[var(--nx-accent-soft)] flex items-center justify-center shrink-0 transition-colors">
-                            <StarterIcon type={card.icon} />
+                <MagicBento
+                  columns={2}
+                  rowHeight={96}
+                  gap={12}
+                  radius={16}
+                  enableBorderGlow
+                  enableSpotlight
+                  spotlightRadius={260}
+                  clickEffect
+                  textAutoHide={false}
+                  items={WELCOME_STARTER_CARDS.map((card) => ({
+                    id: card.id,
+                    title: card.title,
+                    content: (
+                      <button
+                        type="button"
+                        disabled={submitting || consent.isBlocked}
+                        onClick={() => {
+                          if (!submitting && !consent.isBlocked) {
+                            void handleSend(card.prompt);
+                          }
+                        }}
+                        className="w-full h-full bg-transparent border-0 p-0 cursor-pointer text-left flex items-start gap-3.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <div className="w-10 h-10 rounded-xl bg-[var(--nx-accent-soft)] flex items-center justify-center shrink-0">
+                          <StarterIcon type={card.icon} />
+                        </div>
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="text-sm font-semibold text-[var(--nx-ink)] leading-snug">
+                            {card.title}
                           </div>
-                          <div className="min-w-0 space-y-1.5">
-                            <div className="text-sm font-semibold text-[var(--nx-ink)] leading-snug">
-                              {card.title}
-                            </div>
-                            <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
-                              {card.tag}
-                            </span>
-                          </div>
-                        </button>
-                      </SpotlightCard>
-                    </AnimatedContent>
-                  ))}
-                </div>
+                          <span className="inline-block text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--nx-accent-soft)] text-[var(--nx-accent)]">
+                            {card.tag}
+                          </span>
+                        </div>
+                      </button>
+                    ),
+                  }))}
+                />
               </div>
             </div>
           )}
@@ -944,7 +983,10 @@ export function Assistant({
                             • {profileLabel}
                           </div>
 
-                          <div
+                          <motion.div
+                            initial={prefersReduced || !isLatest ? false : { opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                             className="bg-[var(--nx-surface)] border border-[var(--nx-border)] text-[var(--nx-ink)] p-4 rounded-2xl rounded-tl-sm text-sm leading-relaxed space-y-3 shadow-xs"
                             data-testid="assistant-bubble"
                           >
@@ -1000,7 +1042,7 @@ export function Assistant({
                               aiConsentOff={!consent.isGranted}
                               lang={userLang}
                             />
-                          </div>
+                          </motion.div>
 
                           {/* Dynamic Follow-up Action Pills after latest reply */}
                           {isLatest && !viewingHistory && (

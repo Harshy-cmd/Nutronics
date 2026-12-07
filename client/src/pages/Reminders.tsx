@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   AlertCircle,
   Check,
@@ -16,7 +17,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { DISCLAIMER } from "../constants";
-import { AnimatedContent, BlurText, ClickSpark } from "@/components/motion";
+import { AnimatedContent, BlurText, ClickSpark, MagicBento } from "@/components/motion";
 
 export type ReminderKind = "Medicine" | "Water" | "Meal";
 export type ReminderFrequency = "Daily" | "Weekdays" | "As needed";
@@ -539,8 +540,9 @@ export function Reminders({
     <div className="rem-page">
       <header className="rem-header">
         <div>
-          <BlurText as="h1" text="Reminders" className="rem-title" />
-          <p className="rem-subtitle">
+          <div className="nx-patient-eyebrow mb-1">03 · DAILY SCHEDULE</div>
+          <BlurText as="h1" text="Reminders" className="rem-title nx-patient-serif" />
+          <p className="rem-subtitle nx-patient-mono">
             {formatLongDate(now)} · {counts.done} of {counts.all} done today
           </p>
         </div>
@@ -588,58 +590,76 @@ export function Reminders({
 
       <div className="rem-layout">
         <div className="rem-main">
-          {upNextReminder ? (
-            <section className="rem-hero-card" aria-label="Up next reminder">
-              <div className="rem-hero-icon" aria-hidden="true">
-                <KindIcon kind={upNextReminder.r.kind} size={20} />
-              </div>
-              <div className="rem-hero-copy">
-                <span className="rem-hero-eyebrow">{upNextReminder.state.heroEyebrow}</span>
-                <h2>{upNextReminder.r.label}</h2>
-                <p>
-                  {upNextReminder.r.time} · {upNextReminder.r.kind} ·{" "}
-                  {upNextReminder.r.frequency || "Daily"}
-                </p>
-              </div>
-              <div className="rem-hero-actions">
-                <button
-                  type="button"
-                  className="rem-hero-snooze"
-                  disabled={busyId === upNextReminder.r.id}
-                  onClick={() => handleSnooze(upNextReminder.r)}
-                >
-                  Snooze 15m
-                </button>
-                <button
-                  type="button"
-                  className="rem-hero-done"
-                  disabled={busyId === upNextReminder.r.id}
-                  onClick={() => handleToggleDone(upNextReminder.r, true)}
-                >
-                  <Check size={15} aria-hidden="true" /> Mark done
-                </button>
-              </div>
-            </section>
-          ) : (
-            <section className="rem-hero-card is-complete" aria-label="All reminders complete">
-              <div className="rem-hero-icon" aria-hidden="true">
-                <Check size={20} />
-              </div>
-              <div className="rem-hero-copy">
-                <span className="rem-hero-eyebrow">TODAY COMPLETE</span>
-                <h2>
-                  {reminders.length > 0
-                    ? "All reminders completed for today"
-                    : "No reminders scheduled yet"}
-                </h2>
-                <p>
-                  {reminders.length > 0
-                    ? "Great consistency. You can add another schedule or review completed items below."
-                    : "Use Quick add or Add reminder to schedule medicines, water, and meals."}
-                </p>
-              </div>
-            </section>
-          )}
+          <AnimatePresence mode="wait">
+            {upNextReminder ? (
+              <motion.section
+                key={`upnext-${upNextReminder.r.id}`}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="rem-hero-card"
+                aria-label="Up next reminder"
+              >
+                <div className="rem-hero-icon" aria-hidden="true">
+                  <KindIcon kind={upNextReminder.r.kind} size={20} />
+                </div>
+                <div className="rem-hero-copy">
+                  <span className="rem-hero-eyebrow">{upNextReminder.state.heroEyebrow}</span>
+                  <h2>{upNextReminder.r.label}</h2>
+                  <p>
+                    {upNextReminder.r.time} · {upNextReminder.r.kind} ·{" "}
+                    {upNextReminder.r.frequency || "Daily"}
+                  </p>
+                </div>
+                <div className="rem-hero-actions">
+                  <button
+                    type="button"
+                    className="rem-hero-snooze"
+                    disabled={busyId === upNextReminder.r.id}
+                    onClick={() => handleSnooze(upNextReminder.r)}
+                  >
+                    Snooze 15m
+                  </button>
+                  <button
+                    type="button"
+                    className="rem-hero-done"
+                    disabled={busyId === upNextReminder.r.id}
+                    onClick={() => handleToggleDone(upNextReminder.r, true)}
+                  >
+                    <Check size={15} aria-hidden="true" /> Mark done
+                  </button>
+                </div>
+              </motion.section>
+            ) : (
+              <motion.section
+                key="complete"
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="rem-hero-card is-complete"
+                aria-label="All reminders complete"
+              >
+                <div className="rem-hero-icon" aria-hidden="true">
+                  <Check size={20} />
+                </div>
+                <div className="rem-hero-copy">
+                  <span className="rem-hero-eyebrow">TODAY COMPLETE</span>
+                  <h2>
+                    {reminders.length > 0
+                      ? "All reminders completed for today"
+                      : "No reminders scheduled yet"}
+                  </h2>
+                  <p>
+                    {reminders.length > 0
+                      ? "Great consistency. You can add another schedule or review completed items below."
+                      : "Use Quick add or Add reminder to schedule medicines, water, and meals."}
+                  </p>
+                </div>
+              </motion.section>
+            )}
+          </AnimatePresence>
 
           <div className="rem-filters" role="group" aria-label="Filter reminders by category">
             {(
@@ -774,98 +794,129 @@ export function Reminders({
         </div>
 
         <aside className="rem-rail" aria-label="Reminder summary widgets">
-          <section className="rem-side-card">
-            <h3>Today's progress</h3>
-            <div className="rem-donut-wrap">
-              <div className="rem-donut-svg-wrap">
-                <svg viewBox="0 0 92 92" aria-hidden="true">
-                  <circle className="rem-ring-bg" cx="46" cy="46" r="36" />
-                  <circle
-                    className="rem-ring-fill"
-                    cx="46"
-                    cy="46"
-                    r="36"
-                    strokeDasharray={ringCircumference}
-                    strokeDashoffset={ringOffset}
-                  />
-                </svg>
-                <div className="rem-donut-center">
-                  <b>
-                    {counts.done}/{counts.all}
-                  </b>
-                  <small>done</small>
-                </div>
-              </div>
-              <ul className="rem-progress-legend">
-                <li>
-                  <i className="dot-done" />
-                  <span>{counts.done} done</span>
-                </li>
-                <li>
-                  <i className="dot-missed" />
-                  <span>{counts.missed} missed</span>
-                </li>
-                <li>
-                  <i className="dot-togo" />
-                  <span>{counts.togo} to go</span>
-                </li>
-              </ul>
-            </div>
-          </section>
-
-          <section className="rem-side-card">
-            <h3>This week</h3>
-            <p className="rem-side-sub">Filled days had every reminder completed.</p>
-            <div className="rem-week-dots">
-              {fallbackWeek.map((d) => (
-                <div className="rem-week-col" key={d.date}>
-                  <span className="rem-week-day-label">{d.dayInitial}</span>
-                  <span
-                    className={`rem-week-circle ${d.status} ${d.isToday ? "is-today" : ""}`}
-                    title={`${d.date}: ${d.completed}/${d.total} completed`}
-                  >
-                    {d.status === "all_done" ? <Check size={13} aria-hidden="true" /> : null}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          <section className="rem-side-card">
-            <h3>Quick add</h3>
-            <div className="rem-quick-list">
-              <button
-                type="button"
-                className="rem-quick-btn"
-                onClick={() => openAddModal("Medicine")}
-              >
-                <span className="reminder-icon medicine">
-                  <Pill size={16} aria-hidden="true" />
-                </span>
-                <span>Medicine reminder</span>
-              </button>
-              <button
-                type="button"
-                className="rem-quick-btn"
-                onClick={() => openAddModal("Water")}
-              >
-                <span className="reminder-icon water">
-                  <Droplets size={16} aria-hidden="true" />
-                </span>
-                <span>Water reminder</span>
-              </button>
-              <button
-                type="button"
-                className="rem-quick-btn"
-                onClick={() => openAddModal("Meal")}
-              >
-                <span className="reminder-icon meal">
-                  <Utensils size={16} aria-hidden="true" />
-                </span>
-                <span>Meal reminder</span>
-              </button>
-            </div>
-          </section>
+          <MagicBento
+            columns={1}
+            rowHeight={120}
+            gap={14}
+            radius={16}
+            enableBorderGlow
+            enableSpotlight
+            spotlightRadius={260}
+            clickEffect
+            textAutoHide={false}
+            items={[
+              {
+                id: "rem-progress",
+                title: "Today's progress",
+                content: (
+                  <section className="rem-side-card !border-0 !bg-transparent !p-0 !shadow-none">
+                    <h3>Today's progress</h3>
+                    <div className="rem-donut-wrap">
+                      <div className="rem-donut-svg-wrap">
+                        <svg viewBox="0 0 92 92" aria-hidden="true">
+                          <circle className="rem-ring-bg" cx="46" cy="46" r="36" />
+                          <motion.circle
+                            className="rem-ring-fill"
+                            cx="46"
+                            cy="46"
+                            r="36"
+                            strokeDasharray={ringCircumference}
+                            initial={false}
+                            animate={{ strokeDashoffset: ringOffset }}
+                            transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                          />
+                        </svg>
+                        <div className="rem-donut-center">
+                          <b>
+                            {counts.done}/{counts.all}
+                          </b>
+                          <small>done</small>
+                        </div>
+                      </div>
+                      <ul className="rem-progress-legend">
+                        <li>
+                          <i className="dot-done" />
+                          <span>{counts.done} done</span>
+                        </li>
+                        <li>
+                          <i className="dot-missed" />
+                          <span>{counts.missed} missed</span>
+                        </li>
+                        <li>
+                          <i className="dot-togo" />
+                          <span>{counts.togo} to go</span>
+                        </li>
+                      </ul>
+                    </div>
+                  </section>
+                ),
+              },
+              {
+                id: "rem-week",
+                title: "This week",
+                content: (
+                  <section className="rem-side-card !border-0 !bg-transparent !p-0 !shadow-none">
+                    <h3>This week</h3>
+                    <p className="rem-side-sub">Filled days had every reminder completed.</p>
+                    <div className="rem-week-dots">
+                      {fallbackWeek.map((d) => (
+                        <div className="rem-week-col" key={d.date}>
+                          <span className="rem-week-day-label">{d.dayInitial}</span>
+                          <span
+                            className={`rem-week-circle ${d.status} ${d.isToday ? "is-today" : ""}`}
+                            title={`${d.date}: ${d.completed}/${d.total} completed`}
+                          >
+                            {d.status === "all_done" ? <Check size={13} aria-hidden="true" /> : null}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ),
+              },
+              {
+                id: "rem-quick",
+                title: "Quick add",
+                content: (
+                  <section className="rem-side-card !border-0 !bg-transparent !p-0 !shadow-none">
+                    <h3>Quick add</h3>
+                    <div className="rem-quick-list">
+                      <button
+                        type="button"
+                        className="rem-quick-btn"
+                        onClick={() => openAddModal("Medicine")}
+                      >
+                        <span className="reminder-icon medicine">
+                          <Pill size={16} aria-hidden="true" />
+                        </span>
+                        <span>Medicine reminder</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="rem-quick-btn"
+                        onClick={() => openAddModal("Water")}
+                      >
+                        <span className="reminder-icon water">
+                          <Droplets size={16} aria-hidden="true" />
+                        </span>
+                        <span>Water reminder</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="rem-quick-btn"
+                        onClick={() => openAddModal("Meal")}
+                      >
+                        <span className="reminder-icon meal">
+                          <Utensils size={16} aria-hidden="true" />
+                        </span>
+                        <span>Meal reminder</span>
+                      </button>
+                    </div>
+                  </section>
+                ),
+              },
+            ]}
+          />
         </aside>
       </div>
 
