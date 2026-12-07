@@ -35,7 +35,7 @@ import { UploadRecordModal } from "../components/healthRecords/UploadRecordModal
 import { TimelineView } from "../components/healthRecords/TimelineView";
 import { ShareRecordModal } from "../components/healthRecords/ShareRecordModal";
 import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
-import { AnimatedContent, BlurText, ClickSpark } from "@/components/motion";
+import { AnimatedContent, BlurText, ClickSpark, MagicBento } from "@/components/motion";
 
 export function HealthRecords({
   refresh,
@@ -345,14 +345,30 @@ export function HealthRecords({
 
   return (
     <div className="space-y-4" data-testid="health-records-page">
-      {/* Simplified Header Card */}
-      <div className="bg-[var(--nx-surface)] border border-[var(--nx-border)] rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+      {/* Simplified Header Card wrapped in MagicBento */}
+      <MagicBento
+        columns={1}
+        rowHeight={110}
+        gap={14}
+        radius={16}
+        enableBorderGlow
+        enableSpotlight
+        spotlightRadius={300}
+        clickEffect
+        textAutoHide={false}
+        items={[
+          {
+            id: "records-header",
+            title: "Health records",
+            content: (
+              <div className="space-y-3.5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
+            <div className="nx-patient-eyebrow mb-1">06 · MEDICAL VAULT</div>
             <BlurText
               as="h2"
               text="Health records"
-              className="text-xl font-bold text-[var(--nx-ink)] m-0"
+              className="nx-patient-serif text-2xl sm:text-3xl font-semibold text-[var(--nx-ink)] m-0"
             />
             <p className="text-xs text-[var(--nx-ink-muted)] mt-1 mb-0" data-testid="records-summary">
               {counts.all} {counts.all === 1 ? "document" : "documents"}
@@ -442,7 +458,11 @@ export function HealthRecords({
             </button>
           </div>
         </div>
-      </div>
+              </div>
+            ),
+          },
+        ]}
+      />
 
       {/* Category & Collection Selector (React Bits JellyRadio) */}
       <div className="space-y-2.5">

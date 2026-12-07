@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { api, apiBlob } from "../api";
 import { DISCLAIMER } from "../constants";
-import { AnimatedContent, BlurText, ClickSpark } from "@/components/motion";
+import { AnimatedContent, BlurText, ClickSpark, MagicBento } from "@/components/motion";
 
 const COMMON_CONDITIONS = [
   "DIABETES",
@@ -449,7 +449,8 @@ export function Profile({
     <div className="prof-page">
       <header className="prof-header">
         <div>
-          <BlurText as="h1" text="Profile & settings" className="prof-title" />
+          <div className="nx-patient-eyebrow mb-1">07 · PATIENT DOSSIER</div>
+          <BlurText as="h1" text="Profile & settings" className="prof-title nx-patient-serif" />
           <p className="prof-subtitle">
             {user.email || "Patient account"} · Manage your care profile, emergency contacts, and data
           </p>
@@ -501,7 +502,22 @@ export function Profile({
       )}
 
       <AnimatedContent direction="vertical" distance={10} duration={0.25}>
-      <section className="prof-hero-card" aria-label="Patient profile overview">
+      <MagicBento
+        columns={1}
+        rowHeight={140}
+        gap={14}
+        radius={18}
+        enableBorderGlow
+        enableSpotlight
+        spotlightRadius={300}
+        clickEffect
+        textAutoHide={false}
+        items={[
+          {
+            id: "prof-hero",
+            title: displayName,
+            content: (
+              <section className="prof-hero-card !border-0 !bg-transparent !p-0 !shadow-none" aria-label="Patient profile overview">
         <div className="prof-hero-avatar" aria-hidden="true">
           {getInitials(displayName)}
         </div>
@@ -550,6 +566,10 @@ export function Profile({
           </button>
         </div>
       </section>
+          ),
+        },
+      ]}
+      />
       </AnimatedContent>
 
       <div className="prof-layout">

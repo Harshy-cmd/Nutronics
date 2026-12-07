@@ -1,30 +1,40 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
-  HeartPulse,
-  Clock,
-  Droplets,
-  TrendingUp,
+  AlertCircle,
+  ArrowRight,
   CalendarCheck,
   Check,
-  ArrowRight,
-  Utensils,
+  Clock,
+  Droplets,
+  FileText,
+  HeartPulse,
   Plus,
-  AlertCircle,
   RefreshCw,
+  Sparkles,
+  TrendingUp,
+  Utensils,
 } from "lucide-react";
 import { api } from "../api";
-import { Stat } from "../components/Stat";
-import { Card } from "../components/Card";
 import { Badge } from "../components/Badge";
-import { QuickLinks } from "../components/QuickLinks";
 import { AdherenceOverview } from "../components/AdherenceOverview";
 import {
   AnimatedContent,
+  AnimatedList,
   BlurText,
   ClickSpark,
+  CountUp,
   DotGridBackground,
+  MagicBento,
+  SpringCheck,
 } from "@/components/motion";
+
+const QUICK_ACTIONS = [
+  { url: "/patient/diet", icon: Utensils, label: "Your diet plan", code: "01" },
+  { url: "/patient/reminders", icon: Clock, label: "Set a reminder", code: "02" },
+  { url: "/patient/records", icon: FileText, label: "Health records", code: "03" },
+  { url: "/patient/assistant", icon: Sparkles, label: "Ask Nutronics", code: "04" },
+];
 
 export function PatientDashboard({
   data,
@@ -35,9 +45,8 @@ export function PatientDashboard({
   refresh: () => void;
   notify: (s: string) => void;
 }) {
-  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(
-    null
-  );
+  const navigate = useNavigate();
+  const [feedback, setFeedback] = useState<{ kind: "success" | "error"; text: string } | null>(null);
 
   const submit = async (path: string, method = "POST", body: any = {}, label?: string) => {
     try {
@@ -55,10 +64,10 @@ export function PatientDashboard({
 
   if (!data) {
     return (
-      <div className="nx-patient-overview">
+      <div className="nx-patient-overview relative">
         <DotGridBackground className="nx-dotgrid-layer" opacity={0.11} style={{ zIndex: 0 }} />
         <div
-          className="space-y-4"
+          className="space-y-4 relative z-10"
           role="status"
           aria-live="polite"
           data-testid="patient-home-skeleton"
@@ -69,7 +78,7 @@ export function PatientDashboard({
             <div className="nx-skeleton-block h-9 w-72 max-w-full" />
             <div className="nx-skeleton-block h-4 w-64 max-w-full" />
           </div>
-          <div className="stat-grid">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[0, 1, 2].map((i) => (
               <div className="nx-skeleton-panel" key={i}>
                 <div className="nx-skeleton-block h-4 w-24" />
@@ -78,7 +87,7 @@ export function PatientDashboard({
               </div>
             ))}
           </div>
-          <div className="dashboard-grid">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="nx-skeleton-panel min-h-[220px]">
               <div className="nx-skeleton-block h-5 w-48" />
               <div className="nx-skeleton-block h-36 w-full" />
@@ -97,26 +106,51 @@ export function PatientDashboard({
   const reminders = data?.reminders || [];
   const meals = data?.meals || [];
   const remainingReminders = reminders.filter((r: any) => !r.done).length;
+  const waterMl = Number(data?.log?.water);
+  const hasNumericWater = Number.isFinite(waterMl) && waterMl > 0;
+  const allDone = remainingReminders === 0 && reminders.length > 0;
+  const visibleReminders = reminders.slice(0, 4);
 
   return (
-    <div className="nx-patient-overview">
+    <div className="nx-patient-overview relative space-y-6">
       <DotGridBackground className="nx-dotgrid-layer" opacity={0.11} style={{ zIndex: 0 }} />
 
-      <div className="page-heading nx-editorial-header">
+      {/* Editorial Header */}
+      <div className="relative z-10 flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-2">
         <div>
-          <div className="eyebrow">01 · DAILY OVERVIEW</div>
-          <BlurText as="h1" text="A calm rhythm for today" />
-          <p>Your meals, reminders, and hydration tracked in one place.</p>
+          <div className="nx-patient-eyebrow mb-1.5">01 · DAILY OVERVIEW</div>
+          <h1
+            className="nx-patient-serif text-3xl sm:text-4xl font-semibold tracking-tight"
+            style={{ color: "var(--nx-ink)" }}
+          >
+            <BlurText as="span" text="A calm rhythm for today" />
+          </h1>
+          <p className="mt-1.5 text-sm" style={{ color: "var(--nx-ink-muted)" }}>
+            Your meals, reminders, and hydration tracked in one place.
+          </p>
         </div>
-        <div className="today-pill">
-          <span className="dot" aria-hidden="true" />
-          <span>{remainingReminders === 0 && reminders.length > 0 ? "All tasks checked off" : `${remainingReminders} scheduled today`}</span>
+
+        <div
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border text-xs font-semibold shrink-0 self-start sm:self-auto"
+          style={{
+            backgroundColor: allDone ? "rgba(16, 185, 129, 0.12)" : "var(--nx-wine-tint)",
+            borderColor: allDone ? "rgba(16, 185, 129, 0.32)" : "var(--nx-border)",
+            color: allDone ? "var(--nx-emerald)" : "var(--nx-ink)",
+          }}
+        >
+          <span
+            className="w-2 h-2 rounded-full"
+            style={{ backgroundColor: allDone ? "var(--nx-emerald)" : "var(--nx-coral)" }}
+            aria-hidden="true"
+          />
+          <span>{allDone ? "All tasks checked off" : `${remainingReminders} scheduled today`}</span>
         </div>
       </div>
 
+      {/* Inline Feedback */}
       {feedback && (
         <div
-          className={`nx-inline-feedback ${feedback.kind === "error" ? "is-error" : "is-success"}`}
+          className={`nx-inline-feedback relative z-10 ${feedback.kind === "error" ? "is-error" : "is-success"}`}
           role={feedback.kind === "error" ? "alert" : "status"}
           data-testid="patient-home-feedback"
         >
@@ -152,167 +186,379 @@ export function PatientDashboard({
         </div>
       )}
 
-      <div className="stat-grid">
-        <Stat
-          label="Your care plan"
-          value="On track"
-          note="A steady, healthy rhythm"
-          icon={HeartPulse}
-          tint="mint"
-          to="/patient/diet"
-        />
-        <Stat
-          label="Today's reminders"
-          value={`${remainingReminders} to go`}
-          note="You've got this"
-          icon={Clock}
-          tint="peach"
-          to="/patient/reminders"
-        />
-        <Stat
-          label="Daily hydration"
-          value={`${data?.log?.water || "—"} ml`}
-          note="A sip at a time"
-          icon={Droplets}
-          tint="blue"
-          to="/patient/progress"
-        />
-      </div>
-
-      <div className="dashboard-grid">
-        <Card
-          title="A little progress, every day"
-          subtitle="Your recent care plan adherence"
-          icon={TrendingUp}
-        >
-          <AdherenceOverview data={data} />
-          <Link
-            className="inline-link"
-            to="/patient/progress"
-            style={{ marginTop: 14 }}
-          >
-            View health trends & logs <ArrowRight size={15} />
-          </Link>
-        </Card>
-
-        <Card
-          title="Today's gentle schedule"
-          subtitle="Take things one step at a time"
-          icon={CalendarCheck}
-        >
-          {reminders.length > 0 ? (
-            <div className="schedule">
-              {reminders.slice(0, 4).map((r: any) => (
-                <div
-                  className={`schedule-item ${r.done ? "done" : ""}`}
-                  key={r.id}
-                >
-                  <button
-                    className="check-circle"
-                    aria-label={
-                      r.done
-                        ? `Mark ${r.label} incomplete`
-                        : `Mark ${r.label} complete`
-                    }
-                    aria-pressed={Boolean(r.done)}
-                    onClick={() =>
-                      submit(
-                        `/patient/reminders/${r.id}`,
-                        "PATCH",
-                        { done: !r.done },
-                        r.label
-                      )
-                    }
-                  >
-                    {r.done ? <Check size={15} /> : null}
-                  </button>
+      {/* 3 Stat MagicBento Cards */}
+      <div className="relative z-10">
+        <MagicBento
+          columns={3}
+          rowHeight={130}
+          gap={16}
+          radius={18}
+          enableBorderGlow
+          enableSpotlight
+          spotlightRadius={280}
+          clickEffect
+          textAutoHide={false}
+          items={[
+            {
+              id: "stat-plan",
+              title: "Your care plan",
+              onClick: () => navigate("/patient/diet"),
+              content: (
+                <div className="flex items-start justify-between gap-3 h-full">
                   <div>
-                    <b>{r.label}</b>
-                    <small>
-                      {r.kind} · {r.time}
-                    </small>
+                    <div className="nx-patient-eyebrow mb-2">YOUR CARE PLAN</div>
+                    <div className="nx-patient-serif text-2xl font-semibold" style={{ color: "var(--nx-ink)" }}>
+                      On track
+                    </div>
+                    <p className="text-xs mt-1" style={{ color: "var(--nx-ink-muted)" }}>
+                      A steady, healthy rhythm
+                    </p>
                   </div>
-                  <span className="time-tag">{r.time}</span>
+                  <span
+                    className="w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: "rgba(16, 185, 129, 0.14)", color: "var(--nx-emerald)" }}
+                  >
+                    <HeartPulse size={19} aria-hidden="true" />
+                  </span>
                 </div>
-              ))}
-            </div>
-          ) : (
-            <div className="empty-state-card">
-              <p>No reminders scheduled for today yet.</p>
-              <ClickSpark>
-                <Link
-                  className="button small primary"
-                  to="/patient/reminders"
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 6,
-                  }}
-                >
-                  <Plus size={14} /> Add a reminder
-                </Link>
-              </ClickSpark>
-            </div>
-          )}
-          <Link className="inline-link" to="/patient/reminders">
-            See all reminders <ArrowRight size={15} />
-          </Link>
-        </Card>
+              ),
+            },
+            {
+              id: "stat-reminders",
+              title: "Today's reminders",
+              onClick: () => navigate("/patient/reminders"),
+              content: (
+                <div className="flex items-start justify-between gap-3 h-full">
+                  <div>
+                    <div className="nx-patient-eyebrow mb-2">TODAY&apos;S REMINDERS</div>
+                    <div
+                      className="nx-patient-serif text-2xl font-semibold tabular-nums"
+                      style={{ color: "var(--nx-ink)" }}
+                    >
+                      <CountUp to={remainingReminders} /> to go
+                    </div>
+                    <p className="text-xs mt-1" style={{ color: "var(--nx-ink-muted)" }}>
+                      You&apos;ve got this
+                    </p>
+                  </div>
+                  <span
+                    className="w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: "var(--nx-accent-soft)", color: "var(--nx-pink)" }}
+                  >
+                    <Clock size={19} aria-hidden="true" />
+                  </span>
+                </div>
+              ),
+            },
+            {
+              id: "stat-hydration",
+              title: "Daily hydration",
+              onClick: () => navigate("/patient/progress"),
+              content: (
+                <div className="flex items-start justify-between gap-3 h-full">
+                  <div>
+                    <div className="nx-patient-eyebrow mb-2">DAILY HYDRATION</div>
+                    <div
+                      className="nx-patient-serif text-2xl font-semibold tabular-nums"
+                      style={{ color: "var(--nx-ink)" }}
+                    >
+                      {hasNumericWater ? <CountUp to={waterMl} suffix=" ml" /> : "— ml"}
+                    </div>
+                    <p className="text-xs mt-1" style={{ color: "var(--nx-ink-muted)" }}>
+                      A sip at a time
+                    </p>
+                  </div>
+                  <span
+                    className="w-10 h-10 rounded-xl inline-flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: "rgba(56, 189, 248, 0.14)", color: "var(--nx-blue)" }}
+                  >
+                    <Droplets size={19} aria-hidden="true" />
+                  </span>
+                </div>
+              ),
+            },
+          ]}
+        />
       </div>
 
-      <Card
-        title="Thoughtfully planned for you"
-        subtitle={
-          meals.length > 0 && meals.every((m: any) => m.status === "VERIFIED")
-            ? "Today's meals · Doctor reviewed"
-            : "Today's meals · Review status shown below"
-        }
-        icon={Utensils}
-      >
-        {meals.length > 0 ? (
-          <div className="meal-row">
-            {meals.map((m: any) => (
-              <Link
-                to="/patient/diet"
-                className="meal-card meal-card-link"
-                key={m.id}
+      {/* 2-Column Middle: Adherence + Gentle Schedule (AnimatedList) */}
+      <div className="relative z-10 grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className="nx-patient-card p-5 sm:p-6 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="nx-patient-serif text-xl font-semibold" style={{ color: "var(--nx-ink)" }}>
+                  A little progress, every day
+                </h2>
+                <p className="text-xs" style={{ color: "var(--nx-ink-muted)" }}>
+                  Your recent care plan adherence
+                </p>
+              </div>
+              <span
+                className="w-9 h-9 rounded-xl inline-flex items-center justify-center"
+                style={{ backgroundColor: "var(--nx-accent-soft)", color: "var(--nx-pink)" }}
               >
-                <span className="meal-time">{m.slot}</span>
-                <b>{m.name}</b>
-                <small>
-                  {m.calories ?? "—"} kcal · {m.proteinG ?? "—"}g protein
-                </small>
-                <Badge status={m.status} />
-              </Link>
-            ))}
+                <TrendingUp size={18} aria-hidden="true" />
+              </span>
+            </div>
+            <AdherenceOverview data={data} />
           </div>
+          <Link
+            className="inline-flex items-center gap-1.5 text-xs font-semibold mt-4 hover:underline"
+            style={{ color: "var(--nx-pink)" }}
+            to="/patient/progress"
+          >
+            <span>View health trends &amp; logs</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        </section>
+
+        <section className="nx-patient-card p-5 sm:p-6 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-3 mb-4">
+              <div>
+                <h2 className="nx-patient-serif text-xl font-semibold" style={{ color: "var(--nx-ink)" }}>
+                  Today&apos;s gentle schedule
+                </h2>
+                <p className="text-xs" style={{ color: "var(--nx-ink-muted)" }}>
+                  Take things one step at a time
+                </p>
+              </div>
+              <span
+                className="w-9 h-9 rounded-xl inline-flex items-center justify-center"
+                style={{ backgroundColor: "var(--nx-accent-soft)", color: "var(--nx-pink)" }}
+              >
+                <CalendarCheck size={18} aria-hidden="true" />
+              </span>
+            </div>
+
+            {visibleReminders.length > 0 ? (
+              <AnimatedList
+                animation="pop"
+                stagger={0.05}
+                showGradients={false}
+                displayScrollbar={false}
+                frame={false}
+                selectOnHover
+                enableArrowNavigation={false}
+                accentColor="#D75D68"
+                radius={14}
+                gap={8}
+                width="100%"
+                maxHeight={360}
+                items={visibleReminders.map((r: any) => ({
+                  id: r.id,
+                  title: r.label,
+                  description: `${r.kind} · ${r.time}`,
+                  meta: r.time,
+                }))}
+                renderItem={(_, index) => {
+                  const r = visibleReminders[index];
+                  if (!r) return null;
+                  return (
+                    <div className="flex items-center justify-between gap-3 w-full min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <SpringCheck
+                          label={<span className="block truncate">{r.label}</span>}
+                          checked={Boolean(r.done)}
+                          onChange={() => {
+                            void submit(`/patient/reminders/${r.id}`, "PATCH", { done: !r.done }, r.label);
+                          }}
+                          color="var(--nx-ink)"
+                          fillColor="var(--nx-emerald)"
+                          checkColor="#FFFFFF"
+                          boxSize={24}
+                          boxRadius={8}
+                          fontSize={14}
+                          bounce={0.22}
+                          strikeLag={0.12}
+                          doneOpacity={0.55}
+                          strike="left"
+                          ariaLabel={r.done ? `Mark ${r.label} incomplete` : `Mark ${r.label} complete`}
+                          className="w-full"
+                        />
+                        <small
+                          className="text-xs block truncate pl-[34px] -mt-2"
+                          style={{ color: "var(--nx-ink-muted)" }}
+                        >
+                          {r.kind} · {r.time}
+                        </small>
+                      </div>
+                      <span
+                        className="nx-patient-mono text-xs px-2.5 py-1 rounded-full border shrink-0"
+                        style={{
+                          borderColor: "var(--nx-border)",
+                          backgroundColor: "var(--nx-surface)",
+                          color: "var(--nx-ink-muted)",
+                        }}
+                      >
+                        {r.time}
+                      </span>
+                    </div>
+                  );
+                }}
+              />
+            ) : (
+              <div className="empty-state-card">
+                <p>No reminders scheduled for today yet.</p>
+                <ClickSpark>
+                  <Link
+                    className="button small primary inline-flex items-center gap-1.5"
+                    to="/patient/reminders"
+                  >
+                    <Plus size={14} aria-hidden="true" /> Add a reminder
+                  </Link>
+                </ClickSpark>
+              </div>
+            )}
+          </div>
+
+          <Link
+            className="inline-flex items-center gap-1.5 text-xs font-semibold mt-4 hover:underline"
+            style={{ color: "var(--nx-pink)" }}
+            to="/patient/reminders"
+          >
+            <span>See all reminders</span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </Link>
+        </section>
+      </div>
+
+      {/* Thoughtfully Planned Meals (MagicBento) */}
+      <section className="relative z-10 nx-patient-card p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 className="nx-patient-serif text-xl font-semibold" style={{ color: "var(--nx-ink)" }}>
+              Thoughtfully planned for you
+            </h2>
+            <p className="text-xs" style={{ color: "var(--nx-ink-muted)" }}>
+              {meals.length > 0 && meals.every((m: any) => m.status === "VERIFIED")
+                ? "Today's meals · Doctor reviewed"
+                : "Today's meals · Review status shown below"}
+            </p>
+          </div>
+          <span
+            className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
+            style={{ backgroundColor: "var(--nx-accent-soft)", color: "var(--nx-pink)" }}
+          >
+            <Utensils size={18} aria-hidden="true" />
+          </span>
+        </div>
+
+        {meals.length > 0 ? (
+          <MagicBento
+            columns={3}
+            rowHeight={142}
+            gap={14}
+            radius={16}
+            enableBorderGlow
+            enableSpotlight
+            spotlightRadius={260}
+            clickEffect
+            textAutoHide={false}
+            items={meals.map((m: any) => ({
+              id: m.id,
+              title: m.name,
+              onClick: () => navigate("/patient/diet"),
+              content: (
+                <div className="flex flex-col justify-between gap-3 h-full">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="nx-patient-eyebrow">{m.slot}</span>
+                      <Badge status={m.status} />
+                    </div>
+                    <b className="nx-patient-serif text-lg font-semibold block" style={{ color: "var(--nx-ink)" }}>
+                      {m.name}
+                    </b>
+                  </div>
+                  <div
+                    className="flex items-center justify-between text-xs pt-2 border-t"
+                    style={{ borderColor: "var(--nx-border)", color: "var(--nx-ink-muted)" }}
+                  >
+                    <span className="nx-patient-mono">
+                      {m.calories ?? "—"} kcal · {m.proteinG ?? "—"}g protein
+                    </span>
+                    <ArrowRight size={14} className="opacity-60" aria-hidden="true" />
+                  </div>
+                </div>
+              ),
+            }))}
+          />
         ) : (
           <div className="empty-state-card">
             <p>No meals scheduled for today yet.</p>
             <ClickSpark>
               <Link
-                className="button small primary"
+                className="button small primary inline-flex items-center gap-1.5"
                 to="/patient/diet"
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
               >
-                <Utensils size={14} /> View 7-day diet plan
+                <Utensils size={14} aria-hidden="true" /> View 7-day diet plan
               </Link>
             </ClickSpark>
           </div>
         )}
-        <div style={{ marginTop: 14 }}>
-          <Link className="inline-link" to="/patient/diet">
-            Explore and customize your diet plan <ArrowRight size={15} />
+
+        <div className="mt-4">
+          <Link
+            className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+            style={{ color: "var(--nx-pink)" }}
+            to="/patient/diet"
+          >
+            <span>Explore and customize your diet plan</span>
+            <ArrowRight size={14} aria-hidden="true" />
           </Link>
         </div>
-      </Card>
+      </section>
 
+      {/* 4 Numbered Quick-Action MagicBento Tiles */}
       <AnimatedContent direction="vertical" distance={10} duration={0.25}>
-        <QuickLinks />
+        <div className="relative z-10">
+          <MagicBento
+            columns={4}
+            rowHeight={92}
+            gap={14}
+            radius={16}
+            enableBorderGlow
+            enableSpotlight
+            spotlightRadius={240}
+            clickEffect
+            textAutoHide={false}
+            items={QUICK_ACTIONS.map((x) => {
+              const Icon = x.icon;
+              return {
+                id: x.url,
+                title: x.label,
+                onClick: () => navigate(x.url),
+                content: (
+                  <div className="flex items-center justify-between gap-3 h-full">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: "var(--nx-accent-soft)", color: "var(--nx-pink)" }}
+                      >
+                        <Icon size={17} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <small className="nx-patient-mono text-[11px] block" style={{ color: "var(--nx-pink)" }}>
+                          {x.code}
+                        </small>
+                        <span className="text-sm font-semibold block truncate" style={{ color: "var(--nx-ink)" }}>
+                          {x.label}
+                        </span>
+                      </div>
+                    </div>
+                    <ArrowRight
+                      size={15}
+                      className="shrink-0 opacity-60"
+                      style={{ color: "var(--nx-ink-muted)" }}
+                      aria-hidden="true"
+                    />
+                  </div>
+                ),
+              };
+            })}
+          />
+        </div>
       </AnimatedContent>
     </div>
   );

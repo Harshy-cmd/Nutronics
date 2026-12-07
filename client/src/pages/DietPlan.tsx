@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertCircle, Check, RefreshCw, ShieldCheck, Sparkles, Utensils } from "lucide-react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AlertCircle, Check, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Utensils } from "lucide-react";
 import { api } from "../api";
 import { DishPickerSheet, type DishPickerTarget } from "../components/diet/DishPickerSheet";
 import { MealCard } from "../components/diet/MealCard";
@@ -21,6 +22,7 @@ export function DietPlan({
   refresh: () => void;
   notify: (s: string) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const [tab, setTab] = useState<"today" | "week">("today");
   const [plan, setPlan] = useState<DietPlanResponse | null>(
     data?.today ? (data as DietPlanResponse) : null
@@ -30,6 +32,8 @@ export function DietPlan({
   const [actionFeedback, setActionFeedback] = useState<{
     kind: "success" | "error";
     text: string;
+    undoLabel?: string;
+    onUndo?: () => void;
   } | null>(null);
   const [busyItemId, setBusyItemId] = useState<number | null>(null);
   const [togglingSlot, setTogglingSlot] = useState<string | null>(null);
@@ -85,7 +89,14 @@ export function DietPlan({
       });
       if (res?.diet) setPlan(res.diet);
       const msg = eaten ? `${slot} marked as eaten` : `${slot} marked as upcoming`;
-      setActionFeedback({ kind: "success", text: msg });
+      setActionFeedback({
+        kind: "success",
+        text: msg,
+        undoLabel: "Undo",
+        onUndo: () => {
+          void handleToggleEaten(day, slot, !eaten);
+        },
+      });
       notify(msg);
       refresh();
     } catch (e) {
@@ -240,33 +251,41 @@ export function DietPlan({
     <div className="diet-page">
       <header className="diet-header">
         <div>
+          <div className="nx-patient-eyebrow mb-1">02 · CLINICIAN-REVIEWED MEALS</div>
           <BlurText
             as="h1"
             key={tab}
             text={tab === "today" ? "Today's plan" : "This week"}
-            className="diet-page-title"
+            className="diet-page-title nx-patient-serif"
           />
         </div>
         <div className="diet-header-controls">
           <div className="diet-tab-pills" role="tablist" aria-label="Diet plan view">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "today"}
-              className={`diet-tab-pill ${tab === "today" ? "active" : ""}`}
-              onClick={() => setTab("today")}
-            >
-              Today
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === "week"}
-              className={`diet-tab-pill ${tab === "week" ? "active" : ""}`}
-              onClick={() => setTab("week")}
-            >
-              This week
-            </button>
+            {(["today", "week"] as const).map((t) => {
+              const active = tab === t;
+              return (
+                <button
+                  key={t}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={`diet-tab-pill relative ${active ? "active" : ""}`}
+                  onClick={() => setTab(t)}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="diet-tab-pill"
+                      className="absolute inset-0 rounded-full"
+                      style={{ backgroundColor: "var(--nx-wine-bright)", zIndex: -1 }}
+                      transition={
+                        prefersReduced ? { duration: 0 } : { type: "spring", stiffness: 360, damping: 30 }
+                      }
+                    />
+                  )}
+                  <span>{t === "today" ? "Today" : "This week"}</span>
+                </button>
+              );
+            })}
           </div>
           {plan?.onboardingComplete && (
             <button
@@ -283,29 +302,46 @@ export function DietPlan({
         </div>
       </header>
 
-      {actionFeedback && (
-        <div
-          className={`nx-inline-feedback ${actionFeedback.kind === "error" ? "is-error" : "is-success"}`}
-          role={actionFeedback.kind === "error" ? "alert" : "status"}
-          data-testid="diet-feedback"
-        >
-          <span className="inline-flex items-center gap-2">
-            {actionFeedback.kind === "error" ? (
-              <AlertCircle size={16} aria-hidden="true" />
-            ) : (
-              <Check size={16} aria-hidden="true" />
-            )}
-            <span>{actionFeedback.text}</span>
-          </span>
-          <button
-            type="button"
-            className="button subtle small"
-            onClick={() => setActionFeedback(null)}
+      <AnimatePresence>
+        {actionFeedback && (
+          <motion.div
+            initial={prefersReduced ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReduced ? undefined : { opacity: 0, y: -6 }}
+            className={`nx-inline-feedback ${actionFeedback.kind === "error" ? "is-error" : "is-success"}`}
+            role={actionFeedback.kind === "error" ? "alert" : "status"}
+            data-testid="diet-feedback"
           >
-            Dismiss
-          </button>
-        </div>
-      )}
+            <span className="inline-flex items-center gap-2">
+              {actionFeedback.kind === "error" ? (
+                <AlertCircle size={16} aria-hidden="true" />
+              ) : (
+                <Check size={16} aria-hidden="true" />
+              )}
+              <span>{actionFeedback.text}</span>
+            </span>
+            <div className="flex items-center gap-2">
+              {actionFeedback.onUndo && (
+                <button
+                  type="button"
+                  className="button outline small inline-flex items-center gap-1"
+                  onClick={actionFeedback.onUndo}
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  {actionFeedback.undoLabel ?? "Undo"}
+                </button>
+              )}
+              <button
+                type="button"
+                className="button subtle small"
+                onClick={() => setActionFeedback(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {plan && !plan.onboardingComplete ? (
         <AnimatedContent direction="vertical" distance={12} duration={0.25}>

@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from "react";
+import { useReducedMotion } from "motion/react";
 import {
   ResponsiveContainer,
   ComposedChart,
+  Area,
   Line,
   Bar,
   XAxis,
@@ -70,6 +72,7 @@ export function TrendsSection({
   onGoalsSaved: (goals: ProgressGoals) => void;
   notify: (msg: string) => void;
 }) {
+  const prefersReduced = useReducedMotion();
   const [metric, setMetric] = useState<TrendMetricKey>("weight");
   const [editingGoals, setEditingGoals] = useState(false);
   const goals = summary?.goals;
@@ -284,7 +287,7 @@ export function TrendsSection({
             className={`min-h-[40px] px-3.5 rounded-full text-xs font-semibold border transition-colors ${
               metric === c.key
                 ? "bg-[var(--nx-accent-soft)] border-[var(--nx-accent)] text-[var(--nx-accent)]"
-                : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                : "bg-[var(--nx-surface-low)] border-[var(--nx-border)] text-[var(--nx-ink-muted)] hover:bg-[var(--nx-surface-mid)]"
             }`}
             data-testid={`metric-chip-${c.key}`}
           >
@@ -294,7 +297,7 @@ export function TrendsSection({
       </div>
 
       {/* Single Y-Axis Chart with Target Band */}
-      <div className="border border-slate-100 rounded-2xl p-3 sm:p-4 bg-[var(--nx-surface-subtle)]">
+      <div className="border border-[var(--nx-border)] rounded-2xl p-3 sm:p-4 bg-[var(--nx-surface-low)]">
         {targetBand && (
           <div className="text-[11px] font-medium text-[var(--nx-accent)] mb-2">
             {targetBand.label}
@@ -311,6 +314,12 @@ export function TrendsSection({
                   if (clickedDate) onSelectDate(clickedDate);
                 }}
               >
+                <defs>
+                  <linearGradient id="nxTrendAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#D75D68" stopOpacity={0.34} />
+                    <stop offset="95%" stopColor="#8F1A33" stopOpacity={0.02} />
+                  </linearGradient>
+                </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--nx-border)" />
                 <XAxis dataKey="shortDate" tick={{ fontSize: 11, fill: "var(--nx-ink-muted)" }} />
                 <YAxis
@@ -362,13 +371,16 @@ export function TrendsSection({
                     />
                   </>
                 ) : (
-                  <Line
+                  <Area
                     type="monotone"
                     dataKey={metric}
                     name={metric === "weight" ? "Weight" : "Glucose"}
                     stroke="var(--nx-accent)"
                     strokeWidth={2.5}
+                    fill="url(#nxTrendAreaGrad)"
                     dot={{ r: 4, cursor: "pointer" }}
+                    activeDot={{ r: 6 }}
+                    isAnimationActive={!prefersReduced}
                     connectNulls
                   />
                 )}
@@ -389,27 +401,27 @@ export function TrendsSection({
 
       {/* Summary Figures + Streak + Goal Meters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1">
-          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+        <div className="bg-[var(--nx-surface-low)] border border-[var(--nx-border)] rounded-xl p-3.5 space-y-1">
+          <span className="text-[11px] font-semibold text-[var(--nx-ink-muted)] uppercase tracking-wider">
             Streak
           </span>
           <div className="text-lg font-bold text-[var(--nx-ink)] flex items-center gap-1.5">
-            <Flame size={16} className="text-amber-600" aria-hidden="true" />
+            <Flame size={16} className="text-amber-500" aria-hidden="true" />
             <span data-testid="summary-streak">
               {summary?.streakDays ?? 0} {(summary?.streakDays ?? 0) === 1 ? "day" : "days"}
             </span>
           </div>
-          <span className="text-[11px] text-slate-500 block">Consecutive logged days</span>
+          <span className="text-[11px] text-[var(--nx-ink-muted)] block">Consecutive logged days</span>
         </div>
 
-        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1">
-          <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+        <div className="bg-[var(--nx-surface-low)] border border-[var(--nx-border)] rounded-xl p-3.5 space-y-1">
+          <span className="text-[11px] font-semibold text-[var(--nx-ink-muted)] uppercase tracking-wider">
             Avg weight
           </span>
           <div className="text-lg font-bold text-[var(--nx-ink)]">
             {formatWeightDisplay(avgs?.weight ?? null, weightUnit)}
           </div>
-          <span className="text-[11px] text-slate-500 block">
+          <span className="text-[11px] text-[var(--nx-ink-muted)] block">
             {formatDelta(
               deltas?.weight != null && weightUnit === "lb"
                 ? Number((deltas.weight * 2.20462).toFixed(1))
@@ -419,28 +431,28 @@ export function TrendsSection({
           </span>
         </div>
 
-        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+        <div className="bg-[var(--nx-surface-low)] border border-[var(--nx-border)] rounded-xl p-3.5 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--nx-ink-muted)] uppercase tracking-wider">
             <span>Water goal</span>
             <span>{waterPct}%</span>
           </div>
           <div className="text-base font-bold text-[var(--nx-ink)]">
             {avgs?.water != null ? `${Math.round(avgs.water)} ml` : "—"}
           </div>
-          <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-[var(--nx-surface-high)] overflow-hidden">
             <div className="h-1.5 bg-[var(--nx-accent)]" style={{ width: `${waterPct}%` }} />
           </div>
         </div>
 
-        <div className="bg-[var(--nx-surface-subtle)] border border-slate-200 rounded-xl p-3.5 space-y-1.5">
-          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+        <div className="bg-[var(--nx-surface-low)] border border-[var(--nx-border)] rounded-xl p-3.5 space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--nx-ink-muted)] uppercase tracking-wider">
             <span>Calorie goal</span>
             <span>{calPct}%</span>
           </div>
           <div className="text-base font-bold text-[var(--nx-ink)]">
             {avgs?.calories != null ? `${Math.round(avgs.calories)} kcal` : "—"}
           </div>
-          <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
+          <div className="w-full h-1.5 rounded-full bg-[var(--nx-surface-high)] overflow-hidden">
             <div className="h-1.5 bg-[var(--nx-accent)]" style={{ width: `${calPct}%` }} />
           </div>
         </div>
