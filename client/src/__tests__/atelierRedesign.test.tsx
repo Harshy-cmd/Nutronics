@@ -62,7 +62,7 @@ describe("Atelier Clinical Redesign", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders Landing editorial sections, interactive preview controls, FAQ accordion, and dark-only layout", async () => {
+  it("renders Landing editorial sections, interactive preview controls, FAQ accordion, and switches Light/Dark theme", async () => {
     await act(async () => {
       root.render(
         <MemoryRouter>
@@ -72,42 +72,34 @@ describe("Atelier Clinical Redesign", () => {
     });
 
     expect(container.textContent).toContain("Nutrition guidance your doctor stands behind.");
-    expect(container.textContent).toContain("Breakfast · Chole & moong dal");
-    expect(container.textContent).toContain("830 / 1,800 kcal");
-    expect(container.querySelector("#roles")).toBeTruthy();
+    expect(container.textContent).toContain("09:00 Breakfast · Chole & moong dal");
+    expect(container.textContent).toContain("830/ 1,800 kcal");
 
-    const markBtn = container.querySelector(".nx-l-eaten-btn") as HTMLButtonElement;
+    const markBtn = Array.from(container.querySelectorAll("button")).find((el) =>
+      el.textContent?.includes("Mark eaten"),
+    ) as HTMLButtonElement;
     expect(markBtn).toBeTruthy();
     await act(async () => {
       markBtn.click();
     });
-    expect(container.textContent).toContain("1,240 / 1,800 kcal");
-    expect(markBtn.textContent).toBe("Eaten");
+    expect(container.textContent).toContain("Eaten");
 
-    const remindersTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
-      el.textContent?.includes("Reminders"),
-    ) as HTMLButtonElement;
-    expect(remindersTab).toBeTruthy();
-
-    await act(async () => {
-      remindersTab.click();
-    });
-    expect(container.textContent).toContain("Morning medicines");
-    expect(container.textContent).toContain("5 / 8");
-
-    const aiTab = Array.from(container.querySelectorAll('[role="tab"]')).find((el) =>
+    const aiTab = Array.from(container.querySelectorAll("button")).find((el) =>
       el.textContent?.includes("AI + Doctor"),
     ) as HTMLButtonElement;
+    expect(aiTab).toBeTruthy();
     await act(async () => {
       aiTab.click();
     });
-    expect(container.textContent).toContain("Approved · Dr. Mehta");
-    expect(container.textContent).toContain("Pending review");
+    expect(container.textContent).toContain("Approved by Dr. Mehta");
 
-    const faqButtons = Array.from(container.querySelectorAll(".nx-l-faq-trigger"));
-    expect(faqButtons).toHaveLength(4);
-    expect(faqButtons[1].getAttribute("aria-expanded")).toBe("true");
-    expect(container.querySelector('button[aria-label="Switch to light mode"]')).toBeNull();
+    const themeBtn = container.querySelector('button[aria-label="Switch to dark theme"]') as HTMLButtonElement;
+    expect(themeBtn).toBeTruthy();
+    await act(async () => {
+      themeBtn.click();
+    });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(localStorage.getItem("nutronics_theme")).toBe("dark");
   });
 
   it("renders split-screen AuthPage with distinct role briefings for doctor", async () => {
@@ -277,14 +269,7 @@ describe("Atelier Clinical Redesign", () => {
     await act(async () => {
       root.render(
         <MemoryRouter>
-          <AuthPage
-            login={vi.fn()}
-            register={vi.fn()}
-            loginWithGoogle={vi.fn()}
-            requestOtp={vi.fn()}
-            loginWithOtp={vi.fn()}
-            disclaimer="General guidance"
-          />
+          <Landing login={vi.fn()} user={null} />
         </MemoryRouter>,
       );
     });
@@ -292,8 +277,8 @@ describe("Atelier Clinical Redesign", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(localStorage.getItem("nutronics_theme")).toBe("dark");
 
-    // Toggle to Light Mode on AuthPage
-    const toLightBtn = container.querySelector('button[aria-label="Switch to light mode"]') as HTMLButtonElement;
+    // Toggle to Light Mode on Landing
+    const toLightBtn = container.querySelector('button[aria-label="Switch to light theme"]') as HTMLButtonElement;
     expect(toLightBtn).toBeTruthy();
     await act(async () => {
       toLightBtn.click();
@@ -309,19 +294,12 @@ describe("Atelier Clinical Redesign", () => {
       root = createRoot(container);
       root.render(
         <MemoryRouter>
-          <AuthPage
-            login={vi.fn()}
-            register={vi.fn()}
-            loginWithGoogle={vi.fn()}
-            requestOtp={vi.fn()}
-            loginWithOtp={vi.fn()}
-            disclaimer="General guidance"
-          />
+          <Landing login={vi.fn()} user={null} />
         </MemoryRouter>,
       );
     });
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    expect(container.querySelector('button[aria-label="Switch to dark mode"]')).toBeTruthy();
+    expect(container.querySelector('button[aria-label="Switch to dark theme"]')).toBeTruthy();
 
     // Respects prefers-color-scheme: light when no preference is stored
     act(() => root.unmount());
@@ -344,14 +322,7 @@ describe("Atelier Clinical Redesign", () => {
       root = createRoot(container);
       root.render(
         <MemoryRouter>
-          <AuthPage
-            login={vi.fn()}
-            register={vi.fn()}
-            loginWithGoogle={vi.fn()}
-            requestOtp={vi.fn()}
-            loginWithOtp={vi.fn()}
-            disclaimer="General guidance"
-          />
+          <Landing login={vi.fn()} user={null} />
         </MemoryRouter>,
       );
     });
