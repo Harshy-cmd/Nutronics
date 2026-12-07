@@ -16,7 +16,7 @@ import {
   ShieldIcon,
   getConditionTone,
 } from "../components/doctor";
-import { BlurText, ClickSpark } from "@/components/motion";
+import { BlurText, ClickSpark, DotGridBackground } from "@/components/motion";
 
 export type ReviewTab = "PENDING" | "APPROVED" | "REJECTED" | "FOLLOWED_UP" | "LEGACY";
 
@@ -373,12 +373,17 @@ export function DoctorQueue({
   }, [snapshotConditions, guidelines]);
 
   return (
-    <div className="doc-page">
-      <header className="doc-page-header">
+    <div className="doc-page relative">
+      <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+      <header className="doc-page-header relative z-[1]">
         <div>
-          <BlurText as="h1" text="Review queue" className="doc-page-title" />
+          <BlurText
+            as="h1"
+            text="Clinical Review Queue"
+            className="doc-page-title font-['Fraunces','Crimson_Pro',Georgia,serif]"
+          />
           <p className="doc-page-subtitle">
-            AI nutrition answers awaiting your clinical judgement
+            Triage AI-drafted nutrition answers flagged for safety before they reach patients.
           </p>
         </div>
       </header>

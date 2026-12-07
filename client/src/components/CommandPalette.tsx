@@ -3,16 +3,20 @@ import { useNavigate } from "react-router-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   AlertTriangle,
+  BookOpen,
   CalendarCheck,
   FileText,
   Home,
   LogOut,
   Moon,
   Search,
+  Settings,
+  ShieldCheck,
   Sparkles,
   Sun,
   TrendingUp,
   User as UserIcon,
+  Users,
   Utensils,
   X,
 } from "lucide-react";
@@ -35,92 +39,163 @@ export function CommandPalette({
   onToggleTheme,
   onLogout,
   theme,
+  role = "PATIENT",
 }: {
   open: boolean;
   onClose: () => void;
-  onOpenSos: () => void;
+  onOpenSos?: () => void;
   onToggleTheme: () => void;
   onLogout: () => void;
   theme: "light" | "dark";
+  role?: string;
 }) {
   const navigate = useNavigate();
   const prefersReduced = useReducedMotion();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const items: CommandItem[] = useMemo(
-    () => [
-      {
-        id: "nav-home",
-        label: "Overview — Daily Rhythm",
-        group: "Navigate",
-        keywords: "home overview dashboard today",
-        shortcut: "G H",
-        icon: Home,
-        run: () => navigate("/patient/home"),
-      },
-      {
-        id: "nav-diet",
-        label: "My Diet Plan",
-        group: "Navigate",
-        keywords: "diet meal food nutrition icmr",
-        shortcut: "G D",
-        icon: Utensils,
-        run: () => navigate("/patient/diet"),
-      },
-      {
-        id: "nav-reminders",
-        label: "Reminders",
-        group: "Navigate",
-        keywords: "reminders medicine water schedule",
-        shortcut: "G R",
-        icon: CalendarCheck,
-        run: () => navigate("/patient/reminders"),
-      },
-      {
-        id: "nav-progress",
-        label: "My Progress & Vitals",
-        group: "Navigate",
-        keywords: "progress weight bp glucose water trends",
-        shortcut: "G P",
-        icon: TrendingUp,
-        run: () => navigate("/patient/progress"),
-      },
-      {
-        id: "nav-assistant",
-        label: "Nutrition Assistant (AI)",
-        group: "Navigate",
-        keywords: "ai assistant chat doctor review",
-        shortcut: "G A",
-        icon: Sparkles,
-        run: () => navigate("/patient/assistant"),
-      },
-      {
-        id: "nav-records",
-        label: "Health Records Vault",
-        group: "Navigate",
-        keywords: "records labs prescriptions upload pdf",
-        shortcut: "G L",
-        icon: FileText,
-        run: () => navigate("/patient/records"),
-      },
-      {
-        id: "nav-profile",
-        label: "Profile & Settings",
-        group: "Navigate",
-        keywords: "profile settings accessibility contacts",
-        shortcut: "G S",
-        icon: UserIcon,
-        run: () => navigate("/patient/profile"),
-      },
-      {
-        id: "act-sos",
-        label: "Record SOS Emergency",
-        group: "Actions",
-        keywords: "sos emergency alert clinic help",
-        icon: AlertTriangle,
-        run: onOpenSos,
-      },
+  const items: CommandItem[] = useMemo(() => {
+    const isDoctor = role === "DOCTOR";
+    const isAdmin = role === "ADMIN";
+    const navItems: CommandItem[] = isDoctor
+      ? [
+          {
+            id: "doc-overview",
+            label: "Overview — Patient Roster",
+            group: "Navigate",
+            keywords: "overview dashboard patients roster home",
+            shortcut: "G O",
+            icon: Home,
+            run: () => navigate("/doctor/dashboard"),
+          },
+          {
+            id: "doc-queue",
+            label: "Review Queue — AI Guidance",
+            group: "Navigate",
+            keywords: "review queue verification pending ai answers",
+            shortcut: "G Q",
+            icon: ShieldCheck,
+            run: () => navigate("/doctor/verification"),
+          },
+          {
+            id: "doc-guidelines",
+            label: "Care Guidelines — Clinical Protocols",
+            group: "Navigate",
+            keywords: "guidelines protocols limits sodium sugar rules",
+            shortcut: "G G",
+            icon: BookOpen,
+            run: () => navigate("/doctor/guidelines"),
+          },
+        ]
+      : isAdmin
+        ? [
+            {
+              id: "adm-overview",
+              label: "Overview — Platform Operations",
+              group: "Navigate",
+              keywords: "overview dashboard admin analytics kpis care activity",
+              shortcut: "G O",
+              icon: Home,
+              run: () => navigate("/admin/dashboard"),
+            },
+            {
+              id: "adm-users",
+              label: "User Management — Staff & Patients",
+              group: "Navigate",
+              keywords: "users staff doctors patients assign provision",
+              shortcut: "G U",
+              icon: Users,
+              run: () => navigate("/admin/users"),
+            },
+            {
+              id: "adm-config",
+              label: "System Settings — AI & Audit",
+              group: "Navigate",
+              keywords: "settings config ai engine audit banner reset",
+              shortcut: "G S",
+              icon: Settings,
+              run: () => navigate("/admin/config"),
+            },
+          ]
+        : [
+          {
+            id: "nav-home",
+            label: "Overview — Daily Rhythm",
+            group: "Navigate",
+            keywords: "home overview dashboard today",
+            shortcut: "G H",
+            icon: Home,
+            run: () => navigate("/patient/home"),
+          },
+          {
+            id: "nav-diet",
+            label: "My Diet Plan",
+            group: "Navigate",
+            keywords: "diet meal food nutrition icmr",
+            shortcut: "G D",
+            icon: Utensils,
+            run: () => navigate("/patient/diet"),
+          },
+          {
+            id: "nav-reminders",
+            label: "Reminders",
+            group: "Navigate",
+            keywords: "reminders medicine water schedule",
+            shortcut: "G R",
+            icon: CalendarCheck,
+            run: () => navigate("/patient/reminders"),
+          },
+          {
+            id: "nav-progress",
+            label: "My Progress & Vitals",
+            group: "Navigate",
+            keywords: "progress weight bp glucose water trends",
+            shortcut: "G P",
+            icon: TrendingUp,
+            run: () => navigate("/patient/progress"),
+          },
+          {
+            id: "nav-assistant",
+            label: "Nutrition Assistant (AI)",
+            group: "Navigate",
+            keywords: "ai assistant chat doctor review",
+            shortcut: "G A",
+            icon: Sparkles,
+            run: () => navigate("/patient/assistant"),
+          },
+          {
+            id: "nav-records",
+            label: "Health Records Vault",
+            group: "Navigate",
+            keywords: "records labs prescriptions upload pdf",
+            shortcut: "G L",
+            icon: FileText,
+            run: () => navigate("/patient/records"),
+          },
+          {
+            id: "nav-profile",
+            label: "Profile & Settings",
+            group: "Navigate",
+            keywords: "profile settings accessibility contacts",
+            shortcut: "G S",
+            icon: UserIcon,
+            run: () => navigate("/patient/profile"),
+          },
+        ];
+
+    const actionItems: CommandItem[] = [
+      ...(!isDoctor && !isAdmin && onOpenSos
+        ? [
+            {
+              id: "act-sos",
+              label: "Record SOS Emergency",
+              group: "Actions" as const,
+              keywords: "sos emergency alert clinic help",
+              icon: AlertTriangle,
+              run: onOpenSos,
+            },
+          ]
+        : []),
       {
         id: "act-theme",
         label: theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode",
@@ -137,9 +212,10 @@ export function CommandPalette({
         icon: LogOut,
         run: onLogout,
       },
-    ],
-    [navigate, onLogout, onOpenSos, onToggleTheme, theme]
-  );
+    ];
+
+    return [...navItems, ...actionItems];
+  }, [navigate, onLogout, onOpenSos, onToggleTheme, role, theme]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

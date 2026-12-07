@@ -21,7 +21,7 @@ import {
   type StackedBarDay,
 } from "../components/doctor";
 import { JellyRadio, type JellyRadioItem } from "../components/JellyRadio";
-import { AnimatedContent, BlurText } from "@/components/motion";
+import { AnimatedContent, BlurText, ClickSpark, DotGridBackground } from "@/components/motion";
 
 const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 type NutritionMetric = "calories" | "sugar" | "sodium";
@@ -461,7 +461,8 @@ export function DoctorPatientDetail({
   ];
 
   return (
-    <div className="doc-page">
+    <div className="doc-page relative">
+      <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
       {inRouter ? (
         <Link to="/doctor/dashboard" className="doc-back-link">
           <ArrowIcon direction="left" size={15} /> Back to patients
@@ -500,7 +501,11 @@ export function DoctorPatientDetail({
           />
 
           <div className="doc-detail-identity">
-            <BlurText as="h1" text={patient.name} />
+            <BlurText
+              as="h1"
+              text={patient.name}
+              className="font-['Fraunces','Crimson_Pro',Georgia,serif]"
+            />
           <div className="doc-detail-pills">
             {patient.age != null && <Pill tone="neutral">{patient.age} yrs</Pill>}
             {conditions.map((c) => (
@@ -520,24 +525,28 @@ export function DoctorPatientDetail({
         </div>
 
           <div className="doc-detail-actions">
-            <button
-              type="button"
-              className="doc-btn-outline"
-              disabled={exportingCsv}
-              onClick={() => void exportPatientCsv()}
-            >
-              <DownloadIcon size={15} />
-              {exportingCsv ? "Exporting…" : "Export CSV"}
-            </button>
-            <button
-              type="button"
-              className="doc-btn-primary"
-              disabled={downloadingRecordId !== null || records.length === 0}
-              onClick={() => void downloadAllRecords()}
-            >
-              <DownloadIcon size={15} />
-              Download records
-            </button>
+            <ClickSpark>
+              <button
+                type="button"
+                className="doc-btn-outline"
+                disabled={exportingCsv}
+                onClick={() => void exportPatientCsv()}
+              >
+                <DownloadIcon size={15} />
+                {exportingCsv ? "Exporting…" : "Export CSV"}
+              </button>
+            </ClickSpark>
+            <ClickSpark>
+              <button
+                type="button"
+                className="doc-btn-primary"
+                disabled={downloadingRecordId !== null || records.length === 0}
+                onClick={() => void downloadAllRecords()}
+              >
+                <DownloadIcon size={15} />
+                Download records
+              </button>
+            </ClickSpark>
           </div>
         </section>
       </AnimatedContent>

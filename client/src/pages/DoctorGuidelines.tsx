@@ -11,7 +11,7 @@ import {
   Pill,
   RangeSlider,
 } from "../components/doctor";
-import { AnimatedContent, BlurText } from "@/components/motion";
+import { AnimatedContent, BlurText, DotGridBackground } from "@/components/motion";
 
 interface GuidelineDraft {
   maxSugarGPerMeal: number;
@@ -276,10 +276,15 @@ export function DoctorGuidelines({
   }
 
   return (
-    <div className="doc-page">
-      <header className="doc-page-header">
+    <div className="doc-page relative">
+      <DotGridBackground className="nx-dotgrid-layer" opacity={0.1} style={{ zIndex: 0 }} />
+      <header className="doc-page-header relative z-[1]">
         <div>
-          <BlurText as="h1" text="Care guidelines" className="doc-page-title" />
+          <BlurText
+            as="h1"
+            text="Care guidelines"
+            className="doc-page-title font-['Fraunces','Crimson_Pro',Georgia,serif]"
+          />
           <p className="doc-page-subtitle">
             Clinical limits that drive the nutrition assistant and diet plan safety checks
           </p>

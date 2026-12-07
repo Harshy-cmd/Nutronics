@@ -347,17 +347,27 @@ export function getVerifiedDietFoods(): FoodItem[] {
   const rows = db
     .prepare(
       `SELECT * FROM foods
-       WHERE source IN (${placeholders}) AND calories IS NOT NULL AND calories > 0
+       WHERE source IN (${placeholders})
+         AND id LIKE 'food-%'
+         AND calories IS NOT NULL
+         AND calories > 0
        ORDER BY
          CASE
            WHEN source = 'IFCT_RECIPE_ESTIMATE' THEN 0
-           WHEN id LIKE 'food-%' THEN 1
-           ELSE 2
+           ELSE 1
          END,
          name ASC`
     )
     .all(...ALLOWED_FOOD_SOURCES) as any[];
-  return rows.map(toFoodItem).filter((f): f is FoodItem => f !== null);
+  const seenNames = new Set<string>();
+  const deduped: FoodItem[] = [];
+  for (const item of rows.map(toFoodItem).filter((f): f is FoodItem => f !== null)) {
+    const norm = item.name.trim().toLowerCase();
+    if (seenNames.has(norm)) continue;
+    seenNames.add(norm);
+    deduped.push(item);
+  }
+  return deduped;
 }
 
 export function resolveFoodByIdStrict(foodId: string): FoodItem | null {
