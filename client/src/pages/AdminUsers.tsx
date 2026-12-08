@@ -61,6 +61,9 @@ export function AdminUsers({
   const [editName, setEditName] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editRole, setEditRole] = useState<"PATIENT" | "DOCTOR" | "ADMIN">("PATIENT");
+  const [editAge, setEditAge] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editConditions, setEditConditions] = useState("");
   const [editSubmitting, setEditSubmitting] = useState(false);
   const [staffName, setStaffName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
@@ -187,12 +190,16 @@ export function AdminUsers({
   const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(staffEmail.trim());
   const showEmailError = staffEmail.trim().length > 0 && !isEmailValid;
   const isEditEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editEmail.trim());
+  const isEditAgeValid = !editAge.trim() || (/^\d+$/.test(editAge.trim()) && Number(editAge) >= 1 && Number(editAge) <= 120);
 
   const openEditUser = (user: any) => {
     setEditingUser(user);
     setEditName(String(user.name || ""));
     setEditEmail(String(user.email || ""));
     setEditRole(user.role);
+    setEditAge(user.age == null ? "" : String(user.age));
+    setEditPhone(String(user.phone || ""));
+    setEditConditions(Array.isArray(user.conditions) ? user.conditions.join(", ") : String(user.conditions || ""));
     setActionFeedback(null);
   };
 
@@ -203,8 +210,15 @@ export function AdminUsers({
     const ok = await submit(
       `/admin/users/${editingUser.id}`,
       "PATCH",
-      { name: editName.trim(), email: editEmail.trim(), role: editRole },
-      "User details updated",
+      {
+        name: editName.trim(),
+        email: editEmail.trim(),
+        role: editRole,
+        age: editAge.trim() ? Number(editAge) : null,
+        phone: editPhone.trim() || null,
+        conditions: editConditions.split(",").map((condition) => condition.trim()).filter(Boolean),
+      },
+      "User profile updated",
     );
     setEditSubmitting(false);
     if (ok) setEditingUser(null);
@@ -566,7 +580,7 @@ export function AdminUsers({
                       <td>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                           <button type="button" className="adm-btn outline" onClick={() => openEditUser(u)}>
-                            <Pencil size={14} /> Edit details
+                            <Pencil size={14} /> Edit profile
                           </button>
                           {!isSelf && (
                             <button
@@ -620,8 +634,8 @@ export function AdminUsers({
                 <div className="adm-drawer-head">
                   <span className="adm-kpi-icon mint"><Pencil size={17} /></span>
                   <div>
-                    <h2 id="edit-user-title">Edit user details</h2>
-                    <p>Update the account name, email address, or portal role.</p>
+                    <h2 id="edit-user-title">Edit user profile</h2>
+                    <p>Update personal information and portal role for {editingUser.name}.</p>
                   </div>
                   <button
                     type="button"
@@ -653,6 +667,18 @@ export function AdminUsers({
                       <option value="ADMIN">Administrator</option>
                     </select>
                   </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Age</span>
+                    <input type="number" min="1" max="120" step="1" value={editAge} onChange={(event) => setEditAge(event.target.value)} />
+                  </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Phone</span>
+                    <input type="tel" maxLength={40} value={editPhone} onChange={(event) => setEditPhone(event.target.value)} />
+                  </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Conditions (comma separated)</span>
+                    <input maxLength={1000} value={editConditions} onChange={(event) => setEditConditions(event.target.value)} placeholder="e.g. DIABETES, HYPERTENSION" />
+                  </label>
                   <div className="adm-info-box">
                     <ShieldCheck size={17} style={{ color: "var(--nx-accent)", flexShrink: 0, marginTop: 1 }} />
                     <span>Role changes apply on the next sign-in. Passwords and sign-in credentials are not changed here.</span>
@@ -662,8 +688,8 @@ export function AdminUsers({
                   <button type="button" className="adm-btn outline" disabled={editSubmitting} onClick={() => setEditingUser(null)}>
                     Cancel
                   </button>
-                  <button type="submit" className="adm-btn primary" disabled={!editName.trim() || !isEditEmailValid || editSubmitting}>
-                    <Check size={15} /> {editSubmitting ? "Saving…" : "Save details"}
+                  <button type="submit" className="adm-btn primary" disabled={!editName.trim() || !isEditEmailValid || !isEditAgeValid || editSubmitting}>
+                    <Check size={15} /> {editSubmitting ? "Saving…" : "Save profile"}
                   </button>
                 </div>
               </form>

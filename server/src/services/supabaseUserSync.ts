@@ -26,6 +26,7 @@ export interface SupabaseUserRow {
   name: string;
   role: string;
   age?: number | null;
+  phone?: string | null;
   conditions?: string | null;
   active?: number | boolean | null;
   settings?: string | null;
@@ -34,10 +35,10 @@ export interface SupabaseUserRow {
 }
 
 const SELECT_USER_COLUMNS =
-  "id,email,password,name,role,age,conditions,active,settings,google_id,auth_provider";
+  "id,email,password,name,role,age,phone,conditions,active,settings,google_id,auth_provider";
 const LEGACY_USER_COLUMNS = "id,email,password,name,role,age,conditions,active,settings";
 const LIVE_SYNC_USER_COLUMNS =
-  "id,email,name,role,age,conditions,active,settings,google_id,auth_provider";
+  "id,email,name,role,age,phone,conditions,active,settings,google_id,auth_provider";
 const LEGACY_LIVE_SYNC_USER_COLUMNS = "id,email,name,role,age,conditions,active,settings";
 
 function getSupabaseCredentials(): { url: string; key: string } | null {
@@ -93,6 +94,7 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
   const conditions = normalizeJsonText(row.conditions, "[]");
   const settings = normalizeJsonText(row.settings, "{}");
   const age = typeof row.age === "number" ? row.age : null;
+  const phone = row.phone === undefined ? undefined : row.phone;
 
   // Skip legacy demo rows from Supabase when current demo IDs are already seeded locally
   if (LEGACY_DEMO_EMAILS.has(emailLower) && RESERVED_DEMO_IDS.has(row.id)) {
@@ -150,12 +152,13 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
         .get(resolvedGoogleId, existing.id)
     ) {
       db.prepare(
-        "UPDATE users SET email=?, name=?, role=?, age=?, conditions=?, active=?, settings=?, auth_provider=?, password=? WHERE id=?"
+        "UPDATE users SET email=?, name=?, role=?, age=?, phone=COALESCE(?,phone), conditions=?, active=?, settings=?, auth_provider=?, password=? WHERE id=?"
       ).run(
         emailLower,
         row.name || emailLower,
         row.role || "PATIENT",
         resolvedAge,
+        phone ?? null,
         resolvedConditions,
         active,
         resolvedSettings,
@@ -165,12 +168,13 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
       );
     } else {
       db.prepare(
-        "UPDATE users SET email=?, name=?, role=?, age=?, conditions=?, active=?, settings=?, auth_provider=?, google_id=?, password=? WHERE id=?"
+        "UPDATE users SET email=?, name=?, role=?, age=?, phone=COALESCE(?,phone), conditions=?, active=?, settings=?, auth_provider=?, google_id=?, password=? WHERE id=?"
       ).run(
         emailLower,
         row.name || emailLower,
         row.role || "PATIENT",
         resolvedAge,
+        phone ?? null,
         resolvedConditions,
         active,
         resolvedSettings,
@@ -200,8 +204,8 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
       : null;
 
   db.prepare(
-    `INSERT INTO users(id, email, password, name, role, age, conditions, active, settings, google_id, auth_provider)
-     VALUES(?,?,?,?,?,?,?,?,?,?,?)`
+    `INSERT INTO users(id, email, password, name, role, age, phone, conditions, active, settings, google_id, auth_provider)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`
   ).run(
     targetId,
     emailLower,
@@ -209,6 +213,7 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
     row.name || emailLower.split("@")[0],
     row.role || "PATIENT",
     age,
+    phone ?? null,
     conditions,
     active,
     settings,
@@ -316,12 +321,25 @@ export async function syncUserFromSupabaseByEmail(emailLower: string): Promise<S
  */
 export async function patchUserDetailsInSupabase(
   emailLower: string,
-  patch: { name?: string; email?: string; role?: string; active?: boolean }
+  patch: {
+    name?: string;
+    email?: string;
+    role?: string;
+    active?: boolean;
+    age?: number | null;
+    phone?: string | null;
+    conditions?: string[];
+  }
 ): Promise<boolean> {
   if (!isSupabaseUserSyncEnabled()) return false;
   const creds = getSupabaseCredentials();
   if (!creds) return false;
-  const response = await fetch(
+  const body: Record<string, unknown> = {
+    ...patch,
+    ...(patch.active === undefined ? {} : { active: patch.active ? 1 : 0 }),
+    ...(patch.conditions === undefined ? {} : { conditions: JSON.stringify(patch.conditions) }),
+  };
+  const request = (payload: Record<string, unknown>) => fetch(
     `${creds.url}/rest/v1/users?email=eq.${encodeURIComponent(emailLower)}`,
     {
       method: "PATCH",
@@ -331,13 +349,15 @@ export async function patchUserDetailsInSupabase(
         "Content-Type": "application/json",
         Prefer: "return=representation",
       },
-      body: JSON.stringify({
-        ...patch,
-        ...(patch.active === undefined ? {} : { active: patch.active ? 1 : 0 }),
-      }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(8000),
     }
   );
+  let response = await request(body);
+  if (response.status === 400 && patch.phone !== undefined) {
+    const { phone: _phone, ...schemaWithoutPhone } = body;
+    response = await request(schemaWithoutPhone);
+  }
   if (!response.ok) throw new Error(`Supabase user update failed (${response.status})`);
   const data = (await response.json().catch(() => [])) as unknown;
   return Array.isArray(data) && data.length > 0;

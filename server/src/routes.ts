@@ -779,8 +779,11 @@ export function attachRoutes(app: Express) {
       return res.status(502).json({ error: "Could not refresh the Supabase user directory. Please retry." });
     }
     const allUsers = all(
-      "SELECT id,email,name,role,age,active,created_at FROM users ORDER BY role,name",
-    );
+      "SELECT id,email,name,role,age,phone,conditions,active,created_at FROM users ORDER BY role,name",
+    ).map((user: any) => ({
+      ...user,
+      conditions: (() => { try { return JSON.parse(user.conditions || "[]"); } catch { return []; } })(),
+    }));
     const directoryUsers = remoteEmails === null
       ? allUsers
       : allUsers.filter((u: any) => remoteEmails.includes(String(u.email || "").trim().toLowerCase()));
@@ -864,7 +867,10 @@ export function attachRoutes(app: Express) {
     const hasName = req.body.name !== undefined;
     const hasEmail = req.body.email !== undefined;
     const hasRole = req.body.role !== undefined;
-    const hasProfile = hasName || hasEmail || hasRole;
+    const hasAge = req.body.age !== undefined;
+    const hasPhone = req.body.phone !== undefined;
+    const hasConditions = req.body.conditions !== undefined;
+    const hasProfile = hasName || hasEmail || hasRole || hasAge || hasPhone || hasConditions;
     if (!hasActive && !hasGoogleId && !hasProfile) {
       return res.status(400).json({ error: "Provide account details, active status, or googleId to update" });
     }
@@ -901,6 +907,28 @@ export function attachRoutes(app: Express) {
         return res.status(400).json({ error: "You cannot remove your own administrator access" });
       }
     }
+    let normalizedAge: number | null | undefined;
+    if (hasAge) {
+      if (req.body.age !== null && (!Number.isInteger(req.body.age) || req.body.age < 1 || req.body.age > 120)) {
+        return res.status(400).json({ error: "age must be an integer from 1 to 120, or null" });
+      }
+      normalizedAge = req.body.age;
+    }
+    let normalizedPhone: string | null | undefined;
+    if (hasPhone) {
+      if (req.body.phone !== null && (typeof req.body.phone !== "string" || req.body.phone.trim().length > 40)) {
+        return res.status(400).json({ error: "phone must be at most 40 characters, or null" });
+      }
+      normalizedPhone = typeof req.body.phone === "string" ? req.body.phone.trim() || null : null;
+    }
+    let normalizedConditions: string[] | undefined;
+    if (hasConditions) {
+      if (!Array.isArray(req.body.conditions) || req.body.conditions.length > 20 ||
+        req.body.conditions.some((condition: unknown) => typeof condition !== "string" || !condition.trim() || condition.trim().length > 80)) {
+        return res.status(400).json({ error: "conditions must be a list of up to 20 non-empty strings, each up to 80 characters" });
+      }
+      normalizedConditions = req.body.conditions.map((condition: string) => condition.trim().toUpperCase());
+    }
 
     let normalizedGoogleId: string | null = null;
     if (hasGoogleId) {
@@ -917,7 +945,7 @@ export function attachRoutes(app: Express) {
       }
     }
 
-    const target = get("SELECT id, email, name, role, active FROM users WHERE id=?", req.params.id);
+    const target = get("SELECT id, email, name, role, age, phone, conditions, active FROM users WHERE id=?", req.params.id);
     if (!target) return res.status(404).json({ error: "Account not found" });
 
     if (normalizedEmail && normalizedEmail !== String(target.email).toLowerCase()) {
@@ -939,11 +967,14 @@ export function attachRoutes(app: Express) {
       }
     }
 
-    const supabasePatch: { name?: string; email?: string; role?: string; active?: boolean } = {};
+    const supabasePatch: { name?: string; email?: string; role?: string; active?: boolean; age?: number | null; phone?: string | null; conditions?: string[] } = {};
     if (hasName) supabasePatch.name = normalizedName;
     if (hasEmail) supabasePatch.email = normalizedEmail;
     if (hasRole) supabasePatch.role = normalizedRole;
     if (hasActive) supabasePatch.active = req.body.active;
+    if (hasAge) supabasePatch.age = normalizedAge;
+    if (hasPhone) supabasePatch.phone = normalizedPhone;
+    if (hasConditions) supabasePatch.conditions = normalizedConditions;
     let supabaseUpdated = false;
     if (Object.keys(supabasePatch).length) {
       try {
@@ -956,10 +987,13 @@ export function attachRoutes(app: Express) {
 
     if (hasProfile) {
       change(
-        "UPDATE users SET name=?, email=?, role=? WHERE id=?",
+        "UPDATE users SET name=?, email=?, role=?, age=?, phone=?, conditions=? WHERE id=?",
         normalizedName ?? target.name,
         normalizedEmail ?? String(target.email).toLowerCase(),
         normalizedRole ?? target.role,
+        normalizedAge === undefined ? target.age : normalizedAge,
+        normalizedPhone === undefined ? target.phone : normalizedPhone,
+        normalizedConditions === undefined ? target.conditions : JSON.stringify(normalizedConditions),
         req.params.id,
       );
       change(
@@ -972,6 +1006,9 @@ export function attachRoutes(app: Express) {
           name: normalizedName ?? target.name,
           email: normalizedEmail ?? target.email,
           role: normalizedRole ?? target.role,
+          age: normalizedAge === undefined ? target.age : normalizedAge,
+          phone: normalizedPhone === undefined ? target.phone : normalizedPhone,
+          conditions: normalizedConditions ?? JSON.parse(target.conditions || "[]"),
         }),
       );
     }
