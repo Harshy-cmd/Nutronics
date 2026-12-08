@@ -491,16 +491,28 @@
 .nx-patient-shell .diet-tab-pills {
   background: var(--nx-surface-low);
   border: 1px solid var(--nx-border);
+  border-radius: 999px;
+  padding: 4px;
+  gap: 4px;
 }
 
 .nx-patient-shell .diet-tab-pill {
   position: relative;
   z-index: 1;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
   color: var(--nx-ink-muted);
+}
+
+.nx-patient-shell .diet-tab-pill:hover {
+  color: var(--nx-ink);
 }
 
 .nx-patient-shell .diet-tab-pill.active {
   background: transparent;
+  border: 0;
   color: #FFFFFF;
 }
 
@@ -550,8 +562,44 @@
 
 .nx-patient-shell .prof-hero-tag {
   background: var(--nx-accent-soft);
-  border-color: var(--nx-accent-border);
+  border: 1px solid var(--nx-accent-border);
   color: var(--nx-ink);
+}
+
+.nx-patient-shell .prof-hero-tag.is-muted {
+  background: var(--nx-surface-low);
+  border-color: var(--nx-border);
+  color: var(--nx-ink-muted);
+}
+
+.nx-patient-shell .prof-hero-copy h2 {
+  color: var(--nx-ink);
+  font-family: var(--nx-font-serif);
+}
+
+.nx-patient-shell .prof-hero-copy p {
+  color: var(--nx-ink-muted);
+}
+
+.nx-patient-shell .prof-hero-eyebrow {
+  color: var(--nx-wine-bright);
+}
+
+.nx-patient-shell .prof-hero-provider {
+  background: var(--nx-surface-low);
+  border: 1px solid var(--nx-border);
+  color: var(--nx-ink-muted);
+}
+
+.nx-patient-shell .prof-hero-btn-outline {
+  color: var(--nx-ink);
+  border-color: var(--nx-border);
+  background: var(--nx-surface-low);
+}
+
+.nx-patient-shell .prof-hero-btn-outline:hover {
+  border-color: var(--nx-wine-bright);
+  background: var(--nx-accent-soft);
 }
 
 .nx-patient-shell .rem-hero-copy h2 {
