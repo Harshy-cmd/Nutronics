@@ -681,7 +681,7 @@ export function AdminUsers({
                   </label>
                   <div className="adm-info-box">
                     <ShieldCheck size={17} style={{ color: "var(--nx-accent)", flexShrink: 0, marginTop: 1 }} />
-                    <span>Role changes apply on the next sign-in. Passwords and sign-in credentials are not changed here.</span>
+                    <span>Role permissions update immediately; a user may need to refresh or sign in again to see the new portal. Passwords and sign-in credentials are not changed here.</span>
                   </div>
                 </div>
                 <div className="adm-drawer-foot">
