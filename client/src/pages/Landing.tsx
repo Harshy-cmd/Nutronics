@@ -694,15 +694,15 @@ export function Landing({
       gsap.set(items, { opacity: 0, y: 24 });
 
       ScrollTrigger.batch(items, {
-        start: "top 92%",
+        start: "top 98%",
         once: true,
         onEnter: (batch) => {
           gsap.to(batch, {
             opacity: 1,
             y: 0,
-            duration: 0.65,
+            duration: 0.45,
             ease: "power3.out",
-            stagger: 0.08,
+            stagger: 0.05,
             overwrite: "auto",
             clearProps: "transform",
           });
@@ -710,9 +710,11 @@ export function Landing({
       });
 
       ScrollTrigger.refresh();
+      const rafId = requestAnimationFrame(() => ScrollTrigger.refresh());
       document.fonts?.ready.then(() => {
         ScrollTrigger.refresh();
       });
+      return () => cancelAnimationFrame(rafId);
     },
     { scope: rootRef }
   );
