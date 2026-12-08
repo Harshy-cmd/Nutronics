@@ -103,7 +103,7 @@ export function getGeminiFallbackModels(val?: string): string[] {
   return models;
 }
 
-export const DEFAULT_GEMINI_ATTEMPT_TIMEOUT_MS = 12000;
+export const DEFAULT_GEMINI_ATTEMPT_TIMEOUT_MS = 8500;
 
 /**
  * Safely parses GEMINI_ATTEMPT_TIMEOUT_MS (default 12000ms).

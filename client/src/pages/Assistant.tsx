@@ -16,7 +16,7 @@ import {
   Check,
   ChevronRight,
 } from "lucide-react";
-import { api } from "../api";
+import { api, getAccessToken, restoreSession } from "../api";
 import { TrustBadge } from "../components/TrustBadge";
 import { TagPill } from "../components/TagPill";
 import { CareTeamNotice } from "../components/CareTeamNotice";
@@ -67,6 +67,7 @@ export interface ChatMessage {
   reviewState?: ReviewState;
   requiresDoctorReview?: boolean;
   isPending?: boolean;
+  isStreaming?: boolean;
   isError?: boolean;
   swapComparison?: SwapComparisonData | null;
 }
@@ -384,13 +385,106 @@ export function Assistant({
     setAnnouncement(`Question sent: ${q}`);
 
     try {
-      const res: AssistantAskResponse = await api("/patient/assistant/ask", {
-        method: "POST",
-        body: JSON.stringify({
-          message: q,
-          conversationId: conversationId || undefined,
-        }),
-      });
+      const apiBase =
+        import.meta.env.VITE_API_URL?.trim() ||
+        (import.meta.env.DEV ? "http://localhost:4000/api" : "/api");
+      const token = getAccessToken();
+
+      const doStreamFetch = (authToken: string | null) =>
+        fetch(`${apiBase}/patient/assistant/ask`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Accept: "text/event-stream, application/json",
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
+          body: JSON.stringify({
+            message: q,
+            conversationId: conversationId || undefined,
+            stream: true,
+          }),
+        });
+
+      let res: AssistantAskResponse | null = null;
+      let rawResponse: Response | null = null;
+
+      if (import.meta.env.MODE !== "test") {
+        rawResponse = await doStreamFetch(token);
+        if (rawResponse.status === 401) {
+          await restoreSession();
+          rawResponse = await doStreamFetch(getAccessToken());
+        }
+      }
+
+      if (rawResponse && rawResponse.ok && rawResponse.headers.get("content-type")?.includes("text/event-stream") && rawResponse.body) {
+        const reader = rawResponse.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let streamedText = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+
+          for (const frame of frames) {
+            const lines = frame.split("\n");
+            let evType = "message";
+            let evData = "";
+            for (const ln of lines) {
+              if (ln.startsWith("event:")) evType = ln.slice(6).trim();
+              else if (ln.startsWith("data:")) evData += ln.slice(5).trim();
+            }
+            if (!evData) continue;
+            let payload: any;
+            try {
+              payload = JSON.parse(evData);
+            } catch {
+              continue;
+            }
+            if (evType === "meta" && payload.conversationId) {
+              setConversationId(payload.conversationId);
+            } else if (evType === "token" && typeof payload.delta === "string") {
+              streamedText += payload.delta;
+              setThinkingStatus("answering");
+              setMessages((prev) =>
+                prev.map((item) =>
+                  item.id === tempId
+                    ? { ...item, isPending: false, isStreaming: true, answer: streamedText }
+                    : item
+                )
+              );
+            } else if (evType === "done") {
+              res = payload as AssistantAskResponse;
+            } else if (evType === "error") {
+              throw Object.assign(new Error(payload.error || "Assistant unavailable"), { status: 500 });
+            }
+          }
+        }
+        if (!res) {
+          throw Object.assign(new Error("Stream ended unexpectedly"), { status: 500 });
+        }
+      } else if (rawResponse) {
+        if (!rawResponse.ok) {
+          const errBody = await rawResponse.json().catch(() => ({}));
+          throw Object.assign(new Error(errBody?.error || `HTTP ${rawResponse.status}`), { status: rawResponse.status });
+        }
+        res = (await rawResponse.json()) as AssistantAskResponse;
+      } else {
+        res = await api("/patient/assistant/ask", {
+          method: "POST",
+          body: JSON.stringify({
+            message: q,
+            conversationId: conversationId || undefined,
+          }),
+        });
+      }
+
+      if (!res) {
+        throw new Error("Empty assistant response");
+      }
 
       if (res.conversationId) {
         setConversationId(res.conversationId);
@@ -398,6 +492,10 @@ export function Assistant({
 
       const replyText = res.reply || res.answer || "";
       const isOffline = Boolean(res.offlineGuidance);
+      const isTransientOfflineError =
+        res.replyKind === "OFFLINE" &&
+        isOffline &&
+        /temporarily unavailable|could not verify a formatted answer|try again/i.test(replyText);
       const safeTrustLabel = parseTrustLabel(res.trustLabel);
 
       setMessages((prev) =>
@@ -413,6 +511,8 @@ export function Assistant({
                 offlineGuidance: isOffline,
                 requiresDoctorReview: Boolean(res.requiresDoctorReview),
                 isPending: false,
+                isStreaming: false,
+                isError: isTransientOfflineError,
               }
             : item
         )
@@ -430,7 +530,15 @@ export function Assistant({
     } catch (err: any) {
       const is429 =
         err?.status === 429 || String(err?.message || "").includes("429");
-      const errorMessage = is429 ? strings.rateLimitError : strings.genericError;
+      const isTimeout =
+        err?.status === 408 || /timed out|timeout|stream ended/i.test(String(err?.message || ""));
+      const errorMessage = is429
+        ? strings.rateLimitError
+        : isTimeout
+          ? "The assistant took too long to respond. Click Retry to try again."
+          : err?.message && err.message !== "Assistant unavailable"
+            ? `${strings.genericError} (${err.message})`
+            : strings.genericError;
 
       setSuggestions((prev) => (prev.length === 3 ? prev : STARTER_SUGGESTIONS));
 
@@ -1106,6 +1214,12 @@ export function Assistant({
                               data-testid="assistant-reply-text"
                             >
                               {m.answer}
+                              {m.isStreaming && (
+                                <span
+                                  aria-hidden="true"
+                                  className="inline-block w-1.5 h-4 ml-1 align-middle bg-[var(--nx-accent)] animate-pulse rounded-xs"
+                                />
+                              )}
                             </div>
 
                             {m.isError && (

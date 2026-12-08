@@ -14,6 +14,7 @@ const askSchema = z
     message: z.string().trim().min(1).max(2000).optional(),
     question: z.string().trim().min(1).max(2000).optional(),
     conversationId: z.string().max(64).regex(/^[A-Za-z0-9_-]+$/).optional(),
+    stream: z.boolean().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -79,6 +80,17 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
   }
 
   router.post("/ask", async (req: Request, res: Response) => {
+    const wantsStream =
+      Boolean(req.headers.accept?.includes("text/event-stream")) ||
+      req.body?.stream === true;
+    let streamOpen = false;
+    let clientClosed = false;
+
+    const sendSse = (event: string, data: unknown) => {
+      if (clientClosed || !streamOpen) return;
+      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
     try {
       // 1. Strict schema validation
       const parsed = askSchema.safeParse(req.body);
@@ -97,9 +109,8 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
       // 3. Rate limiting (emergency has its own generous ceiling; when exceeded, still returns deterministic guidance with NO DB writes)
       if (isEmergency) {
         if (isEmergencyRateLimited(userId)) {
-          // Emergency overflow: Deterministic guidance returned with NO DB writes and NO provider call
           const replyText = emergency.emergencyGuidance || "Please seek immediate medical emergency care.";
-          return res.json({
+          const emergencyPayload = {
             reply: replyText,
             answer: replyText,
             verificationStatus: "PENDING",
@@ -118,7 +129,18 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
               replyKind: "EMERGENCY",
               intent: "high_risk_medical",
             }),
-          });
+          };
+          if (wantsStream) {
+            res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+            res.setHeader("Cache-Control", "no-cache, no-transform");
+            res.setHeader("Connection", "keep-alive");
+            res.setHeader("X-Accel-Buffering", "no");
+            res.flushHeaders?.();
+            streamOpen = true;
+            sendSse("done", emergencyPayload);
+            return res.end();
+          }
+          return res.json(emergencyPayload);
         }
       } else {
         if (isRateLimited(userId)) {
@@ -162,6 +184,21 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         content: message,
       });
 
+      if (wantsStream) {
+        res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
+        res.setHeader("Cache-Control", "no-cache, no-transform");
+        res.setHeader("Connection", "keep-alive");
+        res.setHeader("X-Accel-Buffering", "no");
+        res.flushHeaders?.();
+        streamOpen = true;
+        res.on("close", () => {
+          if (!res.writableEnded) {
+            clientClosed = true;
+          }
+        });
+        sendSse("meta", { conversationId });
+      }
+
       // 7. Run orchestrator
       const startTime = Date.now();
       const response = await orchestrator.processMessage({
@@ -169,6 +206,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         message,
         history,
         provider: options.provider,
+        onToken: wantsStream ? (delta: string) => sendSse("token", { delta }) : undefined,
       });
       const latencyMs = Date.now() - startTime;
 
@@ -234,7 +272,7 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         );
       }
 
-      return res.json({
+      const finalPayload = {
         reply: response.replyText,
         // Client contract compatibility fields for legacy Assistant.tsx
         answer: response.replyText,
@@ -249,9 +287,19 @@ export function createAssistantRouter(options: AssistantRouterOptions = {}): Rou
         language: response.language,
         replyKind: response.replyKind,
         suggestions: response.suggestions,
-      });
+      };
+
+      if (streamOpen) {
+        sendSse("done", finalPayload);
+        return res.end();
+      }
+      return res.json(finalPayload);
     } catch (err) {
       console.error("[ASSISTANT_ROUTE_ERROR] Processing failed (content-free status 500)");
+      if (streamOpen) {
+        sendSse("error", { error: "Assistant unavailable" });
+        return res.end();
+      }
       return res.status(500).json({ error: "Assistant unavailable" });
     }
   });

@@ -83,31 +83,24 @@ export function answerFor(userId: string, question: string, allowContext: boolea
 
   // Rule 2: Deterministic offline responses with ZERO nutrient numbers, NO "may fit", NO foods.json numbers
   if (isClinical) {
-    // (a) Clinical topic questions get a non-reassuring message (third-party aware wording)
+    // (a) Clinical topic questions get general food guidance + clinician note
     if (isThirdPartyClinical) {
-      answer = `Nutronics dietary guidance is currently operating offline. For clinical condition management and specific nutrient inquiries (including kidney disease, dialysis, potassium, phosphorus, diabetes, or pregnancy), dietary decisions require personalized clinical review. Please check directly with that person's doctor, specialist, or clinical dietitian before making dietary changes for them.`;
+      answer = `General nutrition guidance: Focus on balanced Indian meals with high-fiber vegetables, controlled sodium, and steady portions tailored to that person's condition. Because kidney disease, dialysis, pregnancy, or diabetes require individualized limits, check with their doctor or clinical dietitian before making major dietary changes.`;
     } else {
-      answer = `Nutronics dietary guidance is currently operating offline. For clinical condition management and specific nutrient inquiries (including kidney disease, dialysis, potassium, phosphorus, diabetes, or pregnancy), dietary decisions require personalized clinical review. Please check directly with your doctor or clinical dietitian before making changes to your diet.`;
+      answer = `General nutrition guidance: Focus on balanced Indian meals with non-starchy vegetables, moderate portions of whole grains or dal, and mindful sodium and added sugar. Check with your doctor or dietitian for advice tailored to your labs and prescriptions.`;
     }
   } else if (verifiedFood) {
-    // (b) General food questions get a neutral service unavailable message
-    if (allowContext) {
-      answer = `Nutronics dietary guidance is currently operating offline and cannot verify nutritional information for ${verifiedFood.name} right now. Please try again later or refer to your personal care plan.`;
-    } else {
-      answer = `Nutronics dietary guidance is currently operating offline and cannot verify nutritional information for ${verifiedFood.name} right now. Please try again later.`;
-    }
-  } else if (/when.*take|medicine|metformin/.test(low)) {
+    // (b) General food guidance when live LLM is unavailable
+    answer = `General nutrition guidance: ${verifiedFood.name} can fit into a balanced Indian meal when paired with vegetables, adequate protein, and mindful portion size (such as a standard katori or plate balance).${allowContext ? " Refer to your saved care plan for personal limits." : ""}`;
+  } else if (/when.*take|medicine|metformin|statin|thyroid|tablet/.test(low)) {
     answer =
-      "Take medicines exactly as prescribed on your label. Food timing differs by medicine and formulation; check with your pharmacist or prescribing clinician before changing timing.";
-  } else if (/swap|alternative|breakfast/.test(low)) {
-    if (allowContext && conditions.length > 0) {
-      answer = `Nutronics dietary guidance is currently operating offline and cannot calculate portion-specific swaps. Please confirm alternatives directly against your clinical care plan.`;
-    } else {
-      answer = `Nutronics dietary guidance is currently operating offline and cannot calculate portion-specific swaps right now. Please try again later.`;
-    }
+      "General nutrition guidance: Take medicines as prescribed on your label—some work best with food to reduce stomach upset, while others need an empty stomach. Check with your doctor or pharmacist before changing timing.";
+  } else if (/swap|alternative|breakfast|lunch|dinner|snack/.test(low)) {
+    answer =
+      "General nutrition guidance: Practical lower-sodium, higher-fiber Indian swaps include replacing refined snacks with roasted chana or sprouts, swapping white rice for brown rice, ragi, or vegetable daliya, and choosing moong dal chilla or idli with sambar.";
   } else {
     answer =
-      "I can help check a food, suggest a lower-sodium or lower-sugar swap, or explain medicine and food timing. Nutronics dietary guidance is currently operating offline. For severe or sudden symptoms, please seek urgent clinical care.";
+      "General nutrition guidance: Aim for a balanced plate—half non-starchy vegetables, a quarter protein (dal, paneer, curd, eggs, or fish), and a quarter whole grains (roti, brown rice, or millets)—alongside steady hydration throughout the day.";
   }
 
   if (allowContext && !isThirdPartyClinical && guidelines.length > 0) {

@@ -4,6 +4,29 @@ import { userRepository, ParsedUser } from "../../db/repositories/userRepository
 import { checkAllergyConflicts, CanonicalAllergen } from "../thresholdEngine.js";
 import { evaluateFoodMatchRelevance } from "./foodRelevance.js";
 
+const IFCT_CACHE_TTL_MS = 5 * 60 * 1000;
+const IFCT_CACHE_MAX = 250;
+const ifctLookupCache = new Map<string, { value: any; expiresAt: number }>();
+
+function getCachedIfct<T>(key: string): T | undefined {
+  const entry = ifctLookupCache.get(key);
+  if (!entry) return undefined;
+  if (Date.now() > entry.expiresAt) {
+    ifctLookupCache.delete(key);
+    return undefined;
+  }
+  return entry.value as T;
+}
+
+function setCachedIfct<T>(key: string, value: T): T {
+  if (ifctLookupCache.size >= IFCT_CACHE_MAX) {
+    const firstKey = ifctLookupCache.keys().next().value;
+    if (firstKey !== undefined) ifctLookupCache.delete(firstKey);
+  }
+  ifctLookupCache.set(key, { value, expiresAt: Date.now() + IFCT_CACHE_TTL_MS });
+  return value;
+}
+
 // Helper to wrap database strings in untrusted data delimiters
 export function wrapUntrusted(text: string | null | undefined): string {
   if (!text) return "";
@@ -71,15 +94,19 @@ export function createNutritionTools(context: NutritionToolContext) {
      */
     async search_foods(input: SearchFoodsInput) {
       const parsed = searchFoodsSchema.parse(input);
+      const cacheKey = `search:${parsed.query.toLowerCase().trim()}:${parsed.limit}:${(context.userQuestion || "").toLowerCase().trim()}`;
+      const cached = getCachedIfct<any>(cacheKey);
+      if (cached) return cached;
+
       const rawResults = foodRepository.searchFoods(parsed.query, parsed.limit);
 
       if (rawResults.length === 0) {
-        return {
+        return setCachedIfct(cacheKey, {
           status: "NOT_FOUND",
           query: parsed.query,
           items: [],
           message: "No verified foods found matching query.",
-        };
+        });
       }
 
       // Filter out irrelevant (NO_OVERLAP) results and classify EXACT_MATCH vs CLOSEST_MATCH
@@ -125,7 +152,7 @@ export function createNutritionTools(context: NutritionToolContext) {
       const topIsClosestOnly = evaluated[0].relevance.relevance === "CLOSEST_MATCH" &&
         !evaluated.some((e) => e.relevance.relevance === "EXACT_MATCH");
 
-      return {
+      return setCachedIfct(cacheKey, {
         status: topIsClosestOnly ? "CLOSEST_MATCH" : "FOUND",
         matchQuality: topIsClosestOnly ? "CLOSEST_MATCH" : "EXACT_MATCH",
         closestMatchNotice: topIsClosestOnly ? "CLOSEST MATCH, NOT THE REQUESTED FOOD" : undefined,
@@ -153,7 +180,7 @@ export function createNutritionTools(context: NutritionToolContext) {
           phosphorusMg: r.phosphorusMg,
           sugarG: r.sugarG,
         })),
-      };
+      });
     },
 
     /**

@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -6,7 +7,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { Link } from "react-router-dom";
-import { motion, useReducedMotion, useScroll, useSpring } from "motion/react";
+import { motion, useScroll, useSpring } from "motion/react";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import { useGSAP } from "@gsap/react";
@@ -20,10 +21,14 @@ function LenisScrollTriggerSync({
 }: {
   onScrollThreshold: (scrollY: number) => void;
 }) {
+  const cbRef = useRef(onScrollThreshold);
+  cbRef.current = onScrollThreshold;
+
   useLenis(({ scroll }) => {
     ScrollTrigger.update();
-    onScrollThreshold(scroll);
-  });
+    cbRef.current(scroll);
+  }, []);
+
   return null;
 }
 import {
@@ -351,11 +356,6 @@ const LANDING_STYLES = `
   .st-sr-item {
     opacity: 0;
     transform: translateY(24px);
-    transition: opacity 650ms cubic-bezier(0.16, 1, 0.3, 1), transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  .st-sr-item.is-visible {
-    opacity: 1;
-    transform: translateY(0);
   }
 
   .st-hero-grid-bg {
@@ -505,24 +505,6 @@ const LANDING_STYLES = `
     pointer-events: none;
     animation: stConfettiPop 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
   }
-
-  @media (prefers-reduced-motion: reduce) {
-    .nx-stitch *, .nx-stitch *::before, .nx-stitch *::after {
-      animation-duration: 0.01ms !important;
-      animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
-      scroll-behavior: auto !important;
-    }
-    .nx-stitch .st-marquee-track {
-      animation: none !important;
-      transform: none !important;
-    }
-    .st-sr-item, .st-reveal-line, .st-hero-stagger {
-      opacity: 1 !important;
-      transform: none !important;
-    }
-    .st-gold-underline-path { stroke-dashoffset: 0 !important; }
-  }
 `;
 
 function portalPathForUser(user?: User | null): string {
@@ -540,7 +522,6 @@ export function Landing({
   user?: User | null;
 }) {
   const { theme, toggleTheme } = useTheme();
-  const prefersReduced = useReducedMotion();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeNav, setActiveNav] = useState<string>("");
@@ -596,59 +577,38 @@ export function Landing({
 
   useGSAP(
     () => {
-      const mm = gsap.matchMedia();
-
-      mm.add(
+      gsap.fromTo(
+        ".how-progress-line",
+        { scaleY: 0 },
         {
-          noPreference: "(prefers-reduced-motion: no-preference)",
-          reduceMotion: "(prefers-reduced-motion: reduce)",
-        },
-        (context) => {
-          const reduceMotion = Boolean(context.conditions?.reduceMotion);
-
-          if (reduceMotion) {
-            gsap.set(".how-progress-line", {
-              scaleY: 1,
-              transformOrigin: "top center",
-            });
-          } else {
-            gsap.fromTo(
-              ".how-progress-line",
-              { scaleY: 0 },
-              {
-                scaleY: 1,
-                ease: "none",
-                transformOrigin: "top center",
-                scrollTrigger: {
-                  trigger: ".how-steps-list",
-                  start: "top center",
-                  end: "bottom center",
-                  scrub: 0.6,
-                },
-              }
-            );
-          }
-
-          const steps = gsap.utils.toArray<HTMLElement>(".how-step-item");
-          steps.forEach((step, idx) => {
-            ScrollTrigger.create({
-              trigger: step,
-              start: "top center",
-              end: "bottom center",
-              onEnter: () => setActiveStepIdx(idx),
-              onEnterBack: () => setActiveStepIdx(idx),
-              onLeave: () => {
-                if (idx === steps.length - 1) setActiveStepIdx(-1);
-              },
-              onLeaveBack: () => {
-                if (idx === 0) setActiveStepIdx(-1);
-              },
-            });
-          });
+          scaleY: 1,
+          ease: "none",
+          transformOrigin: "top center",
+          scrollTrigger: {
+            trigger: ".how-steps-list",
+            start: "top center",
+            end: "bottom center",
+            scrub: 0.6,
+          },
         }
       );
 
-      return () => mm.revert();
+      const steps = gsap.utils.toArray<HTMLElement>(".how-step-item");
+      steps.forEach((step, idx) => {
+        ScrollTrigger.create({
+          trigger: step,
+          start: "top center",
+          end: "bottom center",
+          onEnter: () => setActiveStepIdx(idx),
+          onEnterBack: () => setActiveStepIdx(idx),
+          onLeave: () => {
+            if (idx === steps.length - 1) setActiveStepIdx(-1);
+          },
+          onLeaveBack: () => {
+            if (idx === 0) setActiveStepIdx(-1);
+          },
+        });
+      });
     },
     { scope: howSectionRef }
   );
@@ -684,37 +644,25 @@ export function Landing({
     };
   }, [mobileMenuOpen]);
 
-  // Hero background & glow parallax via GSAP ScrollTrigger (respects reduced motion)
+  // Hero background & glow parallax via GSAP ScrollTrigger
   useGSAP(
     () => {
-      const mm = gsap.matchMedia();
-      mm.add(
-        {
-          noPreference: "(prefers-reduced-motion: no-preference)",
-          reduceMotion: "(prefers-reduced-motion: reduce)",
-        },
-        (context) => {
-          if (context.conditions?.reduceMotion) return;
+      const heroTrigger = {
+        trigger: rootRef.current,
+        start: "top top",
+        end: "+=900",
+        scrub: true,
+      };
 
-          const heroTrigger = {
-            trigger: rootRef.current,
-            start: "top top",
-            end: "+=900",
-            scrub: true,
-          };
-
-          if (heroGridRef.current) {
-            gsap.to(heroGridRef.current, { y: 120, ease: "none", scrollTrigger: heroTrigger });
-          }
-          if (heroGlow1Ref.current) {
-            gsap.to(heroGlow1Ref.current, { y: 180, ease: "none", scrollTrigger: heroTrigger });
-          }
-          if (heroGlow2Ref.current) {
-            gsap.to(heroGlow2Ref.current, { y: -90, ease: "none", scrollTrigger: heroTrigger });
-          }
-        }
-      );
-      return () => mm.revert();
+      if (heroGridRef.current) {
+        gsap.to(heroGridRef.current, { y: 120, ease: "none", scrollTrigger: heroTrigger });
+      }
+      if (heroGlow1Ref.current) {
+        gsap.to(heroGlow1Ref.current, { y: 180, ease: "none", scrollTrigger: heroTrigger });
+      }
+      if (heroGlow2Ref.current) {
+        gsap.to(heroGlow2Ref.current, { y: -90, ease: "none", scrollTrigger: heroTrigger });
+      }
     },
     { scope: rootRef }
   );
@@ -737,34 +685,44 @@ export function Landing({
     return () => obs.disconnect();
   }, []);
 
-  // Scroll-triggered reveal for .st-sr-item
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const items = Array.from(root.querySelectorAll<HTMLElement>(".st-sr-item"));
-    if (prefersReduced) {
-      items.forEach((el) => el.classList.add("is-visible"));
-      return;
-    }
-    const obs = new IntersectionObserver(
-      (entries, observer) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
-            observer.unobserve(entry.target);
-          }
-        });
-      },
-      { threshold: 0.14 }
-    );
-    items.forEach((el) => obs.observe(el));
-    return () => obs.disconnect();
-  }, [prefersReduced]);
+  // Scroll-triggered pop-up reveal for .st-sr-item via GSAP ScrollTrigger.batch
+  useGSAP(
+    () => {
+      const items = gsap.utils.toArray<HTMLElement>(".st-sr-item");
+      if (!items.length) return;
+
+      gsap.set(items, { opacity: 0, y: 24 });
+
+      ScrollTrigger.batch(items, {
+        start: "top 98%",
+        once: true,
+        onEnter: (batch) => {
+          gsap.to(batch, {
+            opacity: 1,
+            y: 0,
+            duration: 0.45,
+            ease: "power3.out",
+            stagger: 0.05,
+            overwrite: "auto",
+            clearProps: "transform",
+          });
+        },
+      });
+
+      ScrollTrigger.refresh();
+      const rafId = requestAnimationFrame(() => ScrollTrigger.refresh());
+      document.fonts?.ready.then(() => {
+        ScrollTrigger.refresh();
+      });
+      return () => cancelAnimationFrame(rafId);
+    },
+    { scope: rootRef }
+  );
 
   // Stats count-up when stats strip enters view
   useEffect(() => {
     const el = statsSectionRef.current;
-    if (!el || statsCounted || prefersReduced) return;
+    if (!el || statsCounted) return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
@@ -789,34 +747,28 @@ export function Landing({
     );
     obs.observe(el);
     return () => obs.disconnect();
-  }, [statsCounted, prefersReduced]);
+  }, [statsCounted]);
 
   const handleMarkEaten = () => {
     if (lunchEaten) return;
     setLunchEaten(true);
 
-    if (!prefersReduced) {
-      const colors = ["#C9A66B", "#2E8B57", "#D9606A", "#6E1423"];
-      const burst = Array.from({ length: 12 }, (_, i) => {
-        const angle = (Math.PI * 2 * i) / 12;
-        const dist = 28 + Math.random() * 24;
-        return {
-          id: Date.now() + i,
-          tx: `${Math.cos(angle) * dist}px`,
-          ty: `${Math.sin(angle) * dist}px`,
-          color: colors[i % colors.length],
-        };
-      });
-      setConfettiParticles(burst);
-      window.setTimeout(() => setConfettiParticles([]), 700);
-    }
+    const colors = ["#C9A66B", "#2E8B57", "#D9606A", "#6E1423"];
+    const burst = Array.from({ length: 12 }, (_, i) => {
+      const angle = (Math.PI * 2 * i) / 12;
+      const dist = 28 + Math.random() * 24;
+      return {
+        id: Date.now() + i,
+        tx: `${Math.cos(angle) * dist}px`,
+        ty: `${Math.sin(angle) * dist}px`,
+        color: colors[i % colors.length],
+      };
+    });
+    setConfettiParticles(burst);
+    window.setTimeout(() => setConfettiParticles([]), 700);
 
     const startVal = displayCalories;
     const targetVal = 1240;
-    if (prefersReduced) {
-      setDisplayCalories(targetVal);
-      return;
-    }
     const start = performance.now();
     const step = (now: number) => {
       const t = Math.min(1, (now - start) / 600);
@@ -833,7 +785,6 @@ export function Landing({
   };
 
   const handleHeroMove = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (prefersReduced) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width - 0.5;
     const y = (e.clientY - rect.top) / rect.height - 0.5;
@@ -841,7 +792,6 @@ export function Landing({
   };
 
   const handleSafetyMove = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (prefersReduced) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - rect.left) / rect.width - 0.5;
     const y = (e.clientY - rect.top) / rect.height - 0.5;
@@ -862,21 +812,26 @@ export function Landing({
   const calorieProgressWidth =
     activeDemo === "patient" ? (lunchEaten ? "69%" : "46%") : demoCfg.pct;
 
-  const handleLenisScroll = (scrollY: number) => {
+  const handleLenisScroll = useCallback((scrollY: number) => {
     const past40 = scrollY > 40;
     const past600 = scrollY > 600;
     setScrolledPast40((prev) => (prev === past40 ? prev : past40));
     setShowBackToTop((prev) => (prev === past600 ? prev : past600));
-  };
+  }, []);
 
   return (
     <ReactLenis
       root
-      options={{ autoRaf: false, anchors: true, stopInertiaOnNavigate: true }}
+      options={{
+        autoRaf: false,
+        anchors: true,
+        stopInertiaOnNavigate: true,
+        respectReducedMotion: false,
+      }}
       ref={lenisRef}
     >
       <LenisScrollTriggerSync onScrollThreshold={handleLenisScroll} />
-      <div ref={rootRef} className="nx-stitch">
+      <div ref={rootRef} className="nx-stitch w-full min-h-screen">
       <style>{LANDING_STYLES}</style>
 
       {/* STICKY NAVBAR */}
@@ -986,7 +941,7 @@ export function Landing({
             className="h-full origin-left will-change-transform"
             style={{
               backgroundColor: "var(--st-gold)",
-              scaleX: prefersReduced ? scrollYProgress : smoothScrollProgress,
+              scaleX: smoothScrollProgress,
             }}
           />
         </div>

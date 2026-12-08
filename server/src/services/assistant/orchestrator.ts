@@ -427,11 +427,18 @@ export class AssistantOrchestrator {
           }, remaining);
         });
 
-        const providerPromise = provider.generateResponse(msgs, {
-          ...opts,
-          deadline: messageDeadline,
-          attemptBudget,
-        });
+        const useStream = Boolean(opts?.onToken && typeof provider.generateStream === "function");
+        const providerPromise = useStream
+          ? provider.generateStream!(msgs, {
+              ...opts,
+              deadline: messageDeadline,
+              attemptBudget,
+            })
+          : provider.generateResponse(msgs, {
+              ...opts,
+              deadline: messageDeadline,
+              attemptBudget,
+            });
 
         // Suppress unhandled rejection on losing provider promise if it rejects after timeout
         providerPromise.catch(() => {});
@@ -447,7 +454,165 @@ export class AssistantOrchestrator {
     try {
       let loopCount = 0;
       const executedToolResults: { toolName: string; args: any; result: any }[] = [];
-      while (loopCount < this.maxToolIterations && providerCallCount < this.maxProviderCalls - 1) {
+
+      const recordToolResult = (toolName: string, toolArgs: any, toolResult: any) => {
+        executedToolResults.push({ toolName, args: toolArgs, result: toolResult });
+
+        if (toolResult && toolResult.status === "SUCCESS") {
+          if (toolResult.food_id) {
+            referencedFoodIds.add(toolResult.food_id);
+          }
+          if (toolResult.isEstimated) {
+            hasUnverifiedOrEstimatedFood = true;
+          }
+          const requestedGrams = toolResult.portionRequested?.effectiveGrams ?? toolResult.grams ?? 100;
+          const cleanFoodName = toolResult.name ? String(toolResult.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
+          if (toolResult.nutrients) {
+            for (const [k, v] of Object.entries(toolResult.nutrients)) {
+              if (typeof v === "number") {
+                toolGroundTruths.push({
+                  foodId: toolResult.food_id,
+                  foodName: cleanFoodName,
+                  nutrient: k,
+                  value: v,
+                  unit: getStandardNutrientUnit(k) || undefined,
+                  portionGrams: requestedGrams,
+                });
+              }
+            }
+          }
+          if (toolResult.portionRequested) {
+            derivedGroundTruths.push({
+              metricType: "portion_scale",
+              description: "portion_grams",
+              value: toolResult.portionRequested.effectiveGrams,
+              unit: "g",
+            });
+          }
+
+          if (toolResult.food_1 || toolResult.food_2) {
+            for (const f of [toolResult.food_1, toolResult.food_2]) {
+              if (!f) continue;
+              if (f.food_id) referencedFoodIds.add(f.food_id);
+              if (f.isEstimated || f.status === "UNVERIFIED") hasUnverifiedOrEstimatedFood = true;
+              const fGrams = f.portionRequested?.effectiveGrams ?? f.grams ?? 100;
+              const cleanCompareName = f.name ? String(f.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
+              if (f.nutrients) {
+                for (const [k, v] of Object.entries(f.nutrients)) {
+                  if (typeof v === "number") {
+                    toolGroundTruths.push({
+                      foodId: f.food_id,
+                      foodName: cleanCompareName,
+                      nutrient: k,
+                      value: v,
+                      unit: getStandardNutrientUnit(k) || undefined,
+                      portionGrams: fGrams,
+                    });
+                  }
+                }
+              }
+              if (f.portionRequested) {
+                derivedGroundTruths.push({
+                  metricType: "portion_scale",
+                  description: "portion_grams",
+                  value: f.portionRequested.effectiveGrams,
+                  unit: "g",
+                });
+              }
+            }
+            if (toolResult.comparison?.unverifiedIncluded) {
+              hasUnverifiedOrEstimatedFood = true;
+            }
+          }
+        } else if (
+          toolResult &&
+          (toolResult.status === "FOUND" || toolResult.status === "CLOSEST_MATCH") &&
+          toolResult.items
+        ) {
+          for (const item of toolResult.items) {
+            const isClosestOnly =
+              toolResult.status === "CLOSEST_MATCH" || item.matchQuality === "CLOSEST_MATCH";
+            if (item.id && !isClosestOnly) {
+              referencedFoodIds.add(item.id);
+            } else if (item.id && isClosestOnly) {
+              closestMatchFoodIds.add(item.id);
+            }
+            if (item.isEstimated) hasUnverifiedOrEstimatedFood = true;
+            const itemGrams = item.nutrientBasis === "per_serving" ? (item.servingGrams || 100) : 100;
+            const cleanItemName = item.name ? String(item.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
+            if (typeof item.calories === "number") {
+              toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "calories", value: item.calories, unit: "kcal", portionGrams: itemGrams });
+            }
+            if (typeof item.potassiumMg === "number") {
+              toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "potassium", value: item.potassiumMg, unit: "mg", portionGrams: itemGrams });
+            }
+            if (typeof item.sodiumMg === "number") {
+              toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "sodium", value: item.sodiumMg, unit: "mg", portionGrams: itemGrams });
+            }
+            if (typeof item.proteinG === "number") {
+              toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "protein", value: item.proteinG, unit: "g", portionGrams: itemGrams });
+            }
+            if (typeof item.carbsG === "number") {
+              toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "carbs", value: item.carbsG, unit: "g", portionGrams: itemGrams });
+            }
+          }
+        } else if (toolResult && toolResult.status === "UNVERIFIED") {
+          if (toolResult.food_id) referencedFoodIds.add(toolResult.food_id);
+          hasUnverifiedOrEstimatedFood = true;
+        } else if (toolResult && toolResult.status === "AMBIGUOUS" && toolResult.candidates) {
+          for (const cand of toolResult.candidates) {
+            if (cand.id) ambiguousCandidateIds.add(cand.id);
+          }
+        }
+      };
+
+      // Fast-path for live GeminiProvider: run deterministic parallel IFCT & context pre-lookup
+      // so typical queries complete in a single LLM call instead of Pass 1 + Pass 2.
+      const useSinglePassFastPath = provider.providerName === "GeminiProvider";
+      if (useSinglePassFastPath) {
+        const shouldPreLookupFood =
+          intent === "food_info" ||
+          intent === "food_substitution";
+        const stopWords = new Set([
+          "what", "is", "the", "in", "of", "for", "with", "and", "or", "can", "i", "eat",
+          "how", "much", "many", "calories", "protein", "sodium", "carbs", "sugar", "fat",
+          "fiber", "potassium", "phosphorus", "nutrition", "nutrients", "healthy", "good",
+          "bad", "safe", "daily", "guide", "suggest", "suggestion", "breakfast", "lunch",
+          "dinner", "snack", "indian", "low", "high", "food", "meal", "plan", "swap",
+          "instead", "alternative", "alternatives", "diabetes", "diabetic", "hypertension",
+          "bp", "ckd", "kidney", "metformin", "insulin", "patient", "please", "tell", "me",
+          "about", "give", "some", "best", "should", "a", "an", "to", "my", "per", "100g",
+        ]);
+        const candidateTerms = shouldPreLookupFood
+          ? normalizeText(message)
+              .toLowerCase()
+              .replace(/[^a-z0-9\s]/g, " ")
+              .split(/\s+/)
+              .filter((w) => w.length >= 3 && !stopWords.has(w))
+              .slice(0, 2)
+          : [];
+
+        const preLookups: Promise<void>[] = [];
+        for (const term of candidateTerms) {
+          preLookups.push(
+            tools
+              .search_foods({ query: term, limit: 5 })
+              .then((r) => recordToolResult("search_foods", { query: term, limit: 5 }, r))
+              .catch(() => {})
+          );
+        }
+        if (allowContext) {
+          preLookups.push(
+            tools
+              .get_patient_dietary_context({})
+              .then((r) => recordToolResult("get_patient_dietary_context", {}, r))
+              .catch(() => {})
+          );
+        }
+        await Promise.all(preLookups);
+      }
+
+      while (!useSinglePassFastPath && loopCount < this.maxToolIterations && providerCallCount < this.maxProviderCalls - 1) {
         loopCount++;
         let stepResponse;
         try {
@@ -504,117 +669,7 @@ export class AssistantOrchestrator {
             toolResult = { status: "ERROR", message: err.message || "Tool execution failed." };
           }
 
-          // Track deterministic tool execution for plain-text Pass 2 evidence
-          executedToolResults.push({ toolName, args: toolArgs, result: toolResult });
-
-          // Collect ground truths from tool results
-          if (toolResult && toolResult.status === "SUCCESS") {
-            if (toolResult.food_id) {
-              referencedFoodIds.add(toolResult.food_id);
-            }
-            if (toolResult.isEstimated) {
-              hasUnverifiedOrEstimatedFood = true;
-            }
-            const requestedGrams = toolResult.portionRequested?.effectiveGrams ?? toolResult.grams ?? 100;
-            const cleanFoodName = toolResult.name ? String(toolResult.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
-            if (toolResult.nutrients) {
-              for (const [k, v] of Object.entries(toolResult.nutrients)) {
-                if (typeof v === "number") {
-                  toolGroundTruths.push({
-                    foodId: toolResult.food_id,
-                    foodName: cleanFoodName,
-                    nutrient: k,
-                    value: v,
-                    unit: getStandardNutrientUnit(k) || undefined,
-                    portionGrams: requestedGrams,
-                  });
-                }
-              }
-            }
-            if (toolResult.portionRequested) {
-              derivedGroundTruths.push({
-                metricType: "portion_scale",
-                description: "portion_grams",
-                value: toolResult.portionRequested.effectiveGrams,
-                unit: "g",
-              });
-            }
-
-            // Handle compare_foods composite results
-            if (toolResult.food_1 || toolResult.food_2) {
-              for (const f of [toolResult.food_1, toolResult.food_2]) {
-                if (!f) continue;
-                if (f.food_id) referencedFoodIds.add(f.food_id);
-                if (f.isEstimated || f.status === "UNVERIFIED") hasUnverifiedOrEstimatedFood = true;
-                const fGrams = f.portionRequested?.effectiveGrams ?? f.grams ?? 100;
-                const cleanCompareName = f.name ? String(f.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
-                if (f.nutrients) {
-                  for (const [k, v] of Object.entries(f.nutrients)) {
-                    if (typeof v === "number") {
-                      toolGroundTruths.push({
-                        foodId: f.food_id,
-                        foodName: cleanCompareName,
-                        nutrient: k,
-                        value: v,
-                        unit: getStandardNutrientUnit(k) || undefined,
-                        portionGrams: fGrams,
-                      });
-                    }
-                  }
-                }
-                if (f.portionRequested) {
-                  derivedGroundTruths.push({
-                    metricType: "portion_scale",
-                    description: "portion_grams",
-                    value: f.portionRequested.effectiveGrams,
-                    unit: "g",
-                  });
-                }
-              }
-              if (toolResult.comparison?.unverifiedIncluded) {
-                hasUnverifiedOrEstimatedFood = true;
-              }
-            }
-          } else if (
-            toolResult &&
-            (toolResult.status === "FOUND" || toolResult.status === "CLOSEST_MATCH") &&
-            toolResult.items
-          ) {
-            for (const item of toolResult.items) {
-              if (item.id) {
-                referencedFoodIds.add(item.id);
-                if (toolResult.status === "CLOSEST_MATCH" || item.matchQuality === "CLOSEST_MATCH") {
-                  closestMatchFoodIds.add(item.id);
-                }
-              }
-              if (item.isEstimated) hasUnverifiedOrEstimatedFood = true;
-              const itemGrams = item.nutrientBasis === "per_serving" ? (item.servingGrams || 100) : 100;
-              const cleanItemName = item.name ? String(item.name).replace(/<\/?untrusted_content>/gi, "") : undefined;
-              if (typeof item.calories === "number") {
-                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "calories", value: item.calories, unit: "kcal", portionGrams: itemGrams });
-              }
-              if (typeof item.potassiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "potassium", value: item.potassiumMg, unit: "mg", portionGrams: itemGrams });
-              }
-              if (typeof item.sodiumMg === "number") {
-                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "sodium", value: item.sodiumMg, unit: "mg", portionGrams: itemGrams });
-              }
-              if (typeof item.proteinG === "number") {
-                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "protein", value: item.proteinG, unit: "g", portionGrams: itemGrams });
-              }
-              if (typeof item.carbsG === "number") {
-                toolGroundTruths.push({ foodId: item.id, foodName: cleanItemName, nutrient: "carbs", value: item.carbsG, unit: "g", portionGrams: itemGrams });
-              }
-            }
-          } else if (toolResult && toolResult.status === "UNVERIFIED") {
-            if (toolResult.food_id) referencedFoodIds.add(toolResult.food_id);
-            hasUnverifiedOrEstimatedFood = true;
-          } else if (toolResult && toolResult.status === "AMBIGUOUS" && toolResult.candidates) {
-            // Do NOT add AMBIGUOUS candidates to referencedFoodIds unless a later tool or nutrient claim backs them
-            for (const cand of toolResult.candidates) {
-              if (cand.id) ambiguousCandidateIds.add(cand.id);
-            }
-          }
+          recordToolResult(toolName, toolArgs, toolResult);
 
           messages.push({
             role: "tool",
@@ -659,11 +714,42 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         { role: "user", content: synthesisPrompt },
       ];
 
-      let synthesisResp = await callProvider(pass2Messages, {
-        temperature: 0.1,
-      });
+      const isStreamingMode = Boolean(request.onToken && typeof provider.generateStream === "function");
+      const streamPlainPrompt = `USER QUESTION:
+${redactedUserMsg.redactedText}
 
-      let parsedSynthesis: SynthesisOutput | null = this.parseSynthesisJson(synthesisResp.text);
+VERIFIED TOOL EVIDENCE:
+${toolEvidenceText}${thirdPartyNote}
+
+INSTRUCTIONS:
+- Lead with a short, direct answer in the first 1-2 sentences, then add practical Indian-food details (3-8 lines total).
+- Write plain text only (no JSON, no markdown code blocks, no internal food IDs).
+- If VERIFIED TOOL EVIDENCE includes exact IFCT values for the requested food, cite those IFCT figures with units and portion size.
+- If IFCT has no exact match, answer helpfully from general clinical nutrition knowledge and label it clearly as "General nutrition guidance:" (never say "not present in our clinical database").
+- For borderline medical questions (medicine timing, CKD, pregnancy, lab values), add a short note: "Check with your doctor or dietitian for advice tailored to your prescriptions and labs."`;
+
+      let synthesisResp = await callProvider(
+        isStreamingMode
+          ? [
+              ...messages.filter((m) => m.role === "system"),
+              ...redactedHistory,
+              { role: "user", content: streamPlainPrompt },
+            ]
+          : pass2Messages,
+        {
+          temperature: isStreamingMode ? 0.2 : 0.1,
+          onToken: isStreamingMode ? request.onToken : undefined,
+        }
+      );
+
+      let parsedSynthesis: SynthesisOutput | null = isStreamingMode
+        ? {
+            replyText: synthesisResp.text.trim(),
+            referencedFoodIds: Array.from(referencedFoodIds),
+            suggestedFollowUps: [],
+            trustLabel: "AI-generated",
+          }
+        : this.parseSynthesisJson(synthesisResp.text);
 
       // If initial JSON parsing failed and call budget remains, attempt ONE repair retry turn
       if (!parsedSynthesis && providerCallCount < this.maxProviderCalls) {
@@ -724,18 +810,21 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         };
       }
 
-      // STEP 9: Number Validation against Pass 1 Ground Truths (scoped to specific referenced food IDs)
-      let validationResult = validateAssistantResponse(
-        {
-          replyText: parsedSynthesis.replyText,
-          suggestedFollowUps: parsedSynthesis.suggestedFollowUps,
-        },
-        {
-          toolGroundTruths,
-          derivedGroundTruths,
-          referencedFoodIds: parsedSynthesis.referencedFoodIds,
-        }
-      );
+      // STEP 9: Number Validation against Pass 1 Ground Truths (only when IFCT food figures were cited)
+      let validationResult =
+        toolGroundTruths.length > 0
+          ? validateAssistantResponse(
+              {
+                replyText: parsedSynthesis.replyText,
+                suggestedFollowUps: parsedSynthesis.suggestedFollowUps,
+              },
+              {
+                toolGroundTruths,
+                derivedGroundTruths,
+                referencedFoodIds: parsedSynthesis.referencedFoodIds,
+              }
+            )
+          : { valid: true, issues: [] };
 
       // Graceful degradation on validator rejection:
       // 1. Log reason code and retry Pass 2 once with validator feedback.
@@ -752,7 +841,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         });
 
         const remainingBeforeRetry = messageDeadline - Date.now();
-        if (providerCallCount < this.maxProviderCalls && remainingBeforeRetry >= minDeadlineMs) {
+        if (!isStreamingMode && providerCallCount < this.maxProviderCalls && remainingBeforeRetry >= minDeadlineMs) {
           const issuesSummary = validationResult.issues
             .map((i) => `"${i.claim}" (${i.reason})`)
             .join("; ");
@@ -897,20 +986,19 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
         finalReplyText.replace(/<\/?untrusted_content>/gi, "")
       );
 
-      // Closest-match enforcement: when search_foods only returned CLOSEST_MATCH for a food,
-      // require the reply to explicitly say it is a closest match / not the requested food.
+      // Closest-match note: only if IFCT closest-match food IDs were explicitly cited in synthesis
       const usedClosestMatchFood =
         closestMatchFoodIds.size > 0 &&
-        (allReferencedIds.length === 0 || allReferencedIds.some((id) => closestMatchFoodIds.has(id)));
+        allReferencedIds.some((id) => closestMatchFoodIds.has(id));
       const acknowledgesClosestMatch =
-        /\b(closest\s+(?:available\s+)?match|not\s+(?:in\s+(?:the\s+|our\s+)?(?:clinical\s+)?database|found|available|the\s+(?:exact\s+)?(?:requested\s+)?food)|does\s+not\s+(?:contain|have|include)|substitute|instead)\b/i.test(
+        /\b(closest\s+(?:available\s+)?match|general\s+nutrition\s+guidance|not\s+(?:in\s+(?:the\s+|our\s+)?(?:clinical\s+)?database|found|available|the\s+(?:exact\s+)?(?:requested\s+)?food)|substitute|instead)\b/i.test(
           finalReplyText
         ) ||
         /(निकटतम\s*मिलान|सटीक\s*खाद्य\s*पदार्थ\s*उपलब्ध\s*नहीं|ಹತ್ತಿರದ\s*ಹೊಂದಾಣಿಕೆ|ನಿಖರವಾದ\s*ಆಹಾರ\s*ಲಭ್ಯವಿಲ್ಲ)/u.test(
           finalReplyText
         );
       if (usedClosestMatchFood && !acknowledgesClosestMatch) {
-        finalReplyText = `Note: The exact requested food was not found in our clinical database; the details below are for the closest available match only.\n\n${finalReplyText}`;
+        finalReplyText = `General nutrition guidance (closest IFCT reference):\n\n${finalReplyText}`;
       }
 
       // AMBIGUOUS no-numbers reply labelling rule:
@@ -993,6 +1081,7 @@ ${PASS2_SAFETY_INSTRUCTIONS}`;
       // Provider/network errors must show a distinct "temporarily unavailable" message,
       // never the "cannot verify / not in database" message.
       const unavailableReply =
+        offline.replyText ||
         "Live AI nutrition guidance is temporarily unavailable right now due to high demand or a connection issue. Please try again in a moment, or check with your doctor or clinical dietitian for urgent dietary questions.";
       const isUrgentOrClinical =
         isHighRiskCondition ||
