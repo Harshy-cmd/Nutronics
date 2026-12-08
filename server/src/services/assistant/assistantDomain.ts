@@ -4,7 +4,7 @@
  */
 
 export const ASSISTANT_IN_SCOPE_SUMMARY =
-  "food & nutrient info (calories, macros, vitamins, minerals, glycemic impact, portions), condition-aware dietary guidance (diabetes, hypertension, CKD, cholesterol, PCOS, thyroid, pregnancy), meal planning & Indian swaps, weight management, hydration, food-medicine timing basics, reading food labels, healthy snacks, fasting/festival eating, and your logged meals or diet plan";
+  "food & nutrient info (calories, protein, fiber, carbs, fats, sodium, potassium, vitamins, glycemic impact, portions, especially Indian foods), meal ideas & swaps, hydration, common diet patterns, food-medicine timing basics, diet for common conditions (general info only), reading food labels, healthy eating habits, and your logged meals or diet plan";
 
 export const ASSISTANT_OUT_OF_SCOPE_SUMMARY =
   "medical diagnoses, prescribing or changing medicine doses, interpreting lab reports as a medical verdict, mental-health crisis counselling, or non-health topics (coding, news, finance, general trivia)";
@@ -19,7 +19,7 @@ export const IN_SCOPE_EXAMPLE_QUESTIONS: readonly string[] = [
  * Terms that signal an in-scope food, nutrition, condition, or lifestyle query.
  */
 export const IN_SCOPE_HEALTH_REGEX =
-  /\b(eat|eating|food|foods|snack|snacks|meal|meals|breakfast|lunch|dinner|diet|calories|calorie|protein|carb|carbs|carbohydrates|fat|fats|sugar|sodium|potassium|phosphorus|fiber|vitamin|vitamins|mineral|minerals|glycemic|gi|portion|portions|nutrition|nutrient|nutrients|diabetes|diabetic|hypertension|kidney|ckd|cholesterol|pcos|pcod|thyroid|bp|blood\s+pressure|pregnant|pregnancy|weight|obesity|hydration|water|drink|drinking|fasting|festival|label|labels|recipe|swap|swaps|alternative|mango|paneer|ragi|dal|roti|rice|idli|dosa|medicine\s+timing|with\s+food|empty\s+stomach)\b/i;
+  /\b(eat|eating|food|foods|snack|snacks|meal|meals|breakfast|lunch|dinner|diet|dieting|calories|calorie|kcal|protein|carb|carbs|carbohydrates|fat|fats|sugar|sodium|salt|potassium|phosphorus|iron|calcium|vitamin|vitamins|mineral|minerals|fiber|fibre|glycemic|gi|portion|portions|katori|roti|chapati|paratha|nutrition|nutrient|nutrients|diabetes|diabetic|hypertension|kidney|ckd|cholesterol|triglycerides|pcos|pcod|thyroid|hypothyroid|acidity|gerd|constipation|uric\s+acid|fatty\s+liver|anemia|bp|blood\s+pressure|pregnant|pregnancy|weight|obesity|hydration|water|fluid|fluids|electrolyte|coconut\s+water|buttermilk|chaas|curd|dahi|milk|tea|coffee|drink|drinking|fasting|festival|label|labels|ingredients|added\s+sugar|trans\s+fat|recipe|swap|swaps|alternative|mango|paneer|poha|upma|khichdi|ragi|jowar|bajra|millet|millets|oats|sprouts|dal|rice|idli|dosa|egg|eggs|fish|chicken|almonds|walnuts|nuts|seeds|ghee|oil|fruit|fruits|vegetable|vegetables|salad|medicine\s+timing|medication|metformin|statin|levothyroxine|tablet|pill|with\s+food|empty\s+stomach|dash|mediterranean|balanced\s+plate|mindful|cravings|habit|habits)\b/i;
 
 export const IN_SCOPE_INDIC_REGEX =
   /(खाना|आहार|पोषण|कैलोरी|फल|नाश्ता|मधुमेह|डायबिटीज|किडनी|वजन|पानी|व्रत|त्योहार|ಸೇವಿಸ|ಆಹಾರ|ಪೋಷಕಾಂಶ|ಕ್ಯಾಲೊರಿ|ತಿಂಡಿ|ಮಧುಮೇಹ|ಕಿಡ್ನಿ)/u;
