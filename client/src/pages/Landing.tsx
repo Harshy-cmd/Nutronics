@@ -829,7 +829,7 @@ export function Landing({
       ref={lenisRef}
     >
       <LenisScrollTriggerSync onScrollThreshold={handleLenisScroll} />
-      <div ref={rootRef} className="nx-stitch">
+      <div ref={rootRef} className="nx-stitch w-full min-h-screen">
       <style>{LANDING_STYLES}</style>
 
       {/* STICKY NAVBAR */}
