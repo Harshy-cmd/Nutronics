@@ -676,9 +676,30 @@ app.use(errorHandler);
 export const app = createApp();
 
 if (process.env.NODE_ENV !== 'test' && !process.env.VITEST) {
-  void syncUsersFromSupabase().catch((err) => {
-    console.warn('[supabaseUserSync] Startup sync failed:', (err as Error).message);
-  });
+  let userSyncRunning = false;
+  let lastUserSyncWarningAt = 0;
+  const syncSupabaseUsers = async (source: 'startup' | 'refresh') => {
+    if (userSyncRunning) return;
+    userSyncRunning = true;
+    try {
+      await syncUsersFromSupabase();
+      lastUserSyncWarningAt = 0;
+    } catch (err) {
+      if (Date.now() - lastUserSyncWarningAt >= 60000) {
+        console.warn(`[supabaseUserSync] ${source} sync failed:`, (err as Error).message);
+        lastUserSyncWarningAt = Date.now();
+      }
+    } finally {
+      userSyncRunning = false;
+    }
+  };
+  void syncSupabaseUsers('startup');
+  const configuredSyncInterval = Number(process.env.SUPABASE_USER_SYNC_INTERVAL_MS);
+  const syncIntervalMs = Number.isInteger(configuredSyncInterval) && configuredSyncInterval >= 2000
+    ? Math.min(configuredSyncInterval, 60000)
+    : 5000;
+  const syncTimer = setInterval(() => void syncSupabaseUsers('refresh'), syncIntervalMs);
+  syncTimer.unref();
   app.listen(config.port, config.host, () =>
     console.log(`Nutronics API listening on http://${config.host}:${config.port}`)
   );

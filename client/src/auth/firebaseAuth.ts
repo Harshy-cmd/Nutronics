@@ -5,8 +5,29 @@ const apiKey = import.meta.env.VITE_FIREBASE_API_KEY?.trim();
 const projectId = import.meta.env.VITE_FIREBASE_PROJECT_ID?.trim();
 const authDomain =
   import.meta.env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || (projectId ? `${projectId}.firebaseapp.com` : '');
+const googleClientId =
+  import.meta.env.VITE_FIREBASE_GOOGLE_CLIENT_ID?.trim() ||
+  import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ||
+  '';
+const requestedGoogleMode = import.meta.env.VITE_GOOGLE_AUTH_MODE?.trim().toLowerCase() || 'auto';
 
 export const firebaseAuthEnabled = Boolean(apiKey && projectId);
+// Prefer Firebase Auth by default. It avoids coupling local/fork origins to a
+// single Google OAuth web client. GIS remains available when explicitly chosen.
+export const googleSignInProvider =
+  requestedGoogleMode === 'firebase'
+    ? (firebaseAuthEnabled ? 'firebase' : null)
+    : requestedGoogleMode === 'gis'
+      ? (googleClientId ? 'gis' : null)
+      : import.meta.env.DEV && firebaseAuthEnabled
+        ? 'firebase'
+        : googleClientId
+          ? 'gis'
+          : firebaseAuthEnabled
+            ? 'firebase'
+            : null;
+export const googleSignInEnabled = Boolean(googleSignInProvider);
+export const googleIdentityClientId = googleClientId;
 
 let cachedFirebaseApp: FirebaseApp | null = null;
 

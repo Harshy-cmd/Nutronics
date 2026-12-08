@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { firebaseAuthEnabled, signInWithFirebaseGooglePopup } from '../auth/firebaseAuth';
+import {
+  googleIdentityClientId,
+  googleSignInProvider,
+  signInWithFirebaseGooglePopup,
+} from '../auth/firebaseAuth';
 
 interface GoogleAuthButtonProps {
   onSuccess: (credential: string) => void;
@@ -17,11 +21,10 @@ declare global {
 export function GoogleAuthButton({ onSuccess, onError, onBeforeSignIn, disabled }: GoogleAuthButtonProps) {
   const buttonRef = useRef<HTMLDivElement>(null);
   const [popupPending, setPopupPending] = useState(false);
-  const clientId =
-    import.meta.env.VITE_FIREBASE_GOOGLE_CLIENT_ID || import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const clientId = googleIdentityClientId;
 
   useEffect(() => {
-    if (!clientId) {
+    if (googleSignInProvider !== 'gis' || !clientId) {
       return;
     }
 
@@ -74,7 +77,7 @@ export function GoogleAuthButton({ onSuccess, onError, onBeforeSignIn, disabled 
     }
   };
 
-  if (clientId) {
+  if (googleSignInProvider === 'gis' && clientId) {
     return (
       <div
         ref={buttonRef}
@@ -84,7 +87,7 @@ export function GoogleAuthButton({ onSuccess, onError, onBeforeSignIn, disabled 
     );
   }
 
-  if (firebaseAuthEnabled) {
+  if (googleSignInProvider === 'firebase') {
     return (
       <button
         type="button"

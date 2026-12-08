@@ -14,7 +14,7 @@ import {
   Users,
 } from 'lucide-react';
 import { GoogleAuthButton } from './GoogleAuthButton';
-import { firebaseAuthEnabled } from '../auth/firebaseAuth';
+import { firebaseAuthEnabled, googleSignInEnabled } from '../auth/firebaseAuth';
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../demoAccounts';
 import { BrandLockup, NutronicsMark } from './BrandMark';
 import { useTheme } from '../hooks/useTheme';
@@ -73,11 +73,7 @@ export function AuthPage({
   const [privacyConsent, setPrivacyConsent] = useState(false);
 
   const showDemo = import.meta.env.DEV && import.meta.env.VITE_SHOW_DEMO === 'true';
-  const showGoogle = Boolean(
-    import.meta.env.VITE_FIREBASE_GOOGLE_CLIENT_ID ||
-    import.meta.env.VITE_GOOGLE_CLIENT_ID ||
-    firebaseAuthEnabled
-  );
+  const showGoogle = googleSignInEnabled;
 
   const passwordHelpId = useId();
 

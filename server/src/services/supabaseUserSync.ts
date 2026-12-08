@@ -35,6 +35,10 @@ export interface SupabaseUserRow {
 
 const SELECT_USER_COLUMNS =
   "id,email,password,name,role,age,conditions,active,settings,google_id,auth_provider";
+const LEGACY_USER_COLUMNS = "id,email,password,name,role,age,conditions,active,settings";
+const LIVE_SYNC_USER_COLUMNS =
+  "id,email,name,role,age,conditions,active,settings,google_id,auth_provider";
+const LEGACY_LIVE_SYNC_USER_COLUMNS = "id,email,name,role,age,conditions,active,settings";
 
 function getSupabaseCredentials(): { url: string; key: string } | null {
   const url = process.env.SUPABASE_URL?.trim();
@@ -84,7 +88,7 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
   if (!emailLower || !row.id) return;
 
   const active = normalizeActive(row.active);
-  const authProvider = row.auth_provider || "local";
+  const authProvider = row.auth_provider || "supabase";
   const googleId = row.google_id ? String(row.google_id).trim() || null : null;
   const conditions = normalizeJsonText(row.conditions, "[]");
   const settings = normalizeJsonText(row.settings, "{}");
@@ -101,48 +105,79 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
   }
 
   const existingByEmail = db
-    .prepare("SELECT id, google_id, password FROM users WHERE email=?")
-    .get(emailLower) as { id: string; google_id: string | null; password: string } | undefined;
+    .prepare("SELECT id, email, auth_provider, google_id, password, age, conditions, settings FROM users WHERE email=?")
+    .get(emailLower) as {
+      id: string;
+      email: string;
+      auth_provider: string | null;
+      google_id: string | null;
+      password: string;
+      age: number | null;
+      conditions: string | null;
+      settings: string | null;
+    } | undefined;
+  const existingByRemoteId = db
+    .prepare("SELECT id, email, auth_provider, google_id, password, age, conditions, settings FROM users WHERE id=?")
+    .get(row.id) as typeof existingByEmail;
+  // Match a previously imported Supabase account by its stable remote ID when
+  // an administrator changes its email in the source table.
+  const existing = existingByEmail ||
+    (existingByRemoteId?.auth_provider === "supabase" ? existingByRemoteId : undefined);
 
   const normalizedPassword = ensureBcryptPassword(row.password);
 
-  if (existingByEmail) {
+  if (existing) {
     // Preserve local primary key (avoids breaking SQLite FKs) and keep any already-linked google_id
-    const resolvedGoogleId = googleId ?? existingByEmail.google_id ?? null;
+    const resolvedGoogleId = googleId ?? existing.google_id ?? null;
     const resolvedPassword =
-      BCRYPT_HASH_RE.test(existingByEmail.password || "") &&
+      BCRYPT_HASH_RE.test(existing.password || "") &&
       !BCRYPT_HASH_RE.test(row.password || "")
-        ? existingByEmail.password
+        ? existing.password
         : BCRYPT_HASH_RE.test(normalizedPassword)
           ? normalizedPassword
-          : existingByEmail.password;
+          : existing.password;
+    const resolvedAge = row.age === undefined ? existing.age : age;
+    const resolvedConditions = row.conditions === undefined
+      ? existing.conditions || "[]"
+      : normalizeJsonText(row.conditions, existing.conditions || "[]");
+    const resolvedSettings = row.settings === undefined
+      ? existing.settings || "{}"
+      : normalizeJsonText(row.settings, existing.settings || "{}");
     if (
       resolvedGoogleId &&
       db
         .prepare("SELECT id FROM users WHERE google_id=? AND id<>?")
-        .get(resolvedGoogleId, existingByEmail.id)
+        .get(resolvedGoogleId, existing.id)
     ) {
       db.prepare(
-        "UPDATE users SET name=?, role=?, active=?, auth_provider=?, password=? WHERE id=?"
+        "UPDATE users SET email=?, name=?, role=?, age=?, conditions=?, active=?, settings=?, auth_provider=?, password=? WHERE id=?"
       ).run(
+        emailLower,
         row.name || emailLower,
         row.role || "PATIENT",
+        resolvedAge,
+        resolvedConditions,
         active,
+        resolvedSettings,
         authProvider,
         resolvedPassword,
-        existingByEmail.id
+        existing.id
       );
     } else {
       db.prepare(
-        "UPDATE users SET name=?, role=?, active=?, auth_provider=?, google_id=?, password=? WHERE id=?"
+        "UPDATE users SET email=?, name=?, role=?, age=?, conditions=?, active=?, settings=?, auth_provider=?, google_id=?, password=? WHERE id=?"
       ).run(
+        emailLower,
         row.name || emailLower,
         row.role || "PATIENT",
+        resolvedAge,
+        resolvedConditions,
         active,
+        resolvedSettings,
         authProvider,
         resolvedGoogleId,
         resolvedPassword,
-        existingByEmail.id
+        existing.id
       );
     }
     return;
@@ -182,55 +217,152 @@ function upsertRowIntoSqlite(row: SupabaseUserRow): void {
   );
 }
 
-async function fetchSupabaseUsers(querySuffix: string): Promise<SupabaseUserRow[] | null> {
+async function fetchSupabaseUsers(
+  querySuffix: string,
+  fallbackColumns = LEGACY_USER_COLUMNS
+): Promise<SupabaseUserRow[] | null> {
   if (!isSupabaseUserSyncEnabled()) return null;
   const creds = getSupabaseCredentials();
   if (!creds) return null;
 
-  const response = await fetch(`${creds.url}/rest/v1/users?${querySuffix}`, {
-    headers: {
-      apikey: creds.key,
-      Authorization: `Bearer ${creds.key}`,
-      Accept: "application/json",
-    },
+  const params = new URLSearchParams(querySuffix);
+  const headers = {
+    apikey: creds.key,
+    Authorization: `Bearer ${creds.key}`,
+    Accept: "application/json",
+  };
+  let response = await fetch(`${creds.url}/rest/v1/users?${params}`, {
+    headers,
     signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) {
-    throw new Error(`Supabase user query failed (${response.status})`);
+  // Older `users` tables may not have the optional Google/Firebase metadata
+  // columns. Retry using the established core schema rather than failing all
+  // account sync and login checks with a PostgREST missing-column error.
+  if (response.status === 400) {
+    params.set("select", fallbackColumns);
+    response = await fetch(`${creds.url}/rest/v1/users?${params}`, {
+      headers,
+      signal: AbortSignal.timeout(8000),
+    });
   }
+  if (!response.ok) throw new Error(`Supabase user query failed (${response.status})`);
   const data = (await response.json()) as unknown;
   return Array.isArray(data) ? (data as SupabaseUserRow[]) : [];
 }
 
 /**
- * Pulls provisioned accounts from Supabase `users` into the local SQLite database.
- * Safe no-op in test environments or when Supabase credentials are not configured.
+ * Pulls accounts from Supabase `users` into the local SQLite cache. When Supabase
+ * is configured, it is authoritative: removed accounts are deactivated locally
+ * and their refresh tokens are revoked, while their clinical records are kept.
+ * Returns the live email directory, or null when sync is intentionally disabled.
  */
-export async function syncUsersFromSupabase(): Promise<number> {
-  const rows = await fetchSupabaseUsers(`select=${SELECT_USER_COLUMNS}`);
-  if (!rows) return 0;
+export async function syncUsersFromSupabase(): Promise<string[] | null> {
+  // Periodic refreshes don't need credential hashes; only the just-in-time
+  // login lookup fetches password for password verification.
+  const rows = await fetchSupabaseUsers(
+    `select=${LIVE_SYNC_USER_COLUMNS}`,
+    LEGACY_LIVE_SYNC_USER_COLUMNS
+  );
+  if (!rows) return null;
+  const remoteEmails = new Set<string>();
   for (const row of rows) {
     upsertRowIntoSqlite(row);
+    const email = String(row.email || "").trim().toLowerCase();
+    if (email) remoteEmails.add(email);
   }
-  return rows.length;
+
+  // Supabase is the configured account directory. Disable cached accounts
+  // that were removed there, but preserve their clinical data in SQLite.
+  const cachedUsers = db.prepare("SELECT id,email,active FROM users").all() as
+    Array<{ id: string; email: string; active: number | boolean }>;
+  const deactivate = db.prepare("UPDATE users SET active=0 WHERE id=?");
+  const revokeRefreshTokens = db.prepare(
+    "UPDATE refresh_tokens SET revoked=1, revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP) WHERE user_id=?"
+  );
+  for (const user of cachedUsers) {
+    if (!remoteEmails.has(String(user.email || "").trim().toLowerCase()) && Boolean(user.active)) {
+      deactivate.run(user.id);
+      revokeRefreshTokens.run(user.id);
+    }
+  }
+  return [...remoteEmails];
 }
 
 /**
- * On-demand sync for a single email when an account is not yet present in SQLite.
+ * Refreshes the current row before authentication so newly added or edited
+ * Supabase accounts take effect without waiting for an API restart.
  */
-export async function syncUserFromSupabaseByEmail(emailLower: string): Promise<boolean> {
-  if (!isSupabaseUserSyncEnabled()) return false;
+export type SupabaseUserLookup = "found" | "missing" | "unavailable" | "disabled";
+
+export async function syncUserFromSupabaseByEmail(emailLower: string): Promise<SupabaseUserLookup> {
+  if (!isSupabaseUserSyncEnabled()) return "disabled";
   try {
     const rows = await fetchSupabaseUsers(
       `select=${SELECT_USER_COLUMNS}&email=eq.${encodeURIComponent(emailLower)}&limit=1`
     );
-    if (!rows || rows.length === 0) return false;
+    if (!rows) return "disabled";
+    if (rows.length === 0) return "missing";
     upsertRowIntoSqlite(rows[0]);
-    return true;
+    return "found";
   } catch (err) {
     console.warn("[supabaseUserSync] On-demand email sync failed:", (err as Error).message);
-    return false;
+    return "unavailable";
   }
+}
+
+/**
+ * Update the editable account details in Supabase when the account is present
+ * there. Returns false when Supabase is not configured or the account is local-only.
+ */
+export async function patchUserDetailsInSupabase(
+  emailLower: string,
+  patch: { name?: string; email?: string; role?: string; active?: boolean }
+): Promise<boolean> {
+  if (!isSupabaseUserSyncEnabled()) return false;
+  const creds = getSupabaseCredentials();
+  if (!creds) return false;
+  const response = await fetch(
+    `${creds.url}/rest/v1/users?email=eq.${encodeURIComponent(emailLower)}`,
+    {
+      method: "PATCH",
+      headers: {
+        apikey: creds.key,
+        Authorization: `Bearer ${creds.key}`,
+        "Content-Type": "application/json",
+        Prefer: "return=representation",
+      },
+      body: JSON.stringify({
+        ...patch,
+        ...(patch.active === undefined ? {} : { active: patch.active ? 1 : 0 }),
+      }),
+      signal: AbortSignal.timeout(8000),
+    }
+  );
+  if (!response.ok) throw new Error(`Supabase user update failed (${response.status})`);
+  const data = (await response.json().catch(() => [])) as unknown;
+  return Array.isArray(data) && data.length > 0;
+}
+
+/** Permanently remove an account row from Supabase when it exists there. */
+export async function deleteUserFromSupabase(emailLower: string): Promise<boolean> {
+  if (!isSupabaseUserSyncEnabled()) return false;
+  const creds = getSupabaseCredentials();
+  if (!creds) return false;
+  const response = await fetch(
+    `${creds.url}/rest/v1/users?email=eq.${encodeURIComponent(emailLower)}`,
+    {
+      method: "DELETE",
+      headers: {
+        apikey: creds.key,
+        Authorization: `Bearer ${creds.key}`,
+        Prefer: "return=representation",
+      },
+      signal: AbortSignal.timeout(8000),
+    }
+  );
+  if (!response.ok) throw new Error(`Supabase user deletion failed (${response.status})`);
+  const data = (await response.json().catch(() => [])) as unknown;
+  return Array.isArray(data) && data.length > 0;
 }
 
 /**
@@ -269,6 +401,58 @@ export async function syncGoogleIdToSupabase(
 /**
  * Best-effort sync of a newly provisioned staff account to Supabase `users`.
  */
+export async function upsertUserToSupabase(user: {
+  id: string;
+  email: string;
+  password: string;
+  name: string;
+  role: string;
+  age?: number | null;
+  conditions?: string;
+  settings?: string;
+  authProvider?: string;
+  googleId?: string | null;
+}): Promise<boolean> {
+  if (!isSupabaseUserSyncEnabled()) return false;
+  const creds = getSupabaseCredentials();
+  if (!creds) return false;
+  const request = async (body: Record<string, unknown>) => fetch(`${creds.url}/rest/v1/users`, {
+      method: "POST",
+      headers: {
+        apikey: creds.key,
+        Authorization: `Bearer ${creds.key}`,
+        "Content-Type": "application/json",
+        Prefer: "resolution=ignore-duplicates,return=minimal",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+  const coreBody = {
+    id: user.id,
+    email: user.email.trim().toLowerCase(),
+    password: user.password,
+    name: user.name,
+    role: user.role,
+    age: user.age ?? null,
+    conditions: user.conditions ?? "[]",
+    active: 1,
+    settings: user.settings ?? "{}",
+  };
+  let response = await request({
+    ...coreBody,
+    auth_provider: user.authProvider ?? "local",
+    google_id: user.googleId ?? null,
+  });
+  if (response.status === 400) {
+    // Compatibility with older users tables that lack optional auth metadata.
+    response = await request(coreBody);
+  }
+  if (!response.ok) {
+    throw new Error(`Supabase user upsert failed (${response.status})`);
+  }
+  return true;
+}
+
 export async function upsertStaffUserToSupabase(user: {
   id: string;
   email: string;
@@ -277,36 +461,51 @@ export async function upsertStaffUserToSupabase(user: {
   role: string;
   googleId: string | null;
 }): Promise<void> {
-  if (!isSupabaseUserSyncEnabled()) return;
+  await upsertUserToSupabase({
+    ...user,
+    authProvider: "firebase",
+    conditions: "[]",
+    settings: "{}",
+  });
+}
+
+/** Mirror editable profile fields to an existing Supabase directory row. */
+export async function syncFullUserProfileToSupabase(user: Record<string, any>): Promise<void> {
+  if (!isSupabaseUserSyncEnabled() || !user?.email) return;
   const creds = getSupabaseCredentials();
   if (!creds) return;
-  try {
-    const response = await fetch(`${creds.url}/rest/v1/users`, {
-      method: "POST",
-      headers: {
-        apikey: creds.key,
-        Authorization: `Bearer ${creds.key}`,
-        "Content-Type": "application/json",
-        Prefer: "resolution=ignore-duplicates,return=minimal",
-      },
-      body: JSON.stringify({
-        id: user.id,
-        email: user.email,
-        password: user.password,
-        name: user.name,
-        role: user.role,
-        conditions: "[]",
-        active: 1,
-        settings: "{}",
-        auth_provider: "firebase",
-        google_id: user.googleId,
-      }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) {
-      console.warn(`[supabaseUserSync] Failed to mirror provisioned staff ${user.email} (${response.status})`);
+  const headers = {
+    apikey: creds.key,
+    Authorization: `Bearer ${creds.key}`,
+    "Content-Type": "application/json",
+    Prefer: "return=minimal",
+  };
+  const fields = {
+    name: user.name,
+    age: user.age ?? null,
+    conditions: user.conditions ?? "[]",
+    settings: user.settings ?? "{}",
+    phone: user.phone ?? null,
+    allergies: user.allergies ?? "[]",
+    avatar_url: user.avatar_url ?? null,
+    profile_data: user.profile_data ?? "{}",
+  };
+  let response = await fetch(
+    `${creds.url}/rest/v1/users?email=eq.${encodeURIComponent(String(user.email).trim().toLowerCase())}`,
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify(fields),
+      signal: AbortSignal.timeout(8000),
     }
-  } catch (err) {
-    console.warn("[supabaseUserSync] Staff mirror failed:", (err as Error).message);
+  );
+  if (response.status === 400) {
+    // Older deployments may not have the optional profile columns.
+    const { phone: _phone, allergies: _allergies, avatar_url: _avatar, profile_data: _profile, ...core } = fields;
+    response = await fetch(
+      `${creds.url}/rest/v1/users?email=eq.${encodeURIComponent(String(user.email).trim().toLowerCase())}`,
+      { method: "PATCH", headers, body: JSON.stringify(core), signal: AbortSignal.timeout(8000) }
+    );
   }
+  if (!response.ok) throw new Error(`Supabase profile sync failed (${response.status})`);
 }

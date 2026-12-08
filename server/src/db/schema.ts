@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS users (
   dietary_restrictions TEXT NOT NULL DEFAULT '[]',
   preferences TEXT NOT NULL DEFAULT '[]',
   clinical_limits TEXT NOT NULL DEFAULT '{}',
+  phone TEXT DEFAULT NULL,
+  avatar_url TEXT DEFAULT NULL,
+  profile_data TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, date TEXT NOT NULL, adherence REAL, weight REAL, water INTEGER, calories INTEGER, systolic INTEGER, diastolic INTEGER, glucose REAL, meals INTEGER, symptoms TEXT DEFAULT '', FOREIGN KEY(user_id) REFERENCES users(id));
@@ -176,6 +179,9 @@ if (!userCols.includes("preferences")) {
 if (!userCols.includes("clinical_limits")) {
   db.exec("ALTER TABLE users ADD COLUMN clinical_limits TEXT NOT NULL DEFAULT '{}';");
 }
+if (!userCols.includes("phone")) db.exec("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT NULL;");
+if (!userCols.includes("avatar_url")) db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT NULL;");
+if (!userCols.includes("profile_data")) db.exec("ALTER TABLE users ADD COLUMN profile_data TEXT NOT NULL DEFAULT '{}';");
 
 const refreshCols = (db.prepare("PRAGMA table_info(refresh_tokens)").all() as { name: string }[]).map(c => c.name);
 if (!refreshCols.includes("revoked_at")) {

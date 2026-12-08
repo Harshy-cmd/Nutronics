@@ -11,6 +11,8 @@ Base URL: `http://localhost:4000/api`. JSON requests use `Content-Type: applicat
   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`: SMTP configuration for sending transactional password-reset emails via Nodemailer. When unconfigured in development, the reset link is logged to the server console; in production, dev console fallback is strictly disabled.
   - `CLIENT_ORIGIN`: Exact frontend origin (default `http://localhost:5173`) used by CORS with `credentials: true`.
   - `DATABASE_PATH`: Relative or absolute path to the SQLite database file.
+  - `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`: Enable the authoritative user directory. Admin user lists refresh from `public.users`; cached accounts removed there are deactivated and their refresh tokens revoked. Patient records remain in SQLite.
+  - `SUPABASE_USER_SYNC_INTERVAL_MS`: User-directory refresh interval (default 5000 ms, minimum 2000 ms, maximum 60000 ms).
 
 ## Authentication
 
@@ -70,7 +72,7 @@ All `/admin/*` routes require an admin token.
 |---|---|---|
 | GET | `/admin/stats` | Account, SOS, verification, and activity metrics |
 | GET | `/admin/users?role=ALL&search=` | Search and filter users |
-| PATCH | `/admin/users/:id` | `{active: boolean}` |
+| PATCH | `/admin/users/:id` | Any of `{name, email, role, active, googleId}`; account details sync to Supabase when the matching row exists |
 | GET/PUT | `/admin/config` | Read or update feature settings |
 | POST | `/admin/lookup` | Live-data lookup with local fallback |
 | GET | `/shared/foods?q=` | Curated foods |

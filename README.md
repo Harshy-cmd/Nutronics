@@ -63,7 +63,7 @@ Recommended `.env` values for local development:
 - `JWT_SECRET` — any secure random string
 - `VITE_SHOW_DEMO=true` — enables one-click demo credential buttons on sign-in
 - `GEMINI_API_KEY` *(optional)* — enables live Gemini AI nutrition responses
-- `VITE_FIREBASE_*` / `GOOGLE_CLIENT_ID` *(optional)* — enables Google / Firebase login
+- `VITE_FIREBASE_*` / `GOOGLE_CLIENT_ID` *(optional)* — enables Google / Firebase login. Local development prefers the Firebase popup; see [Authentication setup](docs/AUTHENTICATION.md).
 - `SUPABASE_*` / `SMTP_*` *(optional)* — enables cloud record sync and transactional email
 
 ### 3. Initialize Database & Food Datasets

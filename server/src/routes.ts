@@ -6,6 +6,9 @@ import { auth, roles } from "./middleware/auth.js";
 import { chatRepository } from "./db/repositories/chatRepository.js";
 import { escapeCsvCell } from "./utils/csv.js";
 import {
+  deleteUserFromSupabase,
+  patchUserDetailsInSupabase,
+  syncUsersFromSupabase,
   syncGoogleIdToSupabase,
   upsertStaffUserToSupabase,
 } from "./services/supabaseUserSync.js";
@@ -765,34 +768,47 @@ export function attachRoutes(app: Express) {
     });
   });
 
-  app.get("/api/admin/users", (req, res) => {
+  app.get("/api/admin/users", async (req, res) => {
     const search = String(req.query.search || "").toLowerCase(),
       role = String(req.query.role || "ALL");
+    let remoteEmails: string[] | null;
+    try {
+      remoteEmails = await syncUsersFromSupabase();
+    } catch (error) {
+      console.warn("[supabaseUserSync] Admin directory refresh failed:", (error as Error).message);
+      return res.status(502).json({ error: "Could not refresh the Supabase user directory. Please retry." });
+    }
     const allUsers = all(
       "SELECT id,email,name,role,age,active,created_at FROM users ORDER BY role,name",
     );
-    const users = allUsers.filter(
+    const directoryUsers = remoteEmails === null
+      ? allUsers
+      : allUsers.filter((u: any) => remoteEmails.includes(String(u.email || "").trim().toLowerCase()));
+    const directoryIds = new Set(directoryUsers.map((u: any) => String(u.id)));
+    const users = directoryUsers.filter(
       (u: any) =>
         (role === "ALL" || u.role === role) &&
         (!search || `${u.name} ${u.email}`.toLowerCase().includes(search)),
     );
-    const doctors = all("SELECT id,name,email FROM users WHERE role='DOCTOR' AND active=1 ORDER BY name");
-    const assignments = all("SELECT doctor_id,patient_id FROM doctor_patient_assignments");
+    const doctors = all("SELECT id,name,email FROM users WHERE role='DOCTOR' AND active=1 ORDER BY name")
+      .filter((doctor: any) => directoryIds.has(String(doctor.id)));
+    const assignments = all("SELECT doctor_id,patient_id FROM doctor_patient_assignments")
+      .filter((assignment: any) => directoryIds.has(String(assignment.doctor_id)) && directoryIds.has(String(assignment.patient_id)));
     const summary = {
-      total: allUsers.length,
-      active: allUsers.filter((u: any) => Boolean(u.active)).length,
-      patientsTotal: allUsers.filter((u: any) => u.role === "PATIENT").length,
-      patientsActive: allUsers.filter((u: any) => u.role === "PATIENT" && Boolean(u.active)).length,
-      doctorsTotal: allUsers.filter((u: any) => u.role === "DOCTOR").length,
-      doctorsActive: allUsers.filter((u: any) => u.role === "DOCTOR" && Boolean(u.active)).length,
-      adminsTotal: allUsers.filter((u: any) => u.role === "ADMIN").length,
-      adminsActive: allUsers.filter((u: any) => u.role === "ADMIN" && Boolean(u.active)).length,
+      total: directoryUsers.length,
+      active: directoryUsers.filter((u: any) => Boolean(u.active)).length,
+      patientsTotal: directoryUsers.filter((u: any) => u.role === "PATIENT").length,
+      patientsActive: directoryUsers.filter((u: any) => u.role === "PATIENT" && Boolean(u.active)).length,
+      doctorsTotal: directoryUsers.filter((u: any) => u.role === "DOCTOR").length,
+      doctorsActive: directoryUsers.filter((u: any) => u.role === "DOCTOR" && Boolean(u.active)).length,
+      adminsTotal: directoryUsers.filter((u: any) => u.role === "ADMIN").length,
+      adminsActive: directoryUsers.filter((u: any) => u.role === "ADMIN" && Boolean(u.active)).length,
       unassignedPatients: getUnassignedPatientsCount(),
     };
     res.json({ users, doctors, assignments, summary });
   });
 
-  app.post("/api/admin/users", (req, res) => {
+  app.post("/api/admin/users", async (req, res) => {
     const email = String(req.body.email || "").trim().toLowerCase();
     const name = String(req.body.name || "").trim();
     const role = String(req.body.role || "");
@@ -818,18 +834,23 @@ export function attachRoutes(app: Express) {
     }
     const id = `staff-${randomUUID()}`;
     const passwordHash = bcrypt.hashSync(randomUUID(), 10);
+    try {
+      await upsertStaffUserToSupabase({
+        id,
+        email,
+        password: passwordHash,
+        name,
+        role,
+        googleId,
+      });
+    } catch (error) {
+      console.warn("[supabaseUserSync] Staff account provisioning failed:", (error as Error).message);
+      return res.status(502).json({ error: "Could not create the account in Supabase. No local account was created." });
+    }
     change(
       "INSERT INTO users(id,email,password,name,role,conditions,auth_provider,google_id) VALUES(?,?,?,?,?,'[]','firebase',?)",
       id, email, passwordHash, name, role, googleId
     );
-    void upsertStaffUserToSupabase({
-      id,
-      email,
-      password: passwordHash,
-      name,
-      role,
-      googleId,
-    });
     change(
       "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
       req.user!.id, "staff_provisioned", "user", id, JSON.stringify({ email, role, googleLinked: Boolean(googleId) })
@@ -837,17 +858,48 @@ export function attachRoutes(app: Express) {
     res.status(201).json({ ok: true, user: { id, email, name, role, active: 1, google_id: googleId }, message: "Staff account provisioned." });
   });
 
-  app.patch("/api/admin/users/:id", (req, res) => {
+  app.patch("/api/admin/users/:id", async (req, res) => {
     const hasActive = req.body.active !== undefined;
     const hasGoogleId = req.body.googleId !== undefined;
-    if (!hasActive && !hasGoogleId) {
-      return res.status(400).json({ error: "Provide active and/or googleId to update" });
+    const hasName = req.body.name !== undefined;
+    const hasEmail = req.body.email !== undefined;
+    const hasRole = req.body.role !== undefined;
+    const hasProfile = hasName || hasEmail || hasRole;
+    if (!hasActive && !hasGoogleId && !hasProfile) {
+      return res.status(400).json({ error: "Provide account details, active status, or googleId to update" });
     }
     if (hasActive && typeof req.body.active !== "boolean") {
       return res.status(400).json({ error: "active must be a boolean" });
     }
     if (hasActive && req.params.id === req.user!.id && !req.body.active) {
       return res.status(400).json({ error: "You cannot deactivate your own administrator account" });
+    }
+
+    let normalizedName: string | undefined;
+    if (hasName) {
+      if (typeof req.body.name !== "string" || !req.body.name.trim() || req.body.name.trim().length > 120) {
+        return res.status(400).json({ error: "name must be a non-empty string up to 120 characters" });
+      }
+      normalizedName = req.body.name.trim();
+    }
+    let normalizedEmail: string | undefined;
+    if (hasEmail) {
+      if (typeof req.body.email !== "string") return res.status(400).json({ error: "email must be a valid email address" });
+      const candidateEmail = req.body.email.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidateEmail)) {
+        return res.status(400).json({ error: "email must be a valid email address" });
+      }
+      normalizedEmail = candidateEmail;
+    }
+    let normalizedRole: string | undefined;
+    if (hasRole) {
+      if (typeof req.body.role !== "string" || !["PATIENT", "DOCTOR", "ADMIN"].includes(req.body.role)) {
+        return res.status(400).json({ error: "role must be PATIENT, DOCTOR, or ADMIN" });
+      }
+      normalizedRole = req.body.role;
+      if (req.params.id === req.user!.id && normalizedRole !== "ADMIN") {
+        return res.status(400).json({ error: "You cannot remove your own administrator access" });
+      }
     }
 
     let normalizedGoogleId: string | null = null;
@@ -865,14 +917,63 @@ export function attachRoutes(app: Express) {
       }
     }
 
-    const target = get("SELECT id, email FROM users WHERE id=?", req.params.id);
+    const target = get("SELECT id, email, name, role, active FROM users WHERE id=?", req.params.id);
     if (!target) return res.status(404).json({ error: "Account not found" });
+
+    if (normalizedEmail && normalizedEmail !== String(target.email).toLowerCase()) {
+      const duplicate = get("SELECT id FROM users WHERE email=? AND id<>?", normalizedEmail, req.params.id);
+      if (duplicate) return res.status(409).json({ error: "An account already exists for this email" });
+    }
+
+    const isRemovingActiveAdmin = target.role === "ADMIN" && Boolean(target.active) &&
+      ((hasActive && req.body.active === false) || (hasRole && normalizedRole !== "ADMIN"));
+    if (isRemovingActiveAdmin) {
+      const activeAdminCount = Number(get("SELECT COUNT(*) AS count FROM users WHERE role='ADMIN' AND active=1")?.count || 0);
+      if (activeAdminCount <= 1) return res.status(400).json({ error: "At least one active administrator must remain" });
+    }
 
     if (hasGoogleId && normalizedGoogleId !== null) {
       const duplicate = get("SELECT id FROM users WHERE google_id=? AND id<>?", normalizedGoogleId, req.params.id);
       if (duplicate) {
         return res.status(409).json({ error: "Google subject ID is already linked to another user" });
       }
+    }
+
+    const supabasePatch: { name?: string; email?: string; role?: string; active?: boolean } = {};
+    if (hasName) supabasePatch.name = normalizedName;
+    if (hasEmail) supabasePatch.email = normalizedEmail;
+    if (hasRole) supabasePatch.role = normalizedRole;
+    if (hasActive) supabasePatch.active = req.body.active;
+    let supabaseUpdated = false;
+    if (Object.keys(supabasePatch).length) {
+      try {
+        supabaseUpdated = await patchUserDetailsInSupabase(String(target.email).toLowerCase(), supabasePatch);
+      } catch (error) {
+        console.warn("[supabaseUserSync] Admin account update failed:", (error as Error).message);
+        return res.status(502).json({ error: "Could not update the Supabase account. No local changes were applied." });
+      }
+    }
+
+    if (hasProfile) {
+      change(
+        "UPDATE users SET name=?, email=?, role=? WHERE id=?",
+        normalizedName ?? target.name,
+        normalizedEmail ?? String(target.email).toLowerCase(),
+        normalizedRole ?? target.role,
+        req.params.id,
+      );
+      change(
+        "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
+        req.user!.id,
+        "user_details_updated",
+        "user",
+        String(req.params.id),
+        JSON.stringify({
+          name: normalizedName ?? target.name,
+          email: normalizedEmail ?? target.email,
+          role: normalizedRole ?? target.role,
+        }),
+      );
     }
 
     if (hasActive) {
@@ -898,7 +999,45 @@ export function attachRoutes(app: Express) {
         JSON.stringify({ googleLinked: normalizedGoogleId !== null }),
       );
     }
-    res.json({ ok: true });
+    res.json({ ok: true, supabaseUpdated });
+  });
+
+  app.delete("/api/admin/users/:id", async (req, res) => {
+    const target = get("SELECT id,email,role,active FROM users WHERE id=?", req.params.id);
+    if (!target) return res.status(404).json({ error: "Account not found" });
+    if (String(target.id) === req.user!.id) {
+      return res.status(400).json({ error: "You cannot delete your own administrator account" });
+    }
+    if (target.role === "ADMIN" && Boolean(target.active)) {
+      const activeAdminCount = Number(get("SELECT COUNT(*) AS count FROM users WHERE role='ADMIN' AND active=1")?.count || 0);
+      if (activeAdminCount <= 1) return res.status(400).json({ error: "At least one active administrator must remain" });
+    }
+
+    // Refuse deletion when legacy SQLite relations would be orphaned. Newer
+    // tables with ON DELETE CASCADE are left to SQLite's declared FK behavior.
+    const references = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[];
+    for (const { name } of references) {
+      if (name === "users" || name.startsWith("sqlite_")) continue;
+      const foreignKeys = db.prepare(`PRAGMA foreign_key_list("${name.replaceAll('"', '""')}")`).all() as { table: string; from: string }[];
+      for (const fk of foreignKeys) {
+        if (fk.table !== "users") continue;
+        const linked = get(`SELECT 1 AS linked FROM "${name.replaceAll('"', '""')}" WHERE "${fk.from.replaceAll('"', '""')}"=? LIMIT 1`, target.id);
+        if (linked) return res.status(409).json({ error: "This account has linked records. Deactivate it to preserve those records." });
+      }
+    }
+
+    try {
+      await deleteUserFromSupabase(String(target.email).toLowerCase());
+      change("DELETE FROM users WHERE id=?", target.id);
+      change(
+        "INSERT INTO audit_logs(actor_id,action,entity_type,entity_id,details) VALUES(?,?,?,?,?)",
+        req.user!.id, "user_deleted", "user", String(target.id), JSON.stringify({ email: target.email, role: target.role })
+      );
+      res.json({ ok: true });
+    } catch (error) {
+      console.warn("[supabaseUserSync] Admin account deletion failed:", (error as Error).message);
+      res.status(502).json({ error: "Could not delete the Supabase account. The local account was kept." });
+    }
   });
 
   app.put("/api/admin/assignments/:patientId", (req, res) => {
