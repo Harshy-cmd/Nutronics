@@ -84,6 +84,23 @@ function normalizeActive(value: number | boolean | null | undefined): number {
   return 1;
 }
 
+function hasLocalUserReferences(userId: string): boolean {
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[];
+  for (const { name } of tables) {
+    if (name === "users" || name.startsWith("sqlite_")) continue;
+    const safeTable = name.replaceAll('"', '""');
+    const foreignKeys = db.prepare(`PRAGMA foreign_key_list("${safeTable}")`).all() as { table: string; from: string }[];
+    for (const fk of foreignKeys) {
+      if (fk.table !== "users") continue;
+      const safeColumn = fk.from.replaceAll('"', '""');
+      if (db.prepare(`SELECT 1 FROM "${safeTable}" WHERE "${safeColumn}"=? LIMIT 1`).get(userId)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function upsertRowIntoSqlite(row: SupabaseUserRow): void {
   const emailLower = String(row.email || "").trim().toLowerCase();
   if (!emailLower || !row.id) return;
@@ -270,14 +287,21 @@ export async function syncUsersFromSupabase(): Promise<string[] | null> {
   );
   if (!rows) return null;
   const remoteEmails = new Set<string>();
+  const recordSyncedUser = db.prepare(
+    "INSERT INTO supabase_user_sync_state(user_id,email,last_seen_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email,last_seen_at=excluded.last_seen_at"
+  );
   for (const row of rows) {
     upsertRowIntoSqlite(row);
     const email = String(row.email || "").trim().toLowerCase();
-    if (email) remoteEmails.add(email);
+    if (email) {
+      remoteEmails.add(email);
+      recordSyncedUser.run(String(row.id), email);
+    }
   }
 
-  // Supabase is the configured account directory. Disable cached accounts
-  // that were removed there, but preserve their clinical data in SQLite.
+  // Supabase is the configured account directory. Remove a cached account
+  // deleted there only when this cache has no linked records; otherwise disable
+  // it and keep the clinical history intact.
   const cachedUsers = db.prepare("SELECT id,email,active FROM users").all() as
     Array<{ id: string; email: string; active: number | boolean }>;
   const deactivate = db.prepare("UPDATE users SET active=0 WHERE id=?");
@@ -285,7 +309,16 @@ export async function syncUsersFromSupabase(): Promise<string[] | null> {
     "UPDATE refresh_tokens SET revoked=1, revoked_at=COALESCE(revoked_at,CURRENT_TIMESTAMP) WHERE user_id=?"
   );
   for (const user of cachedUsers) {
-    if (!remoteEmails.has(String(user.email || "").trim().toLowerCase()) && Boolean(user.active)) {
+    const email = String(user.email || "").trim().toLowerCase();
+    if (remoteEmails.has(email)) continue;
+    const wasSyncedFromSupabase = db.prepare(
+      "SELECT 1 FROM supabase_user_sync_state WHERE user_id=? OR email=? LIMIT 1"
+    ).get(user.id, email);
+    if (wasSyncedFromSupabase && !hasLocalUserReferences(user.id)) {
+      db.prepare("DELETE FROM users WHERE id=?").run(user.id);
+      continue;
+    }
+    if (Boolean(user.active)) {
       deactivate.run(user.id);
       revokeRefreshTokens.run(user.id);
     }
