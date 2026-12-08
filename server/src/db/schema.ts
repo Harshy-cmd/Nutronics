@@ -313,14 +313,16 @@ if (!migrationDoneV3) {
   db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES('migration_chat_verified_v3', 'done')").run();
 }
 
-// FTS5 Full-text search for foods table (Standalone table joined by id, stable across VACUUM)
-const ftsSql = (db.prepare("SELECT sql FROM sqlite_master WHERE name='foods_fts'").get() as any)?.sql || "";
-if (ftsSql.includes("content=")) {
-  // Migrate legacy external-content FTS table to standalone table
-  db.exec("DROP TABLE IF EXISTS foods_fts;");
-}
+// FTS5 Full-text search for foods table (Standalone table joined by id, stable across VACUUM).
+// Some hosted Node SQLite builds omit FTS5; foodRepository has a LIKE fallback for those runtimes.
+try {
+  const ftsSql = (db.prepare("SELECT sql FROM sqlite_master WHERE name='foods_fts'").get() as any)?.sql || "";
+  if (ftsSql.includes("content=")) {
+    // Migrate legacy external-content FTS table to standalone table
+    db.exec("DROP TABLE IF EXISTS foods_fts;");
+  }
 
-db.exec(`
+  db.exec(`
 CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
   id UNINDEXED,
   name,
@@ -342,15 +344,17 @@ CREATE TRIGGER IF NOT EXISTS foods_au AFTER UPDATE ON foods BEGIN
 END;
 `);
 
-// Synchronize standalone FTS5 index if rows are present in foods but missing in foods_fts
-try {
+  // Synchronize standalone FTS5 index if rows are present in foods but missing in foods_fts
   const ftsCount = (db.prepare("SELECT count(*) as c FROM foods_fts").get() as any)?.c || 0;
   const foodsCount = (db.prepare("SELECT count(*) as c FROM foods").get() as any)?.c || 0;
   if (ftsCount < foodsCount) {
     db.exec("DELETE FROM foods_fts; INSERT INTO foods_fts(id, name, category, servingSize) SELECT id, name, category, servingSize FROM foods;");
   }
-} catch {
-  // Silent fallback if FTS table is busy
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/no such module:\s*fts5/i.test(message)) throw error;
+  db.exec("DROP TRIGGER IF EXISTS foods_ai; DROP TRIGGER IF EXISTS foods_ad; DROP TRIGGER IF EXISTS foods_au;");
+  console.warn("[db] SQLite FTS5 is unavailable; food search will use the LIKE fallback.");
 }
 
 db.exec(`
