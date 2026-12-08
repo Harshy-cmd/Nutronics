@@ -7,6 +7,25 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { motion, useReducedMotion, useScroll, useSpring } from "motion/react";
+import gsap from "gsap";
+import { ScrollTrigger } from "gsap/ScrollTrigger";
+import { useGSAP } from "@gsap/react";
+import "lenis/dist/lenis.css";
+import { type LenisRef, ReactLenis, useLenis } from "lenis/react";
+
+gsap.registerPlugin(ScrollTrigger, useGSAP);
+
+function LenisScrollTriggerSync({
+  onScrollThreshold,
+}: {
+  onScrollThreshold: (scrollY: number) => void;
+}) {
+  useLenis(({ scroll }) => {
+    ScrollTrigger.update();
+    onScrollThreshold(scroll);
+  });
+  return null;
+}
 import {
   Activity,
   AlertTriangle,
@@ -488,14 +507,15 @@ const LANDING_STYLES = `
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .nx-stitch *:not(.st-marquee-track), .nx-stitch *::before, .nx-stitch *::after {
+    .nx-stitch *, .nx-stitch *::before, .nx-stitch *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
       scroll-behavior: auto !important;
     }
     .nx-stitch .st-marquee-track {
-      animation: stMarqueeScroll 42s linear infinite !important;
+      animation: none !important;
+      transform: none !important;
     }
     .st-sr-item, .st-reveal-line, .st-hero-stagger {
       opacity: 1 !important;
@@ -549,11 +569,11 @@ export function Landing({
   const [statCounts, setStatCounts] = useState({ foods: 542, portals: 3, days: 30 });
 
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const lenisRef = useRef<LenisRef>(null);
   const heroGridRef = useRef<HTMLDivElement | null>(null);
   const heroGlow1Ref = useRef<HTMLDivElement | null>(null);
   const heroGlow2Ref = useRef<HTMLDivElement | null>(null);
   const howSectionRef = useRef<HTMLElement | null>(null);
-  const stepRefs = useRef<(HTMLDivElement | null)[]>([]);
   const statsSectionRef = useRef<HTMLElement | null>(null);
 
   const { scrollYProgress } = useScroll();
@@ -563,15 +583,75 @@ export function Landing({
     restDelta: 0.001,
   });
 
-  const { scrollYProgress: howSectionProgress } = useScroll({
-    target: howSectionRef,
-    offset: ["start 70%", "end 65%"],
-  });
-  const smoothHowProgress = useSpring(howSectionProgress, {
-    stiffness: 130,
-    damping: 26,
-    restDelta: 0.001,
-  });
+  useEffect(() => {
+    function update(time: number) {
+      lenisRef.current?.lenis?.raf(time * 1000);
+    }
+    gsap.ticker.add(update);
+    gsap.ticker.lagSmoothing(0);
+    return () => {
+      gsap.ticker.remove(update);
+    };
+  }, []);
+
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+
+      mm.add(
+        {
+          noPreference: "(prefers-reduced-motion: no-preference)",
+          reduceMotion: "(prefers-reduced-motion: reduce)",
+        },
+        (context) => {
+          const reduceMotion = Boolean(context.conditions?.reduceMotion);
+
+          if (reduceMotion) {
+            gsap.set(".how-progress-line", {
+              scaleY: 1,
+              transformOrigin: "top center",
+            });
+          } else {
+            gsap.fromTo(
+              ".how-progress-line",
+              { scaleY: 0 },
+              {
+                scaleY: 1,
+                ease: "none",
+                transformOrigin: "top center",
+                scrollTrigger: {
+                  trigger: ".how-steps-list",
+                  start: "top center",
+                  end: "bottom center",
+                  scrub: 0.6,
+                },
+              }
+            );
+          }
+
+          const steps = gsap.utils.toArray<HTMLElement>(".how-step-item");
+          steps.forEach((step, idx) => {
+            ScrollTrigger.create({
+              trigger: step,
+              start: "top center",
+              end: "bottom center",
+              onEnter: () => setActiveStepIdx(idx),
+              onEnterBack: () => setActiveStepIdx(idx),
+              onLeave: () => {
+                if (idx === steps.length - 1) setActiveStepIdx(-1);
+              },
+              onLeaveBack: () => {
+                if (idx === 0) setActiveStepIdx(-1);
+              },
+            });
+          });
+        }
+      );
+
+      return () => mm.revert();
+    },
+    { scope: howSectionRef }
+  );
 
   const demoCfg = DEMO_CONFIGS[activeDemo];
   const highlightedWorkspace = hoveredWorkspace ?? "doctor";
@@ -581,57 +661,63 @@ export function Landing({
     [activeMealFilter]
   );
 
-  // Navbar shrink, parallax, active step highlight, marquee velocity
+  // Lock background scroll when mobile menu is open and close on Escape
   useEffect(() => {
-    let rafId: number | null = null;
-    const update = () => {
-      rafId = null;
-      const scrollY = window.scrollY;
-      setScrolledPast40(scrollY > 40);
-      setShowBackToTop(scrollY > 600);
+    if (!mobileMenuOpen) {
+      document.documentElement.style.overflow = "";
+      lenisRef.current?.lenis?.start();
+      return;
+    }
 
-      if (!prefersReduced) {
-        if (heroGridRef.current) heroGridRef.current.style.transform = `translateY(${scrollY * 0.14}px)`;
-        if (heroGlow1Ref.current) heroGlow1Ref.current.style.transform = `translateY(${scrollY * 0.22}px)`;
-        if (heroGlow2Ref.current) heroGlow2Ref.current.style.transform = `translateY(${scrollY * -0.1}px)`;
-      }
+    document.documentElement.style.overflow = "hidden";
+    lenisRef.current?.lenis?.stop();
 
-      if (howSectionRef.current) {
-        const rect = howSectionRef.current.getBoundingClientRect();
-        howSectionRef.current.style.setProperty("--lines-offset", `${scrollY * 0.06}px`);
-
-        let closestIdx = -1;
-        let minDist = Infinity;
-        stepRefs.current.forEach((stepEl, idx) => {
-          if (!stepEl) return;
-          const sRect = stepEl.getBoundingClientRect();
-          const dist = Math.abs(sRect.top + sRect.height / 2 - window.innerHeight * 0.5);
-          if (dist < minDist) {
-            minDist = dist;
-            closestIdx = idx;
-          }
-        });
-        if (rect.top < window.innerHeight * 0.7 && rect.bottom > 100) {
-          setActiveStepIdx(closestIdx);
-        } else {
-          setActiveStepIdx(-1);
-        }
-      }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
     };
+    window.addEventListener("keydown", onKeyDown);
 
-    const onScroll = () => {
-      if (rafId === null) {
-        rafId = requestAnimationFrame(update);
-      }
-    };
-
-    update();
-    window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
-      window.removeEventListener("scroll", onScroll);
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      window.removeEventListener("keydown", onKeyDown);
+      document.documentElement.style.overflow = "";
+      lenisRef.current?.lenis?.start();
     };
-  }, [prefersReduced]);
+  }, [mobileMenuOpen]);
+
+  // Hero background & glow parallax via GSAP ScrollTrigger (respects reduced motion)
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          noPreference: "(prefers-reduced-motion: no-preference)",
+          reduceMotion: "(prefers-reduced-motion: reduce)",
+        },
+        (context) => {
+          if (context.conditions?.reduceMotion) return;
+
+          const heroTrigger = {
+            trigger: rootRef.current,
+            start: "top top",
+            end: "+=900",
+            scrub: true,
+          };
+
+          if (heroGridRef.current) {
+            gsap.to(heroGridRef.current, { y: 120, ease: "none", scrollTrigger: heroTrigger });
+          }
+          if (heroGlow1Ref.current) {
+            gsap.to(heroGlow1Ref.current, { y: 180, ease: "none", scrollTrigger: heroTrigger });
+          }
+          if (heroGlow2Ref.current) {
+            gsap.to(heroGlow2Ref.current, { y: -90, ease: "none", scrollTrigger: heroTrigger });
+          }
+        }
+      );
+      return () => mm.revert();
+    },
+    { scope: rootRef }
+  );
 
   // Active nav section observer
   useEffect(() => {
@@ -776,13 +862,28 @@ export function Landing({
   const calorieProgressWidth =
     activeDemo === "patient" ? (lunchEaten ? "69%" : "46%") : demoCfg.pct;
 
+  const handleLenisScroll = (scrollY: number) => {
+    const past40 = scrollY > 40;
+    const past600 = scrollY > 600;
+    setScrolledPast40((prev) => (prev === past40 ? prev : past40));
+    setShowBackToTop((prev) => (prev === past600 ? prev : past600));
+  };
+
   return (
-    <div ref={rootRef} className="nx-stitch">
+    <ReactLenis
+      root
+      options={{ autoRaf: false, anchors: true, stopInertiaOnNavigate: true }}
+      ref={lenisRef}
+    >
+      <LenisScrollTriggerSync onScrollThreshold={handleLenisScroll} />
+      <div ref={rootRef} className="nx-stitch">
       <style>{LANDING_STYLES}</style>
 
       {/* STICKY NAVBAR */}
       <header
-        className="sticky top-0 z-50 w-full backdrop-blur-md border-b transition-all duration-200"
+        className={`sticky top-0 z-50 w-full backdrop-blur-md border-b transition-all duration-200 ${
+          scrolledPast40 ? "shadow-sm" : ""
+        }`}
         style={{
           backgroundColor: theme === "dark" ? "rgba(13,11,11,0.85)" : "rgba(247,243,234,0.85)",
           borderColor: "var(--st-outline-variant)",
@@ -807,7 +908,7 @@ export function Landing({
           </Link>
 
           {/* Center: Nav Links */}
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-8">
+          <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-7 whitespace-nowrap">
             {NAV_ITEMS.map((item) => {
               const isActive = activeNav === item.id;
               return (
@@ -851,7 +952,7 @@ export function Landing({
 
             <Link
               to={portalPathForUser(user)}
-              className="hidden sm:inline-flex items-center px-4 py-2 rounded-full text-sm font-medium transition-colors hover:opacity-80"
+              className="hidden sm:inline-flex items-center px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{ color: "var(--st-ink)" }}
             >
               {user ? "Open portal" : "Sign in"}
@@ -859,7 +960,7 @@ export function Landing({
 
             <Link
               to="/auth/register"
-              className="hidden sm:inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-sm font-medium shadow-sm hover:shadow-md st-btn-tactile"
+              className="hidden sm:inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-sm font-medium whitespace-nowrap shadow-sm hover:shadow-md st-btn-tactile focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{ backgroundColor: "var(--st-primary)", color: "var(--st-on-primary)" }}
             >
               <span>Get started</span>
@@ -871,7 +972,7 @@ export function Landing({
               aria-controls="mobile-menu"
               aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
               onClick={() => setMobileMenuOpen((prev) => !prev)}
-              className="md:hidden w-10 h-10 rounded-full border inline-flex items-center justify-center"
+              className="lg:hidden w-10 h-10 rounded-full border inline-flex items-center justify-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{ borderColor: "var(--st-outline-variant)", color: "var(--st-ink)" }}
             >
               {mobileMenuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
@@ -894,7 +995,7 @@ export function Landing({
         {mobileMenuOpen && (
           <div
             id="mobile-menu"
-            className="md:hidden border-t px-6 py-6"
+            className="lg:hidden border-t px-6 py-6"
             style={{
               borderColor: "var(--st-outline-variant)",
               backgroundColor: "var(--st-surface)",
@@ -1013,7 +1114,7 @@ export function Landing({
               <div
                 onMouseMove={handleHeroMove}
                 onMouseLeave={() => setHeroTilt({ rx: 0, ry: 0 })}
-                className="relative w-full max-w-lg st-float-card"
+                className="relative w-full max-w-lg"
                 style={{
                   transformStyle: "preserve-3d",
                   transform: `rotateY(${heroTilt.ry}deg) rotateX(${heroTilt.rx}deg)`,
@@ -1701,24 +1802,22 @@ export function Landing({
                 className="absolute left-3 top-2 bottom-2 w-px"
                 style={{ backgroundColor: "rgba(245, 240, 232, 0.2)" }}
               />
-              <motion.div
-                className="absolute left-3 top-2 bottom-2 w-px origin-top will-change-transform"
+              <div
+                className="how-progress-line absolute left-[11.5px] top-2 bottom-2 w-[2px] rounded-full origin-top will-change-transform"
                 style={{
                   backgroundColor: "var(--st-gold)",
-                  scaleY: prefersReduced ? howSectionProgress : smoothHowProgress,
+                  boxShadow: "0 0 10px rgba(201, 166, 107, 0.45)",
+                  transform: "scaleY(0)",
                 }}
               />
 
-              <div className="space-y-8">
+              <div className="how-steps-list space-y-8">
                 {TIMELINE_STEPS.map((step, idx) => {
                   const isFocused = activeStepIdx === idx;
                   return (
                     <div
                       key={step.num}
-                      ref={(el) => {
-                        stepRefs.current[idx] = el;
-                      }}
-                      className="relative st-sr-item"
+                      className="how-step-item relative st-sr-item"
                       style={{ transitionDelay: `${idx * 80}ms` }}
                     >
                       <span
@@ -1727,31 +1826,31 @@ export function Landing({
                         }`}
                         style={{
                           backgroundColor: "var(--st-burgundy)",
-                          borderColor: isFocused ? "var(--st-gold)" : "rgba(201, 166, 107, 0.45)",
-                          boxShadow: isFocused ? "0 0 0 4px rgba(201, 166, 107, 0.14)" : "none",
+                          borderColor: isFocused ? "var(--st-gold)" : "rgba(201, 166, 107, 0.25)",
+                          boxShadow: isFocused ? "0 0 0 5px rgba(201, 166, 107, 0.22)" : "none",
                           transition:
-                            "transform 500ms cubic-bezier(0.22, 1, 0.36, 1), border-color 500ms ease, box-shadow 500ms ease",
+                            "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), border-color 420ms ease, box-shadow 420ms ease",
                         }}
                       >
                         <span
                           className="w-2 h-2 rounded-full"
                           style={{
-                            backgroundColor: isFocused ? "var(--st-gold)" : "rgba(201, 166, 107, 0.65)",
-                            transform: isFocused ? "scale(1.15)" : "scale(1)",
-                            transition: "transform 500ms cubic-bezier(0.22, 1, 0.36, 1), background-color 500ms ease",
+                            backgroundColor: isFocused ? "var(--st-gold)" : "rgba(201, 166, 107, 0.3)",
+                            transform: isFocused ? "scale(1.2)" : "scale(0.85)",
+                            transition: "transform 420ms cubic-bezier(0.22, 1, 0.36, 1), background-color 420ms ease",
                           }}
                         />
                       </span>
                       <div
                         className="rounded-2xl border backdrop-blur-sm p-6"
                         style={{
-                          borderColor: isFocused ? "rgba(201, 166, 107, 0.55)" : "rgba(245, 240, 232, 0.14)",
-                          backgroundColor: isFocused ? "rgba(245, 240, 232, 0.1)" : "rgba(245, 240, 232, 0.045)",
-                          opacity: isFocused ? 1 : 0.72,
-                          transform: isFocused ? "translateX(4px) scale(1.015)" : "translateX(0px) scale(1)",
+                          borderColor: isFocused ? "rgba(201, 166, 107, 0.75)" : "rgba(245, 240, 232, 0.1)",
+                          backgroundColor: isFocused ? "rgba(245, 240, 232, 0.11)" : "rgba(245, 240, 232, 0.035)",
+                          opacity: isFocused ? 1 : 0.58,
+                          transform: isFocused ? "translateX(6px) scale(1.015)" : "translateX(0px) scale(1)",
                           boxShadow: isFocused ? "0 16px 36px -18px rgba(0, 0, 0, 0.45)" : "none",
                           transition:
-                            "transform 520ms cubic-bezier(0.22, 1, 0.36, 1), opacity 520ms cubic-bezier(0.22, 1, 0.36, 1), background-color 520ms ease, border-color 520ms ease, box-shadow 520ms ease",
+                            "transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 440ms cubic-bezier(0.22, 1, 0.36, 1), background-color 440ms ease, border-color 440ms ease, box-shadow 440ms ease",
                         }}
                       >
                         <span className="st-font-mono text-xs block mb-2" style={{ color: "var(--st-gold)" }}>
@@ -2200,7 +2299,13 @@ export function Landing({
       <button
         type="button"
         aria-label="Back to top"
-        onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+        onClick={() => {
+          if (lenisRef.current?.lenis) {
+            lenisRef.current.lenis.scrollTo(0);
+          } else {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
+        }}
         className={`fixed bottom-6 right-6 z-40 w-11 h-11 rounded-full shadow-lg inline-flex items-center justify-center transition-all duration-300 st-btn-tactile ${
           showBackToTop ? "opacity-100 scale-100" : "opacity-0 scale-75 pointer-events-none"
         }`}
@@ -2209,5 +2314,6 @@ export function Landing({
         <ArrowUp size={18} aria-hidden="true" />
       </button>
     </div>
+    </ReactLenis>
   );
 }
