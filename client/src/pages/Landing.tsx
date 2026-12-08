@@ -351,11 +351,6 @@ const LANDING_STYLES = `
   .st-sr-item {
     opacity: 0;
     transform: translateY(24px);
-    transition: opacity 650ms cubic-bezier(0.16, 1, 0.3, 1), transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
-  }
-  .st-sr-item.is-visible {
-    opacity: 1;
-    transform: translateY(0);
   }
 
   .st-hero-grid-bg {
@@ -737,29 +732,49 @@ export function Landing({
     return () => obs.disconnect();
   }, []);
 
-  // Scroll-triggered reveal for .st-sr-item
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const items = Array.from(root.querySelectorAll<HTMLElement>(".st-sr-item"));
-    if (prefersReduced) {
-      items.forEach((el) => el.classList.add("is-visible"));
-      return;
-    }
-    const obs = new IntersectionObserver(
-      (entries, observer) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("is-visible");
-            observer.unobserve(entry.target);
+  // Scroll-triggered pop-up reveal for .st-sr-item via GSAP ScrollTrigger.batch
+  useGSAP(
+    () => {
+      const mm = gsap.matchMedia();
+      mm.add(
+        {
+          noPreference: "(prefers-reduced-motion: no-preference)",
+          reduceMotion: "(prefers-reduced-motion: reduce)",
+        },
+        (context) => {
+          const items = gsap.utils.toArray<HTMLElement>(".st-sr-item");
+          if (!items.length) return;
+
+          if (context.conditions?.reduceMotion) {
+            gsap.set(items, { opacity: 1, y: 0, clearProps: "transform,opacity" });
+            return;
           }
-        });
-      },
-      { threshold: 0.14 }
-    );
-    items.forEach((el) => obs.observe(el));
-    return () => obs.disconnect();
-  }, [prefersReduced]);
+
+          gsap.set(items, { opacity: 0, y: 24 });
+
+          ScrollTrigger.batch(items, {
+            start: "top 90%",
+            once: true,
+            onEnter: (batch) => {
+              gsap.to(batch, {
+                opacity: 1,
+                y: 0,
+                duration: 0.65,
+                ease: "power3.out",
+                stagger: 0.08,
+                overwrite: "auto",
+                clearProps: "transform",
+              });
+            },
+          });
+
+          ScrollTrigger.refresh();
+        }
+      );
+      return () => mm.revert();
+    },
+    { scope: rootRef }
+  );
 
   // Stats count-up when stats strip enters view
   useEffect(() => {
