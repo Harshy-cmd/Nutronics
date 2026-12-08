@@ -68,11 +68,16 @@ export interface LLMRequestOptions {
   attemptBudget?: AttemptBudget;
   sleepFn?: (ms: number) => Promise<void>;
   onAttempt?: (trace: AttemptTrace) => void;
+  onToken?: (delta: string) => void;
 }
 
 export interface LLMProvider {
   readonly providerName: string;
   generateResponse(
+    messages: LLMMessage[],
+    options?: LLMRequestOptions
+  ): Promise<LLMResponse>;
+  generateStream?(
     messages: LLMMessage[],
     options?: LLMRequestOptions
   ): Promise<LLMResponse>;

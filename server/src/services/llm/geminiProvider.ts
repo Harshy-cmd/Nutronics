@@ -132,13 +132,14 @@ export class GeminiProvider implements LLMProvider {
     this.apiKey = options?.apiKey ?? process.env.GEMINI_API_KEY ?? "";
     this.model = options?.model ?? process.env.GEMINI_MODEL ?? "";
     this.fallbackModels = options?.fallbackModels ?? getGeminiFallbackModels();
-    this.timeoutMs =
+    const configuredTimeout =
       options?.timeoutMs ??
       (process.env.GEMINI_ATTEMPT_TIMEOUT_MS
         ? getGeminiAttemptTimeoutMs()
         : process.env.AI_REQUEST_TIMEOUT
           ? parseTimeout(process.env.AI_REQUEST_TIMEOUT)
           : getGeminiAttemptTimeoutMs());
+    this.timeoutMs = options?.timeoutMs !== undefined ? configuredTimeout : Math.min(configuredTimeout, 7000);
     this.minDeadlineMs =
       options?.minDeadlineMs !== undefined
         ? getAiMinDeadlineMs(options.minDeadlineMs)
@@ -286,12 +287,13 @@ export class GeminiProvider implements LLMProvider {
           attemptTimeout = Math.min(baseTimeout, remaining);
         }
 
+        const effectiveAttemptTimeout = modelIndex > 0 ? Math.min(attemptTimeout, 4500) : attemptTimeout;
         const attemptStartTime = Date.now();
         try {
           const result = await this.executeCall(messages, {
             ...options,
             model: activeModel,
-            timeoutMs: attemptTimeout,
+            timeoutMs: effectiveAttemptTimeout,
           });
           const elapsedMs = Date.now() - attemptStartTime;
           if (onAttempt) {
@@ -457,10 +459,17 @@ export class GeminiProvider implements LLMProvider {
           }
 
           // Retry policy:
+          // - Timeout: 0 retries on the stalled model; fail over immediately to fallback model
+          // - 503/504 when a fallback model exists: 0 retries; fail over immediately
           // - 429: up to maxRetries (2) with exponential backoff (~1s, ~3s) + jitter
-          // - 503 / 504 / timeout (and other 5xx): at most 1 retry on the model with ~500ms backoff, then fail over fast
-          const isFastFailoverError = isTimeout || errStatus === 503 || errStatus === 504 || (errStatus >= 500 && errStatus < 600);
-          const allowedRetriesForError = errStatus === 429 ? this.maxRetries : Math.min(this.maxRetries, 1);
+          // - Other 5xx: at most 1 retry on the model with ~500ms backoff
+          const isFastFailoverError = errStatus === 503 || errStatus === 504 || (errStatus >= 500 && errStatus < 600);
+          const allowedRetriesForError =
+            isTimeout || (hasMoreFallbackModels && (errStatus === 503 || errStatus === 504))
+              ? 0
+              : errStatus === 429
+                ? this.maxRetries
+                : Math.min(this.maxRetries, 1);
           const isRetryable =
             (isFastFailoverError || errStatus === 429) &&
             attempt < allowedRetriesForError;
@@ -595,6 +604,13 @@ export class GeminiProvider implements LLMProvider {
       (finalErr as any).attemptsMade = budget.totalAttempts;
     }
     throw finalErr;
+  }
+
+  public async generateStream(
+    messages: LLMMessage[],
+    options?: LLMRequestOptions
+  ): Promise<LLMResponse> {
+    return this.generateResponse(messages, options);
   }
 
   private async executeCall(
@@ -756,17 +772,55 @@ export class GeminiProvider implements LLMProvider {
         }, timeout);
       });
 
-      const sdkPromise = this.client.models.generateContent({
-        model: modelToUse,
-        contents,
-        config,
-      });
+      if (options?.onToken && !config.tools) {
+        const streamTask = (async () => {
+          const stream = await this.client.models.generateContentStream({
+            model: modelToUse,
+            contents,
+            config,
+          });
+          let accText = "";
+          let lastUsage: any = undefined;
+          let lastFinish: string | undefined = undefined;
+          for await (const chunk of stream) {
+            const c = chunk?.candidates?.[0];
+            if (c?.finishReason) lastFinish = c.finishReason;
+            if (chunk?.usageMetadata) lastUsage = chunk.usageMetadata;
+            const chunkParts = c?.content?.parts;
+            if (Array.isArray(chunkParts)) {
+              for (const p of chunkParts) {
+                if (typeof p?.text === "string" && p.text.length > 0) {
+                  accText += p.text;
+                  options.onToken!(p.text);
+                }
+              }
+            }
+          }
+          return {
+            candidates: [
+              {
+                finishReason: lastFinish || "STOP",
+                content: { parts: [{ text: accText }] },
+              },
+            ],
+            usageMetadata: lastUsage,
+          };
+        })();
+        streamTask.catch(() => {});
+        response = await Promise.race([streamTask, timeoutPromise]);
+      } else {
+        const sdkPromise = this.client.models.generateContent({
+          model: modelToUse,
+          contents,
+          config,
+        });
 
-      // No-op .catch on the losing SDK promise to avoid unhandled rejections
-      // when the SDK promise rejects after the race is lost
-      sdkPromise.catch(() => { });
+        // No-op .catch on the losing SDK promise to avoid unhandled rejections
+        // when the SDK promise rejects after the race is lost
+        sdkPromise.catch(() => { });
 
-      response = await Promise.race([sdkPromise, timeoutPromise]);
+        response = await Promise.race([sdkPromise, timeoutPromise]);
+      }
       console.info("[GeminiProvider] CALL_METRICS", {
         phase: callPhase,
         model: modelToUse,

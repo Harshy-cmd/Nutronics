@@ -24,8 +24,8 @@ export class GlobalProviderRateLimiter {
   private maxPerMinute: number;
 
   constructor(maxPerMinute?: number) {
-    const envLimit = process.env.AI_GLOBAL_RPM_LIMIT ? Number(process.env.AI_GLOBAL_RPM_LIMIT) : 10;
-    this.maxPerMinute = maxPerMinute ?? (Number.isFinite(envLimit) && envLimit > 0 ? envLimit : 10);
+    const envLimit = process.env.AI_GLOBAL_RPM_LIMIT ? Number(process.env.AI_GLOBAL_RPM_LIMIT) : 20;
+    this.maxPerMinute = maxPerMinute ?? (Number.isFinite(envLimit) && envLimit > 0 ? envLimit : 20);
   }
 
   public setMaxPerMinute(limit: number): void {

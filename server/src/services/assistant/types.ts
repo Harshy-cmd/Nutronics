@@ -60,6 +60,7 @@ export interface AssistantRequest {
   history?: AssistantMessage[];
   provider?: LLMProvider;
   timeoutMs?: number;
+  onToken?: (delta: string) => void;
 }
 
 export interface ToolEvidenceItem {
