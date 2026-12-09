@@ -7,10 +7,12 @@ import {
   Heart,
   KeyRound,
   MailCheck,
+  Pencil,
   Plus,
   Search,
   ShieldCheck,
   Stethoscope,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -53,6 +55,16 @@ export function AdminUsers({
   const [search, setSearch] = useState("");
   const [roleSortAsc, setRoleSortAsc] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<any | null>(null);
+  const [deletingUser, setDeletingUser] = useState<any | null>(null);
+  const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editRole, setEditRole] = useState<"PATIENT" | "DOCTOR" | "ADMIN">("PATIENT");
+  const [editAge, setEditAge] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editConditions, setEditConditions] = useState("");
+  const [editSubmitting, setEditSubmitting] = useState(false);
   const [staffName, setStaffName] = useState("");
   const [staffEmail, setStaffEmail] = useState("");
   const [staffRole, setStaffRole] = useState<"DOCTOR" | "ADMIN">("DOCTOR");
@@ -63,11 +75,24 @@ export function AdminUsers({
     text: string;
   } | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const refreshRef = useRef(refresh);
+
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+
+  useEffect(() => {
+    // The API refreshes the Supabase user directory before responding, so this
+    // keeps admin changes made in Supabase visible without a manual reload.
+    const timer = window.setInterval(() => refreshRef.current(), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setDrawerOpen(false);
+        setEditingUser(null);
         setAssignPopoverUserId(null);
         return;
       }
@@ -164,6 +189,48 @@ export function AdminUsers({
 
   const isEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(staffEmail.trim());
   const showEmailError = staffEmail.trim().length > 0 && !isEmailValid;
+  const isEditEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editEmail.trim());
+  const isEditAgeValid = !editAge.trim() || (/^\d+$/.test(editAge.trim()) && Number(editAge) >= 1 && Number(editAge) <= 120);
+
+  const openEditUser = (user: any) => {
+    setEditingUser(user);
+    setEditName(String(user.name || ""));
+    setEditEmail(String(user.email || ""));
+    setEditRole(user.role);
+    setEditAge(user.age == null ? "" : String(user.age));
+    setEditPhone(String(user.phone || ""));
+    setEditConditions(Array.isArray(user.conditions) ? user.conditions.join(", ") : String(user.conditions || ""));
+    setActionFeedback(null);
+  };
+
+  const handleEditUser = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!editingUser || !editName.trim() || !isEditEmailValid || editSubmitting) return;
+    setEditSubmitting(true);
+    const ok = await submit(
+      `/admin/users/${editingUser.id}`,
+      "PATCH",
+      {
+        name: editName.trim(),
+        email: editEmail.trim(),
+        role: editRole,
+        age: editAge.trim() ? Number(editAge) : null,
+        phone: editPhone.trim() || null,
+        conditions: editConditions.split(",").map((condition) => condition.trim()).filter(Boolean),
+      },
+      "User profile updated",
+    );
+    setEditSubmitting(false);
+    if (ok) setEditingUser(null);
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deletingUser || deletingUser.id === currentUserId || deleteSubmitting) return;
+    setDeleteSubmitting(true);
+    const ok = await submit(`/admin/users/${deletingUser.id}`, "DELETE", {}, "User account deleted");
+    setDeleteSubmitting(false);
+    if (ok) setDeletingUser(null);
+  };
 
   const handleProvision = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -511,22 +578,32 @@ export function AdminUsers({
                         </span>
                       </td>
                       <td>
-                        {!isSelf && (
-                          <button
-                            type="button"
-                            className={`adm-btn ${isActive ? "danger-outline" : "teal-outline"}`}
-                            onClick={() =>
-                              submit(
-                                `/admin/users/${u.id}`,
-                                "PATCH",
-                                { active: !isActive },
-                                isActive ? "Account deactivated" : "Account activated",
-                              )
-                            }
-                          >
-                            {isActive ? "Deactivate" : "Activate"}
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          <button type="button" className="adm-btn outline" onClick={() => openEditUser(u)}>
+                            <Pencil size={14} /> Edit profile
                           </button>
-                        )}
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              className={`adm-btn ${isActive ? "danger-outline" : "teal-outline"}`}
+                              onClick={() =>
+                                submit(
+                                  `/admin/users/${u.id}`,
+                                  "PATCH",
+                                  { active: !isActive },
+                                  isActive ? "Account deactivated" : "Account activated",
+                                )
+                              }
+                            >
+                              {isActive ? "Deactivate" : "Activate"}
+                            </button>
+                          )}
+                          {!isSelf && (
+                            <button type="button" className="adm-btn danger-outline" onClick={() => setDeletingUser(u)}>
+                              <Trash2 size={14} /> Delete
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -543,6 +620,107 @@ export function AdminUsers({
           <span>Care-team changes sync to the doctor portal instantly</span>
         </div>
       </section>
+
+      {editingUser && (
+        <div
+          className="adm-drawer-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !editSubmitting) setEditingUser(null);
+          }}
+        >
+          <aside className="adm-drawer" role="dialog" aria-modal="true" aria-labelledby="edit-user-title">
+            <GlassSurface blur={14} backgroundOpacity={0.96} borderRadius={0} width="100%" height="100%">
+              <form onSubmit={handleEditUser} style={{ display: "flex", flexDirection: "column", height: "100%" }}>
+                <div className="adm-drawer-head">
+                  <span className="adm-kpi-icon mint"><Pencil size={17} /></span>
+                  <div>
+                    <h2 id="edit-user-title">Edit user profile</h2>
+                    <p>Update personal information and portal role for {editingUser.name}.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="adm-drawer-close"
+                    aria-label="Close editor"
+                    disabled={editSubmitting}
+                    onClick={() => setEditingUser(null)}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                <div className="adm-drawer-body">
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Full name</span>
+                    <input value={editName} onChange={(event) => setEditName(event.target.value)} maxLength={120} required />
+                  </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Email address</span>
+                    <input type="email" value={editEmail} onChange={(event) => setEditEmail(event.target.value)} required />
+                  </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Portal role</span>
+                    <select
+                      value={editRole}
+                      onChange={(event) => setEditRole(event.target.value as "PATIENT" | "DOCTOR" | "ADMIN")}
+                    >
+                      <option value="PATIENT" disabled={editingUser.id === currentUserId}>Patient</option>
+                      <option value="DOCTOR" disabled={editingUser.id === currentUserId}>Doctor</option>
+                      <option value="ADMIN">Administrator</option>
+                    </select>
+                  </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Age</span>
+                    <input type="number" min="1" max="120" step="1" value={editAge} onChange={(event) => setEditAge(event.target.value)} />
+                  </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Phone</span>
+                    <input type="tel" maxLength={40} value={editPhone} onChange={(event) => setEditPhone(event.target.value)} />
+                  </label>
+                  <label className="adm-field">
+                    <span className="adm-drawer-label">Conditions (comma separated)</span>
+                    <input maxLength={1000} value={editConditions} onChange={(event) => setEditConditions(event.target.value)} placeholder="e.g. DIABETES, HYPERTENSION" />
+                  </label>
+                  <div className="adm-info-box">
+                    <ShieldCheck size={17} style={{ color: "var(--nx-accent)", flexShrink: 0, marginTop: 1 }} />
+                    <span>Role permissions update immediately; a user may need to refresh or sign in again to see the new portal. Passwords and sign-in credentials are not changed here.</span>
+                  </div>
+                </div>
+                <div className="adm-drawer-foot">
+                  <button type="button" className="adm-btn outline" disabled={editSubmitting} onClick={() => setEditingUser(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="adm-btn primary" disabled={!editName.trim() || !isEditEmailValid || !isEditAgeValid || editSubmitting}>
+                    <Check size={15} /> {editSubmitting ? "Saving…" : "Save profile"}
+                  </button>
+                </div>
+              </form>
+            </GlassSurface>
+          </aside>
+        </div>
+      )}
+
+      {deletingUser && (
+        <div className="adm-drawer-backdrop" onClick={(event) => {
+          if (event.target === event.currentTarget && !deleteSubmitting) setDeletingUser(null);
+        }}>
+          <section className="adm-drawer" role="alertdialog" aria-modal="true" aria-labelledby="delete-user-title" style={{ height: "auto", maxHeight: "90vh", margin: "auto", borderRadius: 10 }}>
+            <div className="adm-drawer-head">
+              <span className="adm-kpi-icon" style={{ color: "var(--nx-sos)" }}><Trash2 size={17} /></span>
+              <div>
+                <h2 id="delete-user-title">Delete user account?</h2>
+                <p>This permanently removes {deletingUser.name} ({deletingUser.email}) from the local and Supabase user directories.</p>
+              </div>
+              <button type="button" className="adm-drawer-close" aria-label="Close confirmation" disabled={deleteSubmitting} onClick={() => setDeletingUser(null)}><X size={16} /></button>
+            </div>
+            <div className="adm-drawer-body">
+              <div className="adm-info-box"><AlertCircle size={17} style={{ color: "var(--nx-sos)", flexShrink: 0 }} /><span>Account deletion cannot be undone. Accounts with linked records are protected; deactivate those accounts instead.</span></div>
+            </div>
+            <div className="adm-drawer-foot">
+              <button type="button" className="adm-btn outline" disabled={deleteSubmitting} onClick={() => setDeletingUser(null)}>Cancel</button>
+              <button type="button" className="adm-btn danger-outline" disabled={deleteSubmitting} onClick={handleDeleteUser}><Trash2 size={14} /> {deleteSubmitting ? "Deleting…" : "Delete account"}</button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {drawerOpen && (
         <div

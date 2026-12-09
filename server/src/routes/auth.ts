@@ -12,7 +12,11 @@ import { db } from '../db/schema.js';
 import { ensurePatientStarterData } from '../services/starterDataService.js';
 import { auth } from '../middleware/auth.js';
 import { getUnverifiedFirebaseClaims, verifyFirebaseIdToken } from '../services/firebaseToken.js';
-import { syncGoogleIdToSupabase, syncUserFromSupabaseByEmail } from '../services/supabaseUserSync.js';
+import {
+  syncGoogleIdToSupabase,
+  syncUserFromSupabaseByEmail,
+  upsertUserToSupabase,
+} from '../services/supabaseUserSync.js';
 
 export const authRouter = Router();
 
@@ -24,14 +28,11 @@ const one = (sql: string, ...args: any[]) => db.prepare(sql).get(...args) as any
 const run = (sql: string, ...args: any[]) => db.prepare(sql).run(...args);
 
 async function findUserByEmailWithSync(emailLower: string) {
-  let user = one('SELECT * FROM users WHERE email=?', emailLower);
-  if (!user) {
-    const synced = await syncUserFromSupabaseByEmail(emailLower);
-    if (synced) {
-      user = one('SELECT * FROM users WHERE email=?', emailLower);
-    }
-  }
-  return user;
+  // A confirmed absence from Supabase revokes cached access immediately.
+  // During a Supabase outage, retain the cached account as a temporary fallback.
+  const lookup = await syncUserFromSupabaseByEmail(emailLower);
+  if (lookup === 'missing') return null;
+  return one('SELECT * FROM users WHERE email=?', emailLower);
 }
 
 export function safeUser(u: any) {
@@ -42,7 +43,11 @@ export function safeUser(u: any) {
     role: u.role,
     age: u.age,
     conditions: JSON.parse(u.conditions || '[]'),
+    allergies: JSON.parse(u.allergies || '[]'),
     settings: JSON.parse(u.settings || '{}'),
+    phone: u.phone || null,
+    avatarUrl: u.avatar_url || null,
+    profileData: JSON.parse(u.profile_data || '{}'),
     google_id: u.google_id || null,
     auth_provider: u.auth_provider || 'local',
   };
@@ -364,18 +369,40 @@ authRouter.post('/register', registerLimiter, async (req: Request, res: Response
       error: 'Unable to register with that email. If you already have an account, please sign in.',
     });
   }
+  if (one('SELECT id FROM users WHERE email=?', emailLower)) {
+    return res.status(400).json({
+      error: 'Unable to register with that email. If you already have an account, please sign in.',
+    });
+  }
 
   const id = `user-${randomUUID()}`;
   const settings = parsed.data.privacyConsent
     ? JSON.stringify({ privacyConsentedAt: new Date().toISOString() })
     : '{}';
+  const passwordHash = bcrypt.hashSync(parsed.data.password, 10);
+
+  try {
+    await upsertUserToSupabase({
+      id,
+      email: emailLower,
+      password: passwordHash,
+      name: parsed.data.name,
+      role: 'PATIENT',
+      age: parsed.data.age,
+      conditions: JSON.stringify(parsed.data.conditions),
+      settings,
+      authProvider: 'local',
+    });
+  } catch {
+    return res.status(503).json({ error: 'The account directory is unavailable. Please try again shortly.' });
+  }
 
   try {
     run(
       'INSERT INTO users(id, email, password, name, role, age, conditions, settings, auth_provider) VALUES(?,?,?,?,?,?,?,?,?)',
       id,
       emailLower,
-      bcrypt.hashSync(parsed.data.password, 10),
+      passwordHash,
       parsed.data.name,
       'PATIENT',
       parsed.data.age,
@@ -478,13 +505,8 @@ authRouter.post('/google', async (req: Request, res: Response) => {
       if (!user.active) {
         return res.status(401).json({ error: 'Account unavailable or deactivated' });
       }
-      const canBindOnFirstSignIn =
-        user.auth_provider === 'firebase' || user.auth_provider === 'google';
-      if (!canBindOnFirstSignIn) {
-        return res.status(403).json({
-          error: 'Google sign-in is not authorized for this staff account.',
-        });
-      }
+      // A verified Google identity may claim an active staff record provisioned
+      // in Supabase when its email exactly matches the allowlisted account.
       const duplicate = one(
         'SELECT id FROM users WHERE google_id=? AND id<>?',
         payload.sub,
@@ -530,12 +552,34 @@ authRouter.post('/google', async (req: Request, res: Response) => {
         }
       }
     } else {
+      if (one('SELECT id FROM users WHERE email=?', emailLower)) {
+        return res.status(403).json({
+          error: 'This account was removed from the active user directory. Contact an administrator if you need access restored.',
+        });
+      }
       const id = `user-${randomUUID()}`;
       const dummyPasswordHash = bcrypt.hashSync(randomUUID(), 10);
       const name = payload.name || payload.email.split('@')[0];
       const settings = parsed.data.privacyConsent
         ? JSON.stringify({ privacyConsentedAt: new Date().toISOString() })
         : '{}';
+
+      try {
+        await upsertUserToSupabase({
+          id,
+          email: emailLower,
+          password: dummyPasswordHash,
+          name,
+          role: 'PATIENT',
+          age: null,
+          conditions: '[]',
+          settings,
+          authProvider: firebaseIdentity ? 'firebase' : 'google',
+          googleId: payload.sub || null,
+        });
+      } catch {
+        return res.status(503).json({ error: 'The account directory is unavailable. Please try again shortly.' });
+      }
 
       run(
         'INSERT INTO users(id, email, password, name, role, age, conditions, settings, google_id, auth_provider) VALUES(?,?,?,?,?,?,?,?,?,?)',

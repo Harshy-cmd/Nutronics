@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS users (
   dietary_restrictions TEXT NOT NULL DEFAULT '[]',
   preferences TEXT NOT NULL DEFAULT '[]',
   clinical_limits TEXT NOT NULL DEFAULT '{}',
+  phone TEXT DEFAULT NULL,
+  avatar_url TEXT DEFAULT NULL,
+  profile_data TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, date TEXT NOT NULL, adherence REAL, weight REAL, water INTEGER, calories INTEGER, systolic INTEGER, diastolic INTEGER, glucose REAL, meals INTEGER, symptoms TEXT DEFAULT '', FOREIGN KEY(user_id) REFERENCES users(id));
@@ -36,6 +39,12 @@ CREATE TABLE IF NOT EXISTS sos (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TE
 CREATE TABLE IF NOT EXISTS devices (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, name TEXT NOT NULL, paired INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS guidelines (condition TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, message TEXT NOT NULL, read INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS supabase_user_sync_state (
+  user_id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_supabase_user_sync_state_email ON supabase_user_sync_state(email);
 CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS foods (id TEXT PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL, servingSize TEXT NOT NULL, calories REAL, proteinG REAL, carbsG REAL, fatG REAL, fiberG REAL, sodiumMg REAL, sugarG REAL NOT NULL DEFAULT 0, potassiumMg REAL DEFAULT NULL, phosphorusMg REAL DEFAULT NULL, glycemicIndex TEXT DEFAULT NULL, safeForConditions TEXT DEFAULT NULL, source TEXT NOT NULL, isEstimated INTEGER NOT NULL DEFAULT 0, ingredients TEXT DEFAULT NULL, preparationState TEXT DEFAULT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -176,6 +185,9 @@ if (!userCols.includes("preferences")) {
 if (!userCols.includes("clinical_limits")) {
   db.exec("ALTER TABLE users ADD COLUMN clinical_limits TEXT NOT NULL DEFAULT '{}';");
 }
+if (!userCols.includes("phone")) db.exec("ALTER TABLE users ADD COLUMN phone TEXT DEFAULT NULL;");
+if (!userCols.includes("avatar_url")) db.exec("ALTER TABLE users ADD COLUMN avatar_url TEXT DEFAULT NULL;");
+if (!userCols.includes("profile_data")) db.exec("ALTER TABLE users ADD COLUMN profile_data TEXT NOT NULL DEFAULT '{}';");
 
 const refreshCols = (db.prepare("PRAGMA table_info(refresh_tokens)").all() as { name: string }[]).map(c => c.name);
 if (!refreshCols.includes("revoked_at")) {
@@ -313,14 +325,16 @@ if (!migrationDoneV3) {
   db.prepare("INSERT OR REPLACE INTO config(key, value) VALUES('migration_chat_verified_v3', 'done')").run();
 }
 
-// FTS5 Full-text search for foods table (Standalone table joined by id, stable across VACUUM)
-const ftsSql = (db.prepare("SELECT sql FROM sqlite_master WHERE name='foods_fts'").get() as any)?.sql || "";
-if (ftsSql.includes("content=")) {
-  // Migrate legacy external-content FTS table to standalone table
-  db.exec("DROP TABLE IF EXISTS foods_fts;");
-}
+// FTS5 Full-text search for foods table (Standalone table joined by id, stable across VACUUM).
+// Some hosted Node SQLite builds omit FTS5; foodRepository has a LIKE fallback for those runtimes.
+try {
+  const ftsSql = (db.prepare("SELECT sql FROM sqlite_master WHERE name='foods_fts'").get() as any)?.sql || "";
+  if (ftsSql.includes("content=")) {
+    // Migrate legacy external-content FTS table to standalone table
+    db.exec("DROP TABLE IF EXISTS foods_fts;");
+  }
 
-db.exec(`
+  db.exec(`
 CREATE VIRTUAL TABLE IF NOT EXISTS foods_fts USING fts5(
   id UNINDEXED,
   name,
@@ -342,15 +356,17 @@ CREATE TRIGGER IF NOT EXISTS foods_au AFTER UPDATE ON foods BEGIN
 END;
 `);
 
-// Synchronize standalone FTS5 index if rows are present in foods but missing in foods_fts
-try {
+  // Synchronize standalone FTS5 index if rows are present in foods but missing in foods_fts
   const ftsCount = (db.prepare("SELECT count(*) as c FROM foods_fts").get() as any)?.c || 0;
   const foodsCount = (db.prepare("SELECT count(*) as c FROM foods").get() as any)?.c || 0;
   if (ftsCount < foodsCount) {
     db.exec("DELETE FROM foods_fts; INSERT INTO foods_fts(id, name, category, servingSize) SELECT id, name, category, servingSize FROM foods;");
   }
-} catch {
-  // Silent fallback if FTS table is busy
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/no such module:\s*fts5/i.test(message)) throw error;
+  db.exec("DROP TRIGGER IF EXISTS foods_ai; DROP TRIGGER IF EXISTS foods_ad; DROP TRIGGER IF EXISTS foods_au;");
+  console.warn("[db] SQLite FTS5 is unavailable; food search will use the LIKE fallback.");
 }
 
 db.exec(`

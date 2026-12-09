@@ -1,6 +1,17 @@
 const configuredApi = import.meta.env.VITE_API_URL?.trim();
 const API = configuredApi || (import.meta.env.DEV ? 'http://localhost:4000/api' : '/api');
 
+/** Resolve API-served assets (such as profile photos) for local and deployed clients. */
+export function resolveAssetUrl(value?: string | null): string | null {
+  if (!value) return null;
+  if (/^(?:https?:|data:|blob:)/i.test(value)) return value;
+  const assetPath = value.startsWith('/') ? value : `/${value}`;
+  if (/^https?:\/\//i.test(API)) {
+    return new URL(assetPath, new URL(API).origin).toString();
+  }
+  return assetPath;
+}
+
 let refreshPromise: Promise<string> | null = null;
 let accessToken: string | null = null;
 
